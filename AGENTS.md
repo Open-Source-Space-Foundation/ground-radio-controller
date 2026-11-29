@@ -19,11 +19,19 @@ hook fails with "Executable ... not found".
 ## Tests
 
 The tests are located in `test/one-board/main_test.py`,
-`test/two-board/main_test.py`, and `test/two-board/long_test.py`.
+`test/two-board/main_test.py`, `test/two-board/long_test.py` and
+`test/two-board-linux/usb_suspend_test.py`. They run on real sticks described
+by `bench.toml` (see `test/README.md`); `test/bench.py` is the one place that
+knows how to reach, flash and reset them.
 
 When you want to run unit tests, use the correct Make `bft` target (build,
 flash, test). Run `make bft1` to run all one-board tests, `make bft1-main` to
-run one-board main tests, and `make bft2` to run the two-board tests.
+run one-board main tests, and `make bft2` to run the two-board tests. The
+`test*` targets run the same tests without building or flashing.
+
+Every test fails if a stick reboots while it runs. Mark a test that reboots a
+stick on purpose with `@pytest.mark.reboots`, and one that only applies to one
+chip family with `@pytest.mark.family("rp2350")` or `("stm32")`.
 
 Sometimes, especially after the user has polluted the workspace with lots of
 worktree changes via git, the generate cache is corrupted and you will get an

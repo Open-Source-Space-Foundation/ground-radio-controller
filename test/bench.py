@@ -1,0 +1,502 @@
+"""The hardware-in-the-loop bench: which sticks are plugged in, and how to
+build for, flash, reset and reach each one.
+
+A TOML file describes the bench (bench.example.toml shows the format). The
+Makefile, CI and the pytest fixtures all go through this module, so each
+stick's ports, image and probe are worked out in one place.
+
+    python test/bench.py build                 build each stick's image into hil-images/
+    python test/bench.py flash one             flash stick one with its image
+    python test/bench.py test -- PYTEST_ARGS   run pytest against a GDS on stick one
+    python test/bench.py gds                   run an interactive GDS on stick one
+    python test/bench.py port one data         print a stick's data (or control) port
+    python test/bench.py elf one               print the path of a stick's image
+    python test/bench.py probe-args one        print a stick's probe-rs selector flags
+
+Stick one is the near stick: the GDS runs on its control port. Stick two is
+the far stick at the other end of the RF link; the tests use only its data
+port.
+"""
+
+import argparse
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+import tomllib
+from serial.tools import list_ports
+
+ROOT = Path(__file__).resolve().parent.parent
+ROLES = ("one", "two")
+FAMILIES = ("rp2350", "stm32")
+IMAGES = ROOT / "hil-images"
+DICTIONARY = Path(
+    "zephyr/fprime-zephyr-deployment/dict/ReferenceDeploymentTopologyDictionary.json"
+)
+USB_VID = 0x0028  # CONFIG_LOCAL_USB_VID in prj.conf
+LINUX_PORT = (
+    "/dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_{serial}-if0{interface}"
+)
+CONTROL_INTERFACE, DATA_INTERFACE = 0, 2
+# Web UI of the GDS that remote-flash.sh drives. Not 5000: AirPlay holds it on macOS.
+FLASH_GDS_HTTP_PORT = 5052
+ENUMERATE_S = 15.0
+GDS_START_S = 30.0
+PROBE_RS_S = 180.0
+REMOTE_FLASH_S = 240.0
+POLL_S = 0.2
+
+SERIAL_PATTERN = re.compile(r"[0-9A-F]{16,32}")
+BUILD_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
+REQUIRED_KEYS = ("usb_serial", "family", "build", "board")
+OPTIONAL_KEYS = ("probe", "chip")
+
+
+class BenchError(Exception):
+    """The bench file is wrong, or a stick did not do what the bench needs."""
+
+
+@dataclass(frozen=True)
+class Stick:
+    """One stick on the bench, as the bench file describes it."""
+
+    role: str  # "one" or "two"; see the module docstring
+    usb_serial: str  # serial number the stick enumerates with on USB
+    family: str  # "rp2350" or "stm32": picks the tests that apply
+    build: str  # CI build name; the image lives in hil-images/build-artifacts-<build>
+    board: str  # Zephyr BOARD, for building the image locally
+    probe: str | None  # probe-rs selector VID:PID:SERIAL; None without a probe
+    chip: str | None  # probe-rs chip name; None lets probe-rs detect it
+
+
+@dataclass(frozen=True)
+class Ports:
+    control: str
+    data: str
+
+
+# ----------------------------------------------------------------------
+# The bench file
+# ----------------------------------------------------------------------
+
+
+def parse(text: str) -> dict[str, Stick]:
+    """Sticks by role, from the text of a bench file."""
+    try:
+        tables = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise BenchError(f"bench file is not valid TOML: {error}") from error
+    unknown = sorted(set(tables) - set(ROLES))
+    if unknown:
+        raise BenchError(f"unknown sticks {unknown}; a bench has sticks {ROLES}")
+    if "one" not in tables:
+        raise BenchError("a bench needs stick one")
+    return {role: _stick(role, tables[role]) for role in ROLES if role in tables}
+
+
+def _stick(role: str, table: object) -> Stick:
+    if not isinstance(table, dict):
+        raise BenchError(f"stick {role} must be a table")
+    unknown = sorted(set(table) - set(REQUIRED_KEYS) - set(OPTIONAL_KEYS))
+    missing = [key for key in REQUIRED_KEYS if key not in table]
+    if unknown or missing:
+        raise BenchError(
+            f"stick {role}: unknown keys {unknown}, missing keys {missing}"
+        )
+    values = {key: table.get(key) for key in REQUIRED_KEYS + OPTIONAL_KEYS}
+    if not all(
+        isinstance(value, str) for value in values.values() if value is not None
+    ):
+        raise BenchError(f"stick {role}: every value must be a string")
+    stick = Stick(role=role, **values)
+    problem = _problem(stick)
+    if problem:
+        raise BenchError(f"stick {role}: {problem}")
+    return stick
+
+
+def _problem(stick: Stick) -> str | None:
+    """Why the stick can't be used as written, or None."""
+    if not SERIAL_PATTERN.fullmatch(stick.usb_serial):
+        return f"usb_serial {stick.usb_serial!r} must be 16-32 uppercase hex digits"
+    if stick.family not in FAMILIES:
+        return f"family {stick.family!r} must be one of {FAMILIES}"
+    if not BUILD_PATTERN.fullmatch(stick.build):
+        return f"build {stick.build!r} must be a CI build name such as proves_radio_stick_v2"
+    if stick.probe is None and stick.family != "rp2350":
+        return "only an RP2350 stick can be flashed without a probe (over USB)"
+    if stick.chip is not None and stick.probe is None:
+        return "chip is set but probe is not"
+    return None
+
+
+def load(path: Path) -> dict[str, Stick]:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise BenchError(
+            f"cannot read the bench file {path} ({error.strerror}); "
+            "copy bench.example.toml to bench.toml and describe your sticks"
+        ) from error
+    return parse(text)
+
+
+# ----------------------------------------------------------------------
+# Images
+# ----------------------------------------------------------------------
+
+
+def image_dir(stick: Stick) -> Path:
+    return IMAGES / f"build-artifacts-{stick.build}"
+
+
+def elf(stick: Stick) -> Path:
+    return image_dir(stick) / "zephyr.elf"
+
+
+def uf2(stick: Stick) -> Path:
+    return image_dir(stick) / "zephyr.uf2"
+
+
+def dictionary(stick: Stick) -> Path:
+    return image_dir(stick) / DICTIONARY
+
+
+def _existing(path: Path) -> Path:
+    if not path.is_file():
+        raise BenchError(
+            f"{path} is missing; build it with `make images` (or download the CI build)"
+        )
+    return path
+
+
+def build_images(sticks: dict[str, Stick]) -> None:
+    """Build each distinct image the bench needs and copy it into hil-images/.
+
+    Each board keeps its own build cache, so a rebuild is incremental. The
+    builds share the build-artifacts/ install directory, so they run in turn.
+    """
+    for stick in {stick.build: stick for stick in sticks.values()}.values():
+        cache = ROOT / f"build-hil-{stick.build}"
+        if not cache.is_dir():
+            _run(
+                [
+                    "fprime-util",
+                    "generate",
+                    "--build-cache",
+                    str(cache),
+                    f"-DBOARD={stick.board}",
+                ],
+                timeout_s=None,
+            )
+        _run(["fprime-util", "build", "--build-cache", str(cache)], timeout_s=None)
+        target = image_dir(stick)
+        if target.exists():
+            shutil.rmtree(target)
+        shutil.copytree(ROOT / "build-artifacts", target)
+
+
+# ----------------------------------------------------------------------
+# Ports
+# ----------------------------------------------------------------------
+
+
+def find_ports(stick: Stick) -> Ports | None:
+    """The stick's serial ports if it is enumerated right now, else None.
+
+    Linux gets the /dev/serial/by-id links, which keep their names when the
+    stick re-enumerates after a reset. macOS names ports after the USB
+    location, which is just as stable.
+    """
+    if sys.platform.startswith("linux"):
+        control, data = (
+            LINUX_PORT.format(serial=stick.usb_serial, interface=interface)
+            for interface in (CONTROL_INTERFACE, DATA_INTERFACE)
+        )
+        return (
+            Ports(control, data)
+            if os.path.exists(control) and os.path.exists(data)
+            else None
+        )
+    if sys.platform == "darwin":
+        devices = sorted(
+            port.device
+            for port in list_ports.comports()
+            if port.vid == USB_VID and port.serial_number == stick.usb_serial
+        )
+        return Ports(*devices) if len(devices) == 2 else None
+    raise BenchError(
+        f"finding a stick's serial ports is not implemented on {sys.platform}"
+    )
+
+
+def wait_for_ports(stick: Stick, timeout_s: float = ENUMERATE_S) -> Ports:
+    deadline = time.monotonic() + timeout_s
+    while True:
+        ports = find_ports(stick)
+        if ports is not None:
+            return ports
+        if time.monotonic() >= deadline:
+            raise BenchError(
+                f"stick {stick.role} ({stick.usb_serial}) did not enumerate both "
+                f"serial ports within {timeout_s:g}s"
+            )
+        time.sleep(POLL_S)
+
+
+# ----------------------------------------------------------------------
+# Probe, flash and reset
+# ----------------------------------------------------------------------
+
+
+def probe_args(stick: Stick) -> list[str]:
+    if stick.probe is None:
+        raise BenchError(f"stick {stick.role} has no debug probe")
+    chip = ["--chip", stick.chip] if stick.chip is not None else []
+    return ["--probe", stick.probe, *chip]
+
+
+def reset(stick: Stick) -> None:
+    _run(["probe-rs", "reset", *probe_args(stick)], timeout_s=30.0)
+
+
+def flash(stick: Stick) -> None:
+    """Flash the stick with its image and wait until it is back on USB."""
+    if stick.probe is not None:
+        image = _existing(elf(stick))
+        _run(
+            ["probe-rs", "download", "--verify", *probe_args(stick), str(image)],
+            timeout_s=PROBE_RS_S,
+        )
+        reset(stick)
+    else:
+        _flash_over_usb(stick)
+    wait_for_ports(stick)
+
+
+def _flash_over_usb(stick: Stick) -> None:
+    """Flash an RP2350 stick that has no probe, through BOOTSEL.
+
+    scripts/remote-flash.sh drives the running image's bootloaderTrigger
+    through a GDS on the stick's control port, then loads the UF2 with
+    picotool. A stick already in BOOTSEL (a blank RP2350 boots into it) needs
+    no GDS. One running an image without bootloaderTrigger needs a person to
+    hold BOOTSEL while plugging it in, once.
+    """
+    image = _existing(uf2(stick))
+    url = f"http://127.0.0.1:{FLASH_GDS_HTTP_PORT}"
+    command = [
+        str(ROOT / "scripts" / "remote-flash.sh"),
+        "--serial", stick.usb_serial,
+        "--gds", url,
+        "--uf2", str(image),
+    ]  # fmt: skip
+    if _in_bootsel(stick):
+        _run(command, timeout_s=REMOTE_FLASH_S)
+        return
+    # The new image's dictionary also addresses the old image: bootloaderTrigger's
+    # opcodes stay put as long as the topology keeps its base id.
+    gui = ["--gui", "html", "--gui-port", str(FLASH_GDS_HTTP_PORT)]
+    with gds(wait_for_ports(stick).control, dictionary(stick), gui) as (process, _):
+        _wait_until(lambda: _http_answers(url), f"{url} answered", process)
+        _run(command, timeout_s=REMOTE_FLASH_S)
+
+
+def _in_bootsel(stick: Stick) -> bool:
+    found = subprocess.run(
+        ["picotool", "info", "--ser", stick.usb_serial],
+        capture_output=True,
+        check=False,  # a non-zero exit is the answer: the stick is not in BOOTSEL
+        timeout=30.0,
+    )
+    return found.returncode == 0
+
+
+# ----------------------------------------------------------------------
+# GDS
+# ----------------------------------------------------------------------
+
+
+@contextmanager
+def gds(
+    control_port: str, dictionary_path: Path, options: list[str]
+) -> Iterator[tuple[subprocess.Popen, list[str]]]:
+    """Run a GDS on a control port for the length of the block.
+
+    Yields the process and the --zmq-transport arguments its clients must
+    use. Each run gets its own ZMQ sockets, so it never joins a stray GDS.
+    The GDS runs in its own process group so that stopping it also stops the
+    children it starts.
+    """
+    # Unix socket paths are capped at about 104 bytes, too short for $TMPDIR on macOS.
+    base = f"/tmp/grc-hil-{os.getpid()}"
+    transport = ["--zmq-transport", f"ipc://{base}-in", f"ipc://{base}-out"]
+    process = subprocess.Popen(
+        [
+            "fprime-gds",
+            "--uart-device", control_port,
+            "--uart-skip-port-check",
+            "--dictionary", str(_existing(dictionary_path)),
+            *transport,
+            *options,
+        ],
+        start_new_session=True,
+    )  # fmt: skip
+    try:
+        yield process, transport
+    finally:
+        _stop(process)
+
+
+def _stop(process: subprocess.Popen) -> None:
+    if process.poll() is not None:
+        return
+    os.killpg(process.pid, signal.SIGTERM)
+    try:
+        process.wait(timeout=10.0)
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.wait(timeout=10.0)
+
+
+def _wait_until(
+    ready: Callable[[], bool], what: str, process: subprocess.Popen
+) -> None:
+    deadline = time.monotonic() + GDS_START_S
+    while not ready():
+        if process.poll() is not None:
+            raise BenchError(f"the GDS exited with {process.returncode} before {what}")
+        if time.monotonic() >= deadline:
+            raise BenchError(
+                f"the GDS did not start within {GDS_START_S:g}s: waited for {what}"
+            )
+        time.sleep(POLL_S)
+
+
+def _bound_since(transport: list[str], started: float) -> bool:
+    """Whether the GDS has bound both of its ZMQ sockets since it started."""
+    paths = [Path(url.removeprefix("ipc://")) for url in transport[1:]]
+    try:
+        return all(path.stat().st_mtime >= started for path in paths)
+    except FileNotFoundError:
+        return False  # not bound yet; the caller polls until its deadline
+
+
+def _http_answers(url: str) -> bool:
+    try:
+        with urllib.request.urlopen(url, timeout=1.0):
+            return True
+    except (urllib.error.URLError, OSError):
+        return False  # server not up yet; the caller polls until its deadline
+
+
+def run_tests(
+    sticks: dict[str, Stick], bench_path: Path, pytest_args: list[str]
+) -> int:
+    """Run pytest against a GDS on stick one's control port; pytest's exit code."""
+    one = sticks["one"]
+    options = ["--gui", "none", "--output-unframed-data", "unframed-data.log"]
+    started = time.time()
+    with gds(wait_for_ports(one).control, dictionary(one), options) as (
+        process,
+        transport,
+    ):
+        _wait_until(
+            lambda: _bound_since(transport, started), "it bound its sockets", process
+        )
+        command = [
+            "pytest",
+            f"--bench={bench_path}",
+            f"--dictionary={dictionary(one)}",
+            *transport,
+            *pytest_args,
+        ]
+        return subprocess.run(command, cwd=ROOT, check=False).returncode
+
+
+def run_gds(sticks: dict[str, Stick]) -> int:
+    """Run an interactive GDS (web UI) on stick one until interrupted."""
+    one = sticks["one"]
+    with gds(wait_for_ports(one).control, dictionary(one), []) as (process, _):
+        return process.wait()
+
+
+# ----------------------------------------------------------------------
+# Command line
+# ----------------------------------------------------------------------
+
+
+def _run(command: list[str], timeout_s: float | None) -> None:
+    print("+", " ".join(command), flush=True)
+    subprocess.run(command, check=True, timeout=timeout_s)
+
+
+def _arguments(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--bench",
+        type=Path,
+        default=Path(os.environ.get("BENCH", ROOT / "bench.toml")),
+        help="bench file (default: $BENCH, else bench.toml)",
+    )
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("build")
+    commands.add_parser("gds")
+    for name in ("flash", "elf", "probe-args"):
+        commands.add_parser(name).add_argument("role", choices=ROLES)
+    port = commands.add_parser("port")
+    port.add_argument("role", choices=ROLES)
+    port.add_argument("interface", choices=("control", "data"))
+    commands.add_parser("test").add_argument("pytest_args", nargs=argparse.REMAINDER)
+    return parser.parse_args(argv)
+
+
+def _stick_named(sticks: dict[str, Stick], role: str) -> Stick:
+    if role not in sticks:
+        raise BenchError(f"the bench has no stick {role}")
+    return sticks[role]
+
+
+def main(argv: list[str]) -> int:
+    args = _arguments(argv)
+    sticks = load(args.bench)
+    match args.command:
+        case "build":
+            build_images(sticks)
+        case "flash":
+            flash(_stick_named(sticks, args.role))
+        case "test":
+            extra = (
+                args.pytest_args[1:]
+                if args.pytest_args[:1] == ["--"]
+                else args.pytest_args
+            )
+            return run_tests(sticks, args.bench.resolve(), extra)
+        case "gds":
+            return run_gds(sticks)
+        case "port":
+            ports = wait_for_ports(_stick_named(sticks, args.role))
+            print(ports.control if args.interface == "control" else ports.data)
+        case "elf":
+            print(_existing(elf(_stick_named(sticks, args.role))))
+        case "probe-args":
+            print(" ".join(probe_args(_stick_named(sticks, args.role))))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except BenchError as error:
+        print(f"bench: {error}", file=sys.stderr)
+        sys.exit(1)

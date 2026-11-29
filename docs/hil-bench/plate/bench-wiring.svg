@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="252.78mm" height="166.00mm" viewBox="0 -25.00 252.78 166.00" font-family="sans-serif">
+<rect x="0" y="0" width="252.78" height="91.00" rx="3.0" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<rect x="3.00" y="56.00" width="22.00" height="32.00" fill="none" stroke="#0000ff" stroke-width="0.2"/>
+<text x="14.00" y="72.00" font-size="4" text-anchor="middle" fill="#0000ff">probe 1 (M2)</text>
+<circle cx="5.50" cy="83.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="5.50" cy="60.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="22.50" cy="83.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="22.50" cy="60.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<text x="14.00" y="89.00" font-size="3" text-anchor="middle" fill="#0000ff">USB</text>
+<text x="14.00" y="57.00" font-size="3" text-anchor="middle" fill="#0000ff">SWD</text>
+<rect x="37.00" y="7.50" width="32.89" height="80.50" fill="none" stroke="#0000ff" stroke-width="0.2"/>
+<text x="53.45" y="47.75" font-size="4" text-anchor="middle" fill="#0000ff">stick 1 (M2)</text>
+<circle cx="53.44" cy="10.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="42.19" cy="10.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="67.19" cy="85.00" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="42.19" cy="85.00" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<text x="65.58" y="12.70" font-size="3" text-anchor="middle" fill="#0000ff">SMA</text>
+<text x="55.30" y="84.98" font-size="3" text-anchor="middle" fill="#0000ff">USB</text>
+<text x="66.99" y="69.50" font-size="3" text-anchor="middle" fill="#0000ff">SWD</text>
+<rect x="81.89" y="56.00" width="22.00" height="32.00" fill="none" stroke="#0000ff" stroke-width="0.2"/>
+<text x="92.89" y="72.00" font-size="4" text-anchor="middle" fill="#0000ff">probe 2 (M2)</text>
+<circle cx="84.39" cy="83.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="84.39" cy="60.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="101.39" cy="83.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="101.39" cy="60.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<text x="92.89" y="89.00" font-size="3" text-anchor="middle" fill="#0000ff">USB</text>
+<text x="92.89" y="57.00" font-size="3" text-anchor="middle" fill="#0000ff">SWD</text>
+<rect x="115.89" y="7.50" width="32.89" height="80.50" fill="none" stroke="#0000ff" stroke-width="0.2"/>
+<text x="132.34" y="47.75" font-size="4" text-anchor="middle" fill="#0000ff">stick 2 (M2)</text>
+<circle cx="132.33" cy="10.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="121.08" cy="10.50" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="146.08" cy="85.00" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="121.08" cy="85.00" r="1.20" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<text x="144.47" y="12.70" font-size="3" text-anchor="middle" fill="#0000ff">SMA</text>
+<text x="134.19" y="84.98" font-size="3" text-anchor="middle" fill="#0000ff">USB</text>
+<text x="125.96" y="69.36" font-size="3" text-anchor="middle" fill="#0000ff">SWD</text>
+<rect x="193.78" y="3.00" width="56.00" height="85.00" fill="none" stroke="#0000ff" stroke-width="0.2"/>
+<text x="221.78" y="45.50" font-size="4" text-anchor="middle" fill="#0000ff">Pi (M2.5)</text>
+<circle cx="246.28" cy="6.50" r="1.45" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="246.28" cy="64.50" r="1.45" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="197.28" cy="6.50" r="1.45" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<circle cx="197.28" cy="64.50" r="1.45" fill="none" stroke="#ff0000" stroke-width="0.1"/>
+<text x="221.78" y="89.00" font-size="3" text-anchor="middle" fill="#0000ff">USB</text>
+<text x="193.78" y="15.20" font-size="3" text-anchor="middle" fill="#0000ff">PWR</text>
+<polyline points="14.00,88.00 14.00,112.00 239.78,112.00 239.78,88.00" fill="none" stroke="#222222" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<polyline points="55.30,83.98 55.30,106.00 227.78,106.00 227.78,88.00" fill="none" stroke="#222222" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<polyline points="92.89,88.00 92.89,100.00 215.78,100.00 215.78,88.00" fill="none" stroke="#222222" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<polyline points="134.19,83.98 134.19,94.00 203.78,94.00 203.78,88.00" fill="none" stroke="#222222" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<polyline points="14.00,56.00 14.00,-2.50 75.89,-2.50 75.89,68.50 66.99,68.50" fill="none" stroke="#1a9850" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<polyline points="92.89,56.00 92.89,50.00 109.89,50.00 109.89,68.36 125.96,68.36" fill="none" stroke="#1a9850" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<polyline points="65.58,11.70 65.58,-12.50 144.47,-12.50 144.47,11.70" fill="none" stroke="#e66101" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<polyline points="193.78,14.20 171.28,14.20 171.28,-25.00" fill="none" stroke="#d7191c" stroke-width="1.2" stroke-linejoin="round" stroke-opacity="0.8"/>
+<line x1="3.0" y1="121.0" x2="11.0" y2="121.0" stroke="#222222" stroke-width="1.2"/>
+<text x="13.0" y="122.2" font-size="3.2">USB</text>
+<line x1="3.0" y1="125.5" x2="11.0" y2="125.5" stroke="#1a9850" stroke-width="1.2"/>
+<text x="13.0" y="126.7" font-size="3.2">SWD (probe D port to stick JST-SH)</text>
+<line x1="3.0" y1="130.0" x2="11.0" y2="130.0" stroke="#e66101" stroke-width="1.2"/>
+<text x="13.0" y="131.2" font-size="3.2">RF: 30 dB attenuator on each SMA, jumper between</text>
+<line x1="3.0" y1="134.5" x2="11.0" y2="134.5" stroke="#d7191c" stroke-width="1.2"/>
+<text x="13.0" y="135.7" font-size="3.2">Pi USB-C power, out over the top edge</text>
+</svg>

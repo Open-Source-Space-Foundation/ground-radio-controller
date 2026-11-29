@@ -1,0 +1,141 @@
+# Hardware-in-the-loop tests
+
+These tests run the real firmware on real sticks: the build CI uploads is
+flashed onto a bench, and pytest drives it through a GDS and the sticks' data
+ports. Nothing is simulated, so they catch what a successful build cannot:
+USB behaviour, the radio link, asserts that only fire on real traffic.
+
+## Why
+
+PR #33 (Zephyr 4.5) built on every board and merged without a hardware run.
+On hardware it broke the stick three ways, fixed in 763424c:
+
+<!-- markdownlint-disable MD013 -->
+
+| Fault | Symptom | Caught by |
+| --- | --- | --- |
+| CDC ACM `poll_out` truncated TX to about 128 bytes | GDS decoded no 1024-byte TM frame | every GDS test: setup times out on `FrameworkVersion`; `test_downlinks_telemetry` |
+| Same truncation on the data port | relayed 248-byte frames arrived cut short | `test_link_*_max_size_frame`, the frame-buffer and long tests |
+| `ComQueue` asserted on a raw frame's leading bytes | the stick rebooted on every relayed frame | every two-board link test; on one stick, the reboot check on `test_accepts_valid_tc_frames` |
+| CDC ACM never resumed TX queued while suspended | data port silent until re-enumeration | `test_link_delivers_after_usb_suspend` (Linux) |
+
+<!-- markdownlint-enable MD013 -->
+
+The first row was reproduced on the v3: with the `a88e90c` image every
+one-board test errors in setup (`Timed out waiting for
+CdhCore.version.FrameworkVersion`, GDS logging `Checksum validation failed`),
+and with `763424c` the same tests pass. The existing `make bft1` would have
+caught it; what was missing was a bench that runs it on every change.
+
+Before this suite, `test_accepts_valid_tc_frames` passed on a stick that
+rebooted: a reboot emits no WARNING event. Now every test fails if a stick's
+data port disconnects while it runs, which is how a reboot looks from the host.
+
+## The bench
+
+```text
+                 USB hub (per-port power switching recommended)
+      ┌─────────────────┬───────────────┬────────────────┐
+      │                 │               │                │
+ debug probe ──SWD── stick one     stick two       (probe two, when it arrives)
+                   v3 STM32U575    v2 RP2350
+                       │ RF            │ RF
+                       └──[ ≥40 dB attenuation, ≥2 W ]──┘
+```
+
+- **Stick one** (near): the GDS runs on its control port. It has the probe,
+  so it is reset before every test and can be flashed even when its image is
+  broken.
+- **Stick two** (far): the tests use only its data port. Without a probe it
+  is flashed over USB: `scripts/remote-flash.sh` sends `ARM_BOOTLOADER` and
+  `TRIGGER_BOOTLOADER` through a temporary GDS and loads the UF2 with
+  picotool. It is not reset between tests, and an image that can't take
+  commands needs a person to hold BOOTSEL once.
+- **RF**: cable the antenna ports together through attenuators. The E22
+  modules transmit up to 30 dBm and their receivers tolerate about +10 dBm,
+  so a bare cable can destroy a front end. Use at least 40 dB total, with the
+  first attenuator rated for 2 W; 50–60 dB puts the receiver near −20 dBm and
+  keeps the link clean. The cable also keeps the bench off the air.
+
+[`docs/hil-bench`](../docs/hil-bench/README.md) has the mounting plate (3D
+print or laser cut) and the wiring between the boards.
+
+`bench.toml` (from `bench.example.toml`) describes the bench. Each stick has a
+role, its USB serial, its chip family, its CI build name, its Zephyr board,
+and optionally a probe. `test/bench.py` is the one place that turns this into
+ports, images, flashing and resets; the Makefile, CI and conftest all call it.
+
+### Growing the bench
+
+1. **Now:** v3 with the probe as stick one, v2 as stick two. Add attenuators
+   before running two-board tests.
+2. **When the probes arrive:** put one on the v2. Both sticks are then reset
+   before each test, and either can be flashed from any state. Add a second
+   bench file with the roles swapped, so both families take a turn as the
+   GDS-observed stick, and run both in CI.
+3. **Spare v2:** a third stick for an RP2350↔RP2350 link and a hot spare when
+   a stick is suspect. More can be ordered.
+4. **Flight Control Board v5e:** it runs this firmware as
+   `proves_flight_control_board_v5e`; give it a bench file of its own as stick
+   one so its board support gets the one-board suite.
+
+A switchable hub (`uhubctl`) lets CI power-cycle a wedged stick that has no
+probe. It does not replace BOOTSEL, so probes stay the fix for recovery.
+
+## Running the tests
+
+```sh
+cp bench.example.toml bench.toml   # then edit it for your sticks
+make bft1          # build images, flash stick one, run the one-board tests
+make bft2-main     # build, flash both sticks, run the main two-board tests
+make test1         # run the one-board tests on already-flashed sticks
+make test2-linux   # USB suspend test (Linux only)
+PT_ARGS='-k oversized' make test1   # extra pytest arguments
+```
+
+`make images` builds each stick's image into `hil-images/`, the same layout
+the CI job downloads into. Each `test*` target starts its own GDS on stick
+one's control port and stops it afterwards. `make gds` starts one with the
+web UI for interactive use.
+
+Tests marked `@pytest.mark.family("rp2350")` or `("stm32")` only apply to that
+chip family, and are deselected (not skipped) when stick one is the other.
+
+## CI
+
+The `hil` job in `.github/workflows/ci.yaml` needs `build`, downloads every
+board's image into `hil-images/`, flashes the bench, and runs the one-board,
+two-board and USB suspend suites, plus the long suite on pushes to `main`. It
+runs only on a runner labelled `grc-hil`, and never for pull requests from
+forks: a self-hosted runner must not execute untrusted code.
+
+### Runner setup (Linux)
+
+1. Install Nix with flakes, and register a runner with the label `grc-hil`.
+   Also turn on *Require approval for all outside collaborators* in the
+   repository's Actions settings.
+2. Put the bench file outside the checkout and point the runner at it in the
+   runner's `.env`: `BENCH=/home/runner/bench.toml`.
+3. Give the runner user access to the sticks, the probes and the RP2350
+   bootloader, and keep ModemManager off the sticks' CDC ports (it sends AT
+   commands into them). For example, in
+   `/etc/udev/rules.d/99-grc-hil.rules`:
+
+   <!-- markdownlint-disable MD013 -->
+
+   ```text
+   # Ground Radio Controller sticks: serial ports, no ModemManager
+   SUBSYSTEM=="tty", ATTRS{idVendor}=="0028", ATTRS{idProduct}=="000f", MODE="0660", GROUP="plugdev", ENV{ID_MM_DEVICE_IGNORE}="1"
+   # Let the USB suspend test drive runtime power management
+   ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0028", ATTR{idProduct}=="000f", RUN+="/bin/chmod 0666 /sys%p/power/control /sys%p/power/autosuspend_delay_ms"
+   # RP2350 BOOTSEL (picotool) and the Raspberry Pi Debug Probe (probe-rs)
+   SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f", MODE="0660", GROUP="plugdev"
+   SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000c", MODE="0660", GROUP="plugdev"
+   ```
+
+   <!-- markdownlint-enable MD013 -->
+
+   Add the runner user to `plugdev`, then `udevadm control --reload` and
+   replug the sticks.
+4. Flash each stick once by hand (`make flash2`) and run `make test1` to
+   check the bench before enabling the job.

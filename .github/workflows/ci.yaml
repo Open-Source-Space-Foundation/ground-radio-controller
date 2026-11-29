@@ -81,3 +81,66 @@ jobs:
         with:
           name: build-artifacts-${{ matrix.name }}
           path: build-artifacts/
+
+  # Flashes the images `build` made onto the sticks of a hardware-in-the-loop
+  # bench and runs the tests against them. The runner's bench file ($BENCH,
+  # set in the runner's .env) says which sticks are plugged in; test/README.md
+  # describes the bench and the runner setup.
+  hil:
+    needs: build
+    # A self-hosted runner must never run code from a fork's pull request.
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, grc-hil]
+    timeout-minutes: 45
+    steps:
+      - name: Check out
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+
+      # The test venv reads requirements from these two; the tests need no
+      # Zephyr workspace, so this skips `nix run .#setup`.
+      - name: Fetch the submodules the venv needs
+        run: git submodule update --init --depth 1 lib/fprime lib/zephyr-workspace/zephyr
+
+      - name: Download the images
+        uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+        with:
+          pattern: build-artifacts-*
+          path: hil-images
+
+      - name: Flash
+        id: flash
+        run: nix develop -c make flash2
+
+      # Each suite runs even when the one before it failed, but none runs on
+      # sticks that did not flash.
+      - name: One-board tests
+        run: nix develop -c make test1 PT_ARGS=--junitxml=reports/one-board.xml
+
+      - name: Two-board tests
+        if: ${{ !cancelled() && steps.flash.outcome == 'success' }}
+        run: nix develop -c make test2-main PT_ARGS=--junitxml=reports/two-board.xml
+
+      - name: USB suspend tests
+        if: ${{ !cancelled() && steps.flash.outcome == 'success' }}
+        run: nix develop -c make test2-linux PT_ARGS=--junitxml=reports/usb-suspend.xml
+
+      # About ten minutes of airtime, so only on main.
+      - name: Long two-board tests
+        if: ${{ !cancelled() && steps.flash.outcome == 'success' && github.event_name == 'push' }}
+        run: nix develop -c make test2-long PT_ARGS=--junitxml=reports/long.xml
+
+      - name: Upload logs and reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: hil-logs
+          path: |
+            logs/
+            reports/
+            unframed-data.log
+          if-no-files-found: ignore
+          retention-days: 14

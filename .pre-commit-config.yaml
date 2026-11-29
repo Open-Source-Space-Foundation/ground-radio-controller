@@ -155,3 +155,11 @@ repos:
         entry: ruff format
         language: system
         types: [python]
+
+      # Regenerates the HIL bench plate files; fails if a committed one is stale.
+      - id: bench-plate
+        name: bench plate files
+        entry: nix run .#bench-plate
+        language: system
+        files: ^(docs/hil-bench/|flake\.(nix|lock)$)
+        pass_filenames: false

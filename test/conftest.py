@@ -1,160 +1,148 @@
-import subprocess
-import time
+"""Fixtures for the hardware-in-the-loop tests.
+
+The bench file (see test/bench.py) says which sticks are plugged in. Each
+test starts from a fresh boot of the sticks it uses that have a probe, and
+fails if a stick reboots while it runs.
+"""
+
 from pathlib import Path
 
+import bench
 import pytest
 import serial
 
 
-def _open_data_port(port: str) -> serial.Serial:
-    tty = serial.Serial(port=port, timeout=2.0)
-    tty.reset_input_buffer()
-    return tty
-
-
 def pytest_addoption(parser):
     parser.addoption(
-        "--data-port-one",
-        action="append",
-        default=[],
-        help="list of data_port_ones to pass to test functions",
-    )
-    parser.addoption(
-        "--data-port-two",
-        action="append",
-        default=[],
-        help="list of data_port_twos to pass to test functions",
-    )
-    parser.addoption(
-        "--probe-usb-id",
-        action="store",
-        default="",
-        help="debug probe USB VID:PID-interface",
-    )
-    parser.addoption(
-        "--probe-one",
-        action="store",
-        default="",
-        help="debug probe serial for board one",
-    )
-    parser.addoption(
-        "--probe-two",
-        action="store",
-        default="",
-        help="debug probe serial for board two",
+        "--bench",
+        default="bench.toml",
+        help="bench file describing the sticks (see bench.example.toml)",
     )
     parser.addoption(
         "--no-reset-before-test",
         action="store_true",
         default=False,
-        help="do not reset board hardware before each test",
+        help="do not reset the sticks before each test",
     )
 
 
-def pytest_generate_tests(metafunc):
-    if "data_port_one" in metafunc.fixturenames:
-        metafunc.parametrize(
-            "data_port_one",
-            metafunc.config.getoption("--data-port-one"),
-            indirect=True,
-        )
-    if "data_port_two" in metafunc.fixturenames:
-        metafunc.parametrize(
-            "data_port_two",
-            metafunc.config.getoption("--data-port-two"),
-            indirect=True,
-        )
-
-
-def _wait_for_data_ports(data_ports):
-    paths = [Path(data_port) for data_port in data_ports]
-    deadline = time.monotonic() + 10.0
-    while time.monotonic() < deadline and not all(path.exists() for path in paths):
-        time.sleep(0.1)
-
-    missing = [path for path in paths if not path.exists()]
-    if missing:
-        pytest.fail(
-            "Timed out waiting for reset data ports: " + ", ".join(map(str, missing))
-        )
-
-
-def _wait_for_gds(api):
-    if (
-        api.await_event(
-            # FrameworkVersion is emitted during boot, so this confirms reset finished.
-            # The default start="NOW" ignores stale events from earlier resets.
-            "CdhCore.version.FrameworkVersion",
-            timeout=10,
-        )
-        is None
-    ):
-        pytest.fail(
-            "Timed out waiting for CdhCore.version.FrameworkVersion after board reset"
-        )
-
-    api.send_and_assert_command(
-        # NO_OP confirms GDS can dispatch commands before the test starts.
-        "CdhCore.cmdDisp.CMD_NO_OP",
-        timeout=10,
+def pytest_configure(config):
+    config.addinivalue_line(
+        "markers",
+        "family(name): the test applies only when stick one is that chip family "
+        "(rp2350 or stm32); it is deselected otherwise",
     )
+    config.addinivalue_line(
+        "markers",
+        "reboots: the test reboots a stick on purpose, so its data port may disconnect",
+    )
+
+
+def _load_bench(config) -> dict[str, bench.Stick]:
+    try:
+        return bench.load(Path(config.getoption("--bench")))
+    except bench.BenchError as error:
+        raise pytest.UsageError(str(error)) from error
+
+
+def pytest_collection_modifyitems(config, items):
+    """Deselect the tests written for the chip family stick one is not."""
+    family = _load_bench(config)["one"].family
+
+    def applies(item) -> bool:
+        marker = item.get_closest_marker("family")
+        return marker is None or family in marker.args
+
+    deselected = [item for item in items if not applies(item)]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = [item for item in items if applies(item)]
+
+
+@pytest.fixture(scope="session")
+def sticks(request) -> dict[str, bench.Stick]:
+    return _load_bench(request.config)
+
+
+def _stick(sticks, role: str) -> bench.Stick:
+    if role not in sticks:
+        pytest.fail(f"this test needs stick {role}, and the bench has none")
+    return sticks[role]
+
+
+def _wait_for_boot(api):
+    # FrameworkVersion is emitted during boot, so this confirms reset finished.
+    # The default start="NOW" ignores stale events from earlier resets.
+    if api.await_event("CdhCore.version.FrameworkVersion", timeout=10) is None:
+        pytest.fail(
+            "Timed out waiting for CdhCore.version.FrameworkVersion after reset"
+        )
 
 
 @pytest.fixture(autouse=True)
-def reset_boards_between_tests(request):
-    config = request.config
-    data_ports = [config.getoption("--data-port-one")[0]]
+def reset_sticks_between_tests(request, sticks):
+    """Reset, over its probe, each stick the test uses.
 
-    data_port_two = config.getoption("--data-port-two")
-    if data_port_two:
-        data_ports.append(data_port_two[0])
-
-    if config.getoption("--no-reset-before-test"):
-        _wait_for_data_ports(data_ports)
-        return
-
-    probe_usb_id = config.getoption("--probe-usb-id")
-    probe_serials = [config.getoption("--probe-one")]
-    if data_port_two:
-        probe_serials.append(config.getoption("--probe-two"))
-
+    A stick without a probe is not reset, so it carries its state from one
+    test to the next.
+    """
+    in_use = [
+        _stick(sticks, role)
+        for role in bench.ROLES
+        if f"data_port_{role}" in request.fixturenames
+    ]
+    to_reset = (
+        []
+        if request.config.getoption("--no-reset-before-test")
+        else [stick for stick in in_use if stick.probe is not None]
+    )
     api = None
     if "fprime_test_api" in request.fixturenames:
+        # Join the GDS before the reset, so the boot events are not missed.
         api = request.getfixturevalue("fprime_test_api_session")
 
-    for probe_serial in probe_serials:
-        subprocess.run(
-            [
-                "probe-rs",
-                "reset",
-                "--probe",
-                f"{probe_usb_id}:{probe_serial}",
-            ],
-            check=True,
-            timeout=10.0,
-        )
-
-    _wait_for_data_ports(data_ports)
+    for stick in to_reset:
+        bench.reset(stick)
+    for stick in in_use:
+        bench.wait_for_ports(stick)
 
     if api is None:
         return
+    if any(stick.role == "one" for stick in to_reset):
+        _wait_for_boot(api)
+    # NO_OP confirms GDS can dispatch commands before the test starts.
+    api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=10)
 
-    _wait_for_gds(api)
 
-
-@pytest.fixture
-def data_port_one(request):
-    tty = _open_data_port(request.param)
+def _assert_still_connected(tty: serial.Serial, stick: bench.Stick) -> None:
+    """Fail if the stick rebooted: its USB re-enumerated and took the open port with it."""
     try:
+        _ = (
+            tty.in_waiting
+        )  # asks the OS about the port, so it fails once the port is gone
+    except (serial.SerialException, OSError) as error:
+        pytest.fail(
+            f"stick {stick.role} rebooted during the test: its data port went away ({error})",
+            pytrace=False,
+        )
+
+
+def _data_port(request, stick: bench.Stick):
+    tty = serial.Serial(port=bench.wait_for_ports(stick).data, timeout=2.0)
+    try:
+        tty.reset_input_buffer()
         yield tty
+        if request.node.get_closest_marker("reboots") is None:
+            _assert_still_connected(tty, stick)
     finally:
         tty.close()
 
 
 @pytest.fixture
-def data_port_two(request):
-    tty = _open_data_port(request.param)
-    try:
-        yield tty
-    finally:
-        tty.close()
+def data_port_one(request, sticks):
+    yield from _data_port(request, _stick(sticks, "one"))
+
+
+@pytest.fixture
+def data_port_two(request, sticks):
+    yield from _data_port(request, _stick(sticks, "two"))

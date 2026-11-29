@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # The hardware-in-the-loop bench (see test/README.md).
+  labels:
+    - grc-hil

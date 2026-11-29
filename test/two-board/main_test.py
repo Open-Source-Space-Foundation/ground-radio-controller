@@ -1,49 +1,76 @@
 """These tests require two flashed boards connected to the PC."""
 
-from fprime_gds.common.communication.ccsds.space_data_link import (
-    SpaceDataLinkFramerDeframer,
-)
+import time
+
+from common import assert_no_warnings, max_size_tc_frame, tc_frame
 
 BASELINE_FREQUENCY_HZ = 437400000
 PASS_FREQUENCY_HZ = 437425000
 FAIL_FREQUENCY_HZ = 437435000
-MAX_LORA_DATA_FRAME_SIZE = 248
-TC_FRAME_OVERHEAD_SIZE = 7
 UPLINK_QUEUE_DEPTH = 16
 UPLINK_FRAME_BUFFERS = UPLINK_QUEUE_DEPTH + 1
-SCID = 0x44
-VCID = 1
 ALTERNATE_FRAME_IDS = ((0x45, 3), (0x46, 4))
-
-
-def _tc_frame(payload: bytes, scid: int = SCID, vcid: int = VCID) -> bytes:
-    return SpaceDataLinkFramerDeframer(scid=scid, vcid=vcid, frame_size=None).frame(
-        payload
-    )
-
-
-def _assert_no_warnings(fprime_test_api):
-    warnings = [
-        event.get_str(verbose=True)
-        for event in fprime_test_api.get_event_test_history().retrieve()
-        if "WARNING" in str(event.get_severity())
-    ]
-    assert not warnings, "Unexpected warning events:\n" + "\n".join(warnings)
+# More max-size frames than stick two's 2 KiB USB TX ring holds.
+UNREAD_FRAME_COUNT = 10
+# Airtime of one max-size frame is about 0.9 s at SF8/125 kHz.
+MAX_FRAME_AIRTIME_S = 1.0
 
 
 def test_link_one_to_two_one_packet(fprime_test_api, data_port_one, data_port_two):
     try:
-        sent = _tc_frame(b"one-packet")
+        sent = tc_frame(b"one-packet")
         data_port_one.write(sent)
 
         received = data_port_two.read(len(sent))
         assert received == sent, "Timed out waiting for data from board two"
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
+
+
+def test_link_one_to_two_max_size_frame(fprime_test_api, data_port_one, data_port_two):
+    # A max-size frame is several CDC ACM transfers long on its way to the host.
+    try:
+        sent = max_size_tc_frame(0x11)
+        data_port_one.write(sent)
+
+        assert data_port_two.read(len(sent)) == sent
+    finally:
+        assert_no_warnings(fprime_test_api)
+
+
+def test_link_two_to_one_max_size_frame(fprime_test_api, data_port_one, data_port_two):
+    try:
+        sent = max_size_tc_frame(0x22)
+        data_port_two.write(sent)
+
+        assert data_port_one.read(len(sent)) == sent
+    finally:
+        assert_no_warnings(fprime_test_api)
+
+
+def test_link_recovers_after_unread_data_port(
+    fprime_test_api, data_port_one, data_port_two
+):
+    # With no host reading, stick two must drop frames rather than stall its
+    # downlink for good.
+    data_port_two.close()
+    for fill in range(UNREAD_FRAME_COUNT):
+        data_port_one.write(max_size_tc_frame(fill))
+        time.sleep(MAX_FRAME_AIRTIME_S)
+    data_port_two.open()
+
+    fresh = max_size_tc_frame(0xFF)
+    data_port_one.write(fresh)
+
+    # Frames stick two held while unread may arrive first.
+    received = data_port_two.read_until(
+        fresh, size=len(fresh) * (UNREAD_FRAME_COUNT + 1)
+    )
+    assert received.endswith(fresh)
 
 
 def test_link_one_to_two_back_to_back_packets(data_port_one, data_port_two):
-    packets = [_tc_frame(f"back-to-back-{i}".encode()) for i in range(4)]
+    packets = [tc_frame(f"back-to-back-{i}".encode()) for i in range(4)]
 
     for first, second in zip(packets[::2], packets[1::2]):
         data_port_one.write(first + second)
@@ -55,13 +82,13 @@ def test_link_delivers_gds_command_burst(fprime_test_api, data_port_one, data_po
     # GDS writes a test fixture's commands back to back; every frame must go out
     # without waiting for a later write.
     try:
-        packets = [_tc_frame(f"burst-{i}".encode()) for i in range(3)]
+        packets = [tc_frame(f"burst-{i}".encode()) for i in range(3)]
         for packet in packets:
             data_port_one.write(packet)
         for packet in packets:
             assert data_port_two.read(len(packet)) == packet
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
 
 
 def test_link_allows_different_scids_and_vcids(
@@ -69,21 +96,19 @@ def test_link_allows_different_scids_and_vcids(
 ):
     try:
         for index, (scid, vcid) in enumerate(ALTERNATE_FRAME_IDS):
-            sent = _tc_frame(f"alternate-ids-{index}".encode(), scid=scid, vcid=vcid)
+            sent = tc_frame(f"alternate-ids-{index}".encode(), scid=scid, vcid=vcid)
             data_port_one.write(sent)
 
             received = data_port_two.read(len(sent))
             assert received == sent, "Timed out waiting for data from board two"
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
 
 
 def test_link_recovers_after_frame_buffer_exhaustion(
     fprime_test_api, data_port_one, data_port_two
 ):
-    max_size_packet = _tc_frame(
-        b"x" * (MAX_LORA_DATA_FRAME_SIZE - TC_FRAME_OVERHEAD_SIZE)
-    )
+    max_size_packet = max_size_tc_frame(ord("x"))
 
     data_port_one.write(max_size_packet * (UPLINK_FRAME_BUFFERS + 1))
 
@@ -102,7 +127,7 @@ def test_link_recovers_after_frame_buffer_exhaustion(
 
 def test_link_drops_unframed_bytes(fprime_test_api, data_port_one, data_port_two):
     try:
-        packets = [_tc_frame(b"first"), _tc_frame(b"second")]
+        packets = [tc_frame(b"first"), tc_frame(b"second")]
         received_packets = []
 
         sent = b"junk-before" + packets[0] + b"junk-between"
@@ -117,11 +142,11 @@ def test_link_drops_unframed_bytes(fprime_test_api, data_port_one, data_port_two
             f"received {sum(received == expected for received, expected in zip(received_packets, packets))}"
         )
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
 
 
 def test_link_survives_valid_freq_change(fprime_test_api, data_port_one, data_port_two):
-    sent = _tc_frame(b"freq-ok")
+    sent = tc_frame(b"freq-ok")
 
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.uhf.SET_FREQ",
@@ -141,7 +166,7 @@ def test_link_survives_valid_freq_change(fprime_test_api, data_port_one, data_po
             "Timed out waiting for data from board two after frequency change"
         )
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
         fprime_test_api.send_and_assert_command(
             "ReferenceDeployment.uhf.SET_FREQ",
             [BASELINE_FREQUENCY_HZ],
@@ -152,7 +177,7 @@ def test_link_survives_valid_freq_change(fprime_test_api, data_port_one, data_po
 def test_link_breaks_after_mismatched_freq(
     fprime_test_api, data_port_one, data_port_two
 ):
-    sent = _tc_frame(b"freq-bad")
+    sent = tc_frame(b"freq-bad")
 
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.uhf.SET_FREQ",
@@ -172,7 +197,7 @@ def test_link_breaks_after_mismatched_freq(
             "Unexpectedly received payload across mismatched frequencies"
         )
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
         fprime_test_api.send_and_assert_command(
             "ReferenceDeployment.uhf.SET_FREQ",
             [BASELINE_FREQUENCY_HZ],

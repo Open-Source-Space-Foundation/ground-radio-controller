@@ -1,0 +1,31 @@
+# The hardware-in-the-loop bench: the sticks plugged into this machine.
+# Copy to bench.toml (gitignored), or point $BENCH at a copy elsewhere.
+# test/README.md describes the bench and how to wire it.
+#
+# Stick one is the near stick: the GDS runs on its control port. Stick two is
+# the far stick at the other end of the RF link. One-board tests need only
+# stick one.
+#
+#   usb_serial  serial number the stick enumerates with (picotool info, or
+#               the iSerial of the "F Prime Ground Radio Controller" device)
+#   family      rp2350 or stm32; picks the tests that apply to the stick
+#   build       CI build name; the image is hil-images/build-artifacts-<build>/
+#   board       Zephyr BOARD, used by `make images` to build that image
+#   probe       probe-rs selector VID:PID:SERIAL (`probe-rs list`). Leave it
+#               out for an RP2350 stick without a probe: it is flashed over USB
+#               through BOOTSEL and is not reset between tests.
+#   chip        probe-rs chip name, when probe-rs cannot detect it (STM32)
+
+[one]
+usb_serial = "2037345748455006003B0027"
+family = "stm32"
+build = "proves_radio_stick_v3"
+board = "proves_radio_stick_v3"
+probe = "2e8a:000c:E664A836A33A8037"
+chip = "STM32U575VI"
+
+[two]
+usb_serial = "297879DC695E88EE"
+family = "rp2350"
+build = "proves_radio_stick_v2"
+board = "proves_radio_stick_v2/rp2350a/m33"

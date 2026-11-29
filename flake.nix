@@ -181,6 +181,73 @@
           flash = app "flash" ''
             picotool load -v -x build-artifacts/zephyr.uf2
           '';
+
+          # Regenerate the HIL bench plate files in docs/hil-bench from its scripts.
+          # The text outputs are byte-reproducible on every platform; the images
+          # are not (macOS and Linux rasterize differently), so they are
+          # re-rendered only when a source they show changes, tracked by
+          # images.sha256. A pre-commit hook runs this.
+          bench-plate =
+            let
+              # The Darwin build renames the binary to openscad-unstable, but
+              # meta.mainProgram says openscad on every platform, so getExe
+              # can't find it there.
+              scad = pkgs.openscad-unstable;
+              openscad = "${scad}/bin/${
+                if pkgs.stdenv.hostPlatform.isDarwin then "openscad-unstable" else "openscad"
+              }";
+            in
+            {
+              type = "app";
+              program = pkgs.lib.getExe (
+                pkgs.writeShellApplication {
+                  name = "bench-plate";
+                  runtimeInputs = with pkgs; [
+                    git
+                    coreutils
+                    (python3.withPackages (p: [ p.ezdxf ]))
+                    librsvg
+                  ];
+                  runtimeEnv = {
+                    # Pin the label font so the engraving doesn't depend on the host's fonts.
+                    FONTCONFIG_FILE = pkgs.makeFontsConf {
+                      fontDirectories = [ pkgs.liberation_ttf ];
+                    };
+                    # ezdxf writes its CLASS section in set order, which
+                    # follows Python's per-process string hash seed.
+                    PYTHONHASHSEED = "0";
+                  }
+                  // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+                    # Point libglvnd at Mesa's EGL driver so OpenSCAD renders
+                    # without a display (as nixpkgs' mesa.llvmpipeHook does).
+                    __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+                  };
+                  text = ''
+                    cd "$(git rev-parse --show-toplevel)/docs/hil-bench"
+                    python3 plate/bench_plate.py plate/bench-plate.svg plate/bench-wiring.svg
+                    python3 plate/bench_plate_dxf.py plate/bench-plate.dxf
+                    python3 plate/bench_plate_scad.py plate/bench-plate.scad
+                    # No metadata: it carries a creation timestamp.
+                    ${openscad} --backend=manifold --export-format 3mf \
+                      -O export-3mf/add-meta-data=false \
+                      -o plate/bench-plate.3mf plate/bench-plate.scad
+                    python3 plate/fix_3mf_uuids.py plate/bench-plate.3mf
+                    sources=(plate/bench-plate.svg plate/bench-wiring.svg plate/bench-plate.scad)
+                    want="$(sha256sum "''${sources[@]}")"
+                    if [ -f images.sha256 ] && [ "$(cat images.sha256)" = "$want" ]; then
+                      exit 0
+                    fi
+                    for name in bench-plate bench-wiring; do
+                      rsvg-convert -d 150 -p 150 -b white -o "$name.png" "plate/$name.svg"
+                    done
+                    ${openscad} --backend=manifold --render --camera=126.4,45.5,0,50,0,20,480 \
+                      --imgsize=1600,900 \
+                      --colorscheme=Tomorrow -o bench-plate-3d.png plate/bench-plate.scad
+                    printf '%s\n' "$want" > images.sha256
+                  '';
+                }
+              );
+            };
         }
       );
     };

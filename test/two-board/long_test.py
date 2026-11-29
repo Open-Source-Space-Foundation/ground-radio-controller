@@ -2,32 +2,11 @@
 
 import time
 
-from fprime_gds.common.communication.ccsds.space_data_link import (
-    SpaceDataLinkFramerDeframer,
-)
+from common import MAX_LORA_DATA_FRAME_SIZE, assert_no_warnings, max_size_tc_frame
 
-SCID = 0x44
-VCID = 1
-MAX_TC_FRAME_SIZE = 248
-MAX_TC_FRAME_PAYLOAD_SIZE = 241
 LONG_FRAME_COUNT = 64
 PING_PONG_EXCHANGE_COUNT = 32
 PING_PONG_EXCHANGE_MAX_SECONDS = 60.0
-
-
-def _assert_no_warnings(fprime_test_api):
-    warnings = [
-        event.get_str(verbose=True)
-        for event in fprime_test_api.get_event_test_history().retrieve()
-        if "WARNING" in str(event.get_severity())
-    ]
-    assert not warnings, "Unexpected warning events:\n" + "\n".join(warnings)
-
-
-def _tc_frame(payload: bytes) -> bytes:
-    return SpaceDataLinkFramerDeframer(scid=SCID, vcid=VCID, frame_size=None).frame(
-        payload
-    )
 
 
 def test_link_one_to_two_64_max_tc_frames(
@@ -35,8 +14,7 @@ def test_link_one_to_two_64_max_tc_frames(
 ):
     try:
         frames = [
-            _tc_frame(bytes([frame_number]) * MAX_TC_FRAME_PAYLOAD_SIZE)
-            for frame_number in range(LONG_FRAME_COUNT)
+            max_size_tc_frame(frame_number) for frame_number in range(LONG_FRAME_COUNT)
         ]
         sent = b"".join(frames)
         received = b""
@@ -51,10 +29,10 @@ def test_link_one_to_two_64_max_tc_frames(
 
         assert received == sent, (
             f"Expected {len(frames)} packets from board two, "
-            f"received {len(received) / MAX_TC_FRAME_SIZE:g}"
+            f"received {len(received) / MAX_LORA_DATA_FRAME_SIZE:g}"
         )
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
 
 
 def test_link_two_to_one_64_max_tc_frames(
@@ -62,8 +40,7 @@ def test_link_two_to_one_64_max_tc_frames(
 ):
     try:
         frames = [
-            _tc_frame(bytes([frame_number]) * MAX_TC_FRAME_PAYLOAD_SIZE)
-            for frame_number in range(LONG_FRAME_COUNT)
+            max_size_tc_frame(frame_number) for frame_number in range(LONG_FRAME_COUNT)
         ]
         sent = b"".join(frames)
         received = b""
@@ -78,21 +55,18 @@ def test_link_two_to_one_64_max_tc_frames(
 
         assert received == sent, (
             f"Expected {len(frames)} packets from board one, "
-            f"received {len(received) / MAX_TC_FRAME_SIZE:g}"
+            f"received {len(received) / MAX_LORA_DATA_FRAME_SIZE:g}"
         )
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
 
 
 def test_ping_pong_one_two(fprime_test_api, data_port_one, data_port_two):
     try:
         exchanges = [
             (
-                _tc_frame(bytes([packet_number]) * MAX_TC_FRAME_PAYLOAD_SIZE),
-                _tc_frame(
-                    bytes([packet_number + PING_PONG_EXCHANGE_COUNT])
-                    * MAX_TC_FRAME_PAYLOAD_SIZE
-                ),
+                max_size_tc_frame(packet_number),
+                max_size_tc_frame(packet_number + PING_PONG_EXCHANGE_COUNT),
             )
             for packet_number in range(PING_PONG_EXCHANGE_COUNT)
         ]
@@ -114,4 +88,4 @@ def test_ping_pong_one_two(fprime_test_api, data_port_one, data_port_two):
             f"took {elapsed:.1f}s"
         )
     finally:
-        _assert_no_warnings(fprime_test_api)
+        assert_no_warnings(fprime_test_api)
