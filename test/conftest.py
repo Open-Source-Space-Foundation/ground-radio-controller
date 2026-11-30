@@ -6,6 +6,7 @@ fails if a stick reboots while it runs.
 """
 
 import os
+import subprocess
 from pathlib import Path
 
 import bench
@@ -133,13 +134,21 @@ def _assert_not_rebooted(stick: bench.Stick, nodes: tuple[int, int]) -> None:
         )
 
 
+def _reset_and_wait(to_reset: list[bench.Stick], in_use: list[bench.Stick]) -> None:
+    for stick in to_reset:
+        bench.reset(stick)
+    for stick in in_use:
+        bench.wait_for_ports(stick)
+
+
 @pytest.fixture(autouse=True)
 def reset_sticks_between_tests(request, sticks):
     """Reset, over its probe, each stick the test uses, and fail the test if
     one reboots while it runs.
 
     A stick without a probe is not reset, so it carries its state from one
-    test to the next.
+    test to the next. If the reset or the wait fails, the bench is recovered
+    (`make recover`) and both are tried once more.
     """
     in_use = [_stick(sticks, role) for role in bench.ROLES if _uses(request, role)]
     to_reset = (
@@ -153,10 +162,15 @@ def reset_sticks_between_tests(request, sticks):
         api = request.getfixturevalue("fprime_test_api_session")
         api.clear_histories()
 
-    for stick in to_reset:
-        bench.reset(stick)
-    for stick in in_use:
-        bench.wait_for_ports(stick)
+    try:
+        _reset_and_wait(to_reset, in_use)
+    except (bench.BenchError, subprocess.SubprocessError) as error:
+        # A probe or the USB controller can wedge partway through a suite (see
+        # test/README.md). Recover the bench once and reset again, so a wedge
+        # fails at most this test, not every test left in the suite.
+        print(f"bench: {error}; recovering the bench", flush=True)
+        bench.recover(sticks)
+        _reset_and_wait(to_reset, in_use)
 
     if api is not None:
         for stick in to_reset:

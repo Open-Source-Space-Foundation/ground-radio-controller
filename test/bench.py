@@ -309,8 +309,8 @@ def wait_for_ports(stick: Stick, timeout_s: float = ENUMERATE_S) -> Ports:
 def missing(sticks: dict[str, Stick]) -> list[str]:
     """The sticks and probes in the bench file that are not on USB right now.
 
-    An RP2350 stick in BOOTSEL is on USB, though it runs no image: no reset
-    brings it back, and flashing it does. A probe is found by the serial
+    An RP2350 stick in BOOTSEL is on USB, though it runs no image: with a
+    broken image, no reset brings it back, and flashing it does. A probe is found by the serial
     number in its selector, through the serial port every Raspberry Pi Debug
     Probe has.
     """
@@ -384,14 +384,42 @@ def recover(sticks: dict[str, Stick]) -> None:
     """If a stick or probe is off USB, or a probe does not answer, bring them
     back: reset each stick that is off USB over its probe, and if that is not
     enough, reset the host's USB controller. If that is not enough either,
-    switch the USB power off and on and try both once more.
+    switch the USB power off and on and try both once more. Then reset each
+    stick left in BOOTSEL over its probe, once.
 
     The controller can stop enumerating every device on it, or leave the
     probes on USB without answering; rebinding its driver brings them back.
     A stick can stop answering USB on its own, after a USB suspend; the
     controller reset does not bring it back, and resetting the stick does. A
     probe can stop enumerating altogether; only losing power brings it back.
+    An RP2350 can come back from the controller reset in BOOTSEL.
     """
+    _bring_back(sticks)
+    _reset_in_bootsel(sticks)
+
+
+def _reset_in_bootsel(sticks: dict[str, Stick]) -> None:
+    """Reset, over its probe, each stick in BOOTSEL whose probe answers. One
+    with a good image boots it. One with a broken image stays in BOOTSEL,
+    which is not a fault: flashing it brings it back."""
+    for stick in sticks.values():
+        if not (
+            stick.probe is not None
+            and stick.family == "rp2350"
+            and _in_bootsel(stick)
+            and _answers(stick)
+        ):
+            continue
+        print(f"bench: resetting stick {stick.role} out of BOOTSEL", flush=True)
+        _run(["probe-rs", "reset", *probe_args(stick)], timeout_s=30.0)
+        try:
+            wait_for_ports(stick)
+        except BenchError as error:
+            # Expected for a broken image; the flash that follows fixes it.
+            print(f"bench: {error}; it stays in BOOTSEL until flashed", flush=True)
+
+
+def _bring_back(sticks: dict[str, Stick]) -> None:
     found = faults(sticks)
     if not found:
         print(
