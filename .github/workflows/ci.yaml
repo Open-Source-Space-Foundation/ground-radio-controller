@@ -134,8 +134,8 @@ jobs:
           PEER: ${{ matrix.peer }}
         run: nix develop -c scripts/fetch-main-image.sh "$PEER"
 
-      # An earlier job can leave the runner's USB controller stuck, with the
-      # sticks off USB; this resets it only then.
+      # An earlier job can leave sticks off USB or probes not answering; this
+      # resets those sticks, or the runner's USB controller, only then.
       - name: Recover the bench's USB
         run: nix develop -c make recover
 
@@ -165,14 +165,22 @@ jobs:
         if: ${{ !cancelled() && steps.flash.outcome == 'success' && github.event_name == 'push' }}
         run: nix develop -c make test2-long PT_ARGS=--junitxml=reports/long.xml
 
+      # The GDS names its test logs with the time, colons included, and
+      # upload-artifact refuses a path with a colon, so they go up as one tarball.
+      - name: Pack logs and reports
+        if: ${{ !cancelled() }}
+        run: |
+          paths=()
+          for path in logs reports unframed-data.log; do
+            if [ -e "$path" ]; then paths+=("$path"); fi
+          done
+          if [ "${#paths[@]}" -gt 0 ]; then tar -czf hil-logs.tar.gz "${paths[@]}"; fi
+
       - name: Upload logs and reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: hil-logs-${{ matrix.dut }}
-          path: |
-            logs/
-            reports/
-            unframed-data.log
+          path: hil-logs.tar.gz
           if-no-files-found: ignore
           retention-days: 14

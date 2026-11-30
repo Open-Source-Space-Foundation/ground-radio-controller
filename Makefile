@@ -55,7 +55,7 @@ gds: check-no-gds ## Run a GDS with the web UI on stick one
 	$(BENCH_PY) gds
 
 .PHONY: recover
-recover: ## Reset the USB controller if a stick or probe is off USB (CI runner)
+recover: ## Bring back sticks and probes that are off USB or do not answer (CI runner)
 	$(BENCH_PY) recover
 
 .PHONY: flash1 flash2only flash2

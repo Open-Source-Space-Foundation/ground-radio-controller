@@ -9,7 +9,8 @@ stick's ports, image and probe are worked out in one place.
     python test/bench.py flash one             flash stick one with its image
     python test/bench.py test -- PYTEST_ARGS   run pytest against a GDS on stick one
     python test/bench.py gds                   run an interactive GDS on stick one
-    python test/bench.py recover               reset the USB controller if a stick or probe is off USB
+    python test/bench.py recover               bring back sticks and probes that are off USB or do not
+                                               answer, by resetting them or the USB controller
     python test/bench.py port one data         print a stick's data (or control) port
     python test/bench.py elf one               print the path of a stick's image
     python test/bench.py probe-args one        print a stick's probe-rs selector flags
@@ -63,6 +64,9 @@ RESET_POLL_S = 0.02
 RESET_USB = ["sudo", "--non-interactive", "/usr/local/sbin/grc-hil-reset-usb"]
 RESET_USB_S = 180.0
 RECOVER_S = 60.0
+# CPUID is at this address on every Cortex-M, and reading it does not halt the core.
+CPUID = "0xE000ED00"
+PROBE_CHECK_S = 30.0
 
 SERIAL_PATTERN = re.compile(r"[0-9A-F]{16,32}")
 BUILD_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
@@ -301,31 +305,91 @@ def missing(sticks: dict[str, Stick]) -> list[str]:
     ]
 
 
-def recover(sticks: dict[str, Stick]) -> None:
-    """If a stick or probe is off USB, reset the host's USB controller and wait
-    until all of them are back.
+def _answers(stick: Stick) -> bool:
+    """Whether the stick's probe can read its chip's memory."""
+    try:
+        result = subprocess.run(
+            ["probe-rs", "read", *probe_args(stick), "b32", CPUID, "1"],
+            # The return code is the answer, so a failure is not an exception.
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=PROBE_CHECK_S,
+        )
+    except subprocess.TimeoutExpired:
+        # A hung probe is what this checks for, so it is an answer, not an error.
+        return False
+    if result.returncode != 0:
+        print(result.stderr, end="", file=sys.stderr, flush=True)
+    return result.returncode == 0
 
-    The controller can stop enumerating every device on it, and a port power
-    cycle does not bring them back; rebinding its driver does.
-    """
-    gone = missing(sticks)
-    if not gone:
-        print("bench: every stick and probe is on USB", flush=True)
-        return
-    print(
-        f"bench: not on USB: {', '.join(gone)}; resetting the USB controller",
-        flush=True,
-    )
-    _run(RESET_USB, timeout_s=RESET_USB_S)
-    deadline = time.monotonic() + RECOVER_S
-    while gone := missing(sticks):
+
+def faults(sticks: dict[str, Stick]) -> list[str]:
+    """What is wrong with the bench's USB right now: the sticks and probes that
+    are off it, or else the probes that are on it but do not answer."""
+    return missing(sticks) or [
+        f"stick {stick.role}'s probe ({stick.probe}) does not answer"
+        for stick in sticks.values()
+        if stick.probe is not None and not _answers(stick)
+    ]
+
+
+def _faults_after(sticks: dict[str, Stick], timeout_s: float) -> list[str]:
+    """The bench's faults once they clear, or those left after timeout_s."""
+    deadline = time.monotonic() + timeout_s
+    while found := faults(sticks):
         if time.monotonic() >= deadline:
-            raise BenchError(
-                f"still not on USB {RECOVER_S:g}s after resetting the USB controller: "
-                f"{', '.join(gone)}"
-            )
+            return found
         time.sleep(POLL_S)
-    print("bench: every stick and probe is back on USB", flush=True)
+    return []
+
+
+def _reset_off_usb(sticks: dict[str, Stick]) -> bool:
+    """Reset, over its probe, each stick that is off USB while its probe
+    answers. Whether it reset any."""
+    off_usb = [
+        stick
+        for stick in sticks.values()
+        if stick.probe is not None and find_ports(stick) is None and _answers(stick)
+    ]
+    for stick in off_usb:
+        print(f"bench: resetting stick {stick.role} over its probe", flush=True)
+        reset(stick)
+    return bool(off_usb)
+
+
+def recover(sticks: dict[str, Stick]) -> None:
+    """If a stick or probe is off USB, or a probe does not answer, bring them
+    back: reset each stick that is off USB over its probe, and if that is not
+    enough, reset the host's USB controller.
+
+    The controller can stop enumerating every device on it, or leave the
+    probes on USB without answering; rebinding its driver brings them back,
+    and a port power cycle does not. A stick can stop answering USB on its
+    own, after a USB suspend; the controller reset does not bring it back,
+    and resetting the stick does.
+    """
+    found = faults(sticks)
+    if not found:
+        print(
+            "bench: every stick and probe is on USB, and every probe answers",
+            flush=True,
+        )
+        return
+    print(f"bench: {', '.join(found)}", flush=True)
+    if _reset_off_usb(sticks) and not (found := _faults_after(sticks, ENUMERATE_S)):
+        print("bench: every stick is back on USB", flush=True)
+        return
+    print("bench: resetting the USB controller", flush=True)
+    _run(RESET_USB, timeout_s=RESET_USB_S)
+    found = _faults_after(sticks, RECOVER_S)
+    if found and _reset_off_usb(sticks):
+        found = _faults_after(sticks, ENUMERATE_S)
+    if found:
+        raise BenchError(
+            f"after resetting the USB controller and the sticks: {', '.join(found)}"
+        )
+    print("bench: every stick and probe is back, and every probe answers", flush=True)
 
 
 # ----------------------------------------------------------------------

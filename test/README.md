@@ -112,8 +112,9 @@ The `hil` job in `.github/workflows/ci.yaml` runs once per board under test
 (`proves_radio_stick_v3` and `proves_radio_stick_v2`), as `build` runs once
 per board. Each run:
 
-1. resets the runner's USB controller if a stick or probe is off USB
-   (`make recover`), which an earlier run can leave stuck;
+1. brings back the sticks and probes an earlier run left off USB or not
+   answering (`make recover`): it resets a stick over its probe, and the
+   runner's USB controller if that is not enough;
 2. flashes the board under test with the image `build` just made;
 3. flashes its peer, the other stick, with the peer board's image from the
    latest passing run on `main` (`scripts/fetch-main-image.sh`), so a failure

@@ -22,8 +22,9 @@ steps 1–3 of [Runner setup](../test/README.md#runner-setup-linux).
   rebinds the driver of the controller at `usb_controller` (set it in the
   inventory). A sudo rule lets `runner` run it, with no arguments, and nothing
   else. The hil job runs it through `make recover` when a stick or probe is off
-  USB: the Pi's controller can stop enumerating everything on it, and a port
-  power cycle does not bring the devices back. Leave `usb_controller` unset and
+  USB or a probe does not answer: the Pi's controller can stop enumerating
+  everything on it, or leave the probes on USB without answering, and a port
+  power cycle does not bring them back. Leave `usb_controller` unset and
   neither is installed.
 - **The runner** in `/home/runner/actions-runner`, registered to this
   repository and run by systemd as `actions-runner.service`. Every job gets
