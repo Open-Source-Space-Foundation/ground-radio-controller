@@ -78,20 +78,30 @@ def _stick(sticks, role: str) -> bench.Stick:
     return sticks[role]
 
 
-# The stick sends its boot events before the GDS has reopened its port, and
-# the USB stack drops what does not fit in its buffer, so one boot in many
-# loses them. A second reset rarely does.
+# A stick that answers no NO_OP within the deadline is reset once more.
 BOOT_ATTEMPTS = 2
+BOOT_DEADLINE_S = 10.0
+NO_OP_TIMEOUT_S = 2.0
+NO_OP_ATTEMPTS = int(BOOT_DEADLINE_S / NO_OP_TIMEOUT_S)
 
 
 def _booted(api) -> bool:
-    # FrameworkVersion is emitted during boot, so this confirms reset finished.
-    # The histories were cleared before the reset, so searching from the
-    # start finds only this boot's event, even one that arrived while the
-    # ports came back.
-    return (
-        api.await_event("CdhCore.version.FrameworkVersion", start=0, timeout=10)
+    """Whether stick one, which bench.reset saw leave USB, answers a NO_OP.
+
+    Its boot events go out once, sometimes before the GDS has reopened its port,
+    so they can be lost. A command sent before then is lost too, so it is
+    sent again until one is answered. NO_OP is safe to send twice.
+    """
+    completed = api.get_event_pred(
+        "cmdDisp.OpCodeCompleted",
+        [api.translate_command_name("CdhCore.cmdDisp.CMD_NO_OP")],
+    )
+    return any(
+        api.send_and_await_event(
+            "CdhCore.cmdDisp.CMD_NO_OP", events=completed, timeout=NO_OP_TIMEOUT_S
+        )
         is not None
+        for _ in range(NO_OP_ATTEMPTS)
     )
 
 
@@ -104,10 +114,7 @@ def _reset_until_booted(api, stick: bench.Stick) -> None:
             bench.wait_for_ports(stick)
         if _booted(api):
             return
-    pytest.fail(
-        "Timed out waiting for CdhCore.version.FrameworkVersion after "
-        f"{BOOT_ATTEMPTS} resets"
-    )
+    pytest.fail(f"stick one answered no NO_OP after {BOOT_ATTEMPTS} resets")
 
 
 def _uses(request, role: str) -> bool:
@@ -158,7 +165,7 @@ def reset_sticks_between_tests(request, sticks):
     )
     api = None
     if "fprime_test_api" in request.fixturenames:
-        # Join the GDS before the reset, so the boot events are not missed.
+        # Join the GDS before the reset, so it reconnects while the stick boots.
         api = request.getfixturevalue("fprime_test_api_session")
         api.clear_histories()
 
