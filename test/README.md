@@ -125,7 +125,7 @@ per board. Each run:
    answering (`make recover`): it resets a stick over its probe, then the
    runner's USB controller, then switches the USB power off and on, stopping
    as soon as the bench is whole, and recovers again before each suite after
-   the first;
+   the first, and before a test whose stick reset fails;
 2. flashes the board under test with the image `build` just made;
 3. flashes its peer, the other stick, with the peer board's image from the
    latest passing run on `main` (`scripts/fetch-main-image.sh`), so a failure
