@@ -1,0 +1,11 @@
+{
+  "name": "ground-radio-controller",
+  "private": true,
+  "description": "Release tooling only; the firmware is built with F Prime and Zephyr.",
+  "devDependencies": {
+    "@semantic-release/commit-analyzer": "13.0.1",
+    "@semantic-release/github": "12.0.11",
+    "@semantic-release/release-notes-generator": "14.1.1",
+    "semantic-release": "25.0.9"
+  }
+}

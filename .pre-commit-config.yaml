@@ -3,6 +3,7 @@
 # so every hook is `language: system`; pre-commit manages no environments.
 #
 # A hook that changes a file fails the run.
+default_install_hook_types: [pre-commit, commit-msg]
 repos:
   - repo: local
     hooks:
@@ -170,3 +171,12 @@ repos:
         language: system
         files: ^(docs/hil-bench/|flake\.(nix|lock)$)
         pass_filenames: false
+
+      # The release job reads conventional commit subjects, so a commit whose
+      # subject is not one is stopped here, and by the pr-title workflow on a PR.
+      - id: conventional-commit
+        name: conventional commit
+        entry: scripts/check-commit-msg.sh
+        language: system
+        stages: [commit-msg]
+        always_run: true
