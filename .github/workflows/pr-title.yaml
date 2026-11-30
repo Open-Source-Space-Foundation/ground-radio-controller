@@ -34,7 +34,12 @@ jobs:
 
       # The same check the commit-msg hook runs, from the cocogitto that
       # flake.lock pins; only cocogitto is fetched, not the dev shell.
+      # cog prints the author with the message it verifies and panics when git
+      # has no user.name, as on a runner. The values are never used.
       - name: Check the title
         env:
           TITLE: ${{ github.event.pull_request.title }}
-        run: nix shell --inputs-from . nixpkgs#cocogitto -c cog verify "$TITLE"
+        run: |
+          git config user.name pr-title
+          git config user.email pr-title@users.noreply.github.com
+          nix shell --inputs-from . nixpkgs#cocogitto -c cog verify "$TITLE"
