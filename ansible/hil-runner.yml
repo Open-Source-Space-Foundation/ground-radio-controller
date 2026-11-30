@@ -75,6 +75,40 @@
             mode: "0440"
             validate: visudo -cf %s
 
+    # Every hil job starts with it (`make power-cycle`). Without
+    # usb_power_hubs, neither it nor its sudo rule exists.
+    - name: Let the runner power-cycle the USB ports
+      when: usb_power_hubs | length > 0
+      block:
+        - name: Check the USB hub settings
+          ansible.builtin.assert:
+            that:
+              - usb_power_hubs | select('match', '^[0-9]+(-[0-9]+(\.[0-9]+)*)?$') | list == usb_power_hubs
+            fail_msg: usb_power_hubs must list uhubctl hub locations like 1-1 or 2.
+
+        - name: Install uhubctl
+          ansible.builtin.apt:
+            name: uhubctl
+
+        - name: Install the USB power cycle
+          ansible.builtin.template:
+            src: grc-hil-cycle-usb-power.j2
+            dest: /usr/local/sbin/grc-hil-cycle-usb-power
+            owner: root
+            group: root
+            mode: "0755"
+
+        # The "" allows the command only without arguments.
+        - name: Allow the runner to run the power cycle with sudo
+          ansible.builtin.copy:
+            dest: /etc/sudoers.d/grc-hil-cycle-usb-power
+            content: |
+              {{ runner_user }} ALL=(root) NOPASSWD: /usr/local/sbin/grc-hil-cycle-usb-power ""
+            owner: root
+            group: root
+            mode: "0440"
+            validate: visudo -cf %s
+
     - name: Check for an installed Nix
       ansible.builtin.stat:
         path: /nix/var/nix/profiles/default/bin/nix

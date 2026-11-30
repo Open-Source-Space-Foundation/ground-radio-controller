@@ -134,10 +134,10 @@ jobs:
           PEER: ${{ matrix.peer }}
         run: nix develop -c scripts/fetch-main-image.sh "$PEER"
 
-      # An earlier job can leave sticks off USB or probes not answering; this
-      # resets those sticks, or the runner's USB controller, only then.
-      - name: Recover the bench's USB
-        run: nix develop -c make recover
+      # An earlier job can leave a probe that no longer enumerates, which only
+      # losing power brings back, so every job starts the bench from power-up.
+      - name: Power-cycle the bench's USB
+        run: nix develop -c make power-cycle
 
       - name: Flash
         id: flash

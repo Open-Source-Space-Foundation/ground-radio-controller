@@ -58,6 +58,10 @@ gds: check-no-gds ## Run a GDS with the web UI on stick one
 recover: ## Bring back sticks and probes that are off USB or do not answer (CI runner)
 	$(BENCH_PY) recover
 
+.PHONY: power-cycle
+power-cycle: ## Switch the bench's USB power off and on, then recover (CI runner)
+	$(BENCH_PY) power-cycle
+
 .PHONY: flash1 flash2only flash2
 flash1: ## Flash stick one with its image from hil-images/
 	$(BENCH_PY) flash one

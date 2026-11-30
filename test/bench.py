@@ -66,6 +66,9 @@ RESET_ATTEMPTS = 2
 RESET_USB_SCRIPT = Path("/usr/local/sbin/grc-hil-reset-usb")
 RESET_USB = ["sudo", "--non-interactive", str(RESET_USB_SCRIPT)]
 RESET_USB_S = 180.0
+POWER_CYCLE_SCRIPT = Path("/usr/local/sbin/grc-hil-cycle-usb-power")
+POWER_CYCLE = ["sudo", "--non-interactive", str(POWER_CYCLE_SCRIPT)]
+POWER_CYCLE_S = 180.0
 RECOVER_S = 60.0
 # Written into a build cache once `fprime-util generate` finishes, holding the
 # BOARD it generated for. A cache without it is half-generated or stale.
@@ -380,13 +383,14 @@ def _reset_off_usb(sticks: dict[str, Stick]) -> bool:
 def recover(sticks: dict[str, Stick]) -> None:
     """If a stick or probe is off USB, or a probe does not answer, bring them
     back: reset each stick that is off USB over its probe, and if that is not
-    enough, reset the host's USB controller.
+    enough, reset the host's USB controller. If that is not enough either,
+    switch the USB power off and on and try both once more.
 
     The controller can stop enumerating every device on it, or leave the
-    probes on USB without answering; rebinding its driver brings them back,
-    and a port power cycle does not. A stick can stop answering USB on its
-    own, after a USB suspend; the controller reset does not bring it back,
-    and resetting the stick does.
+    probes on USB without answering; rebinding its driver brings them back.
+    A stick can stop answering USB on its own, after a USB suspend; the
+    controller reset does not bring it back, and resetting the stick does. A
+    probe can stop enumerating altogether; only losing power brings it back.
     """
     found = faults(sticks)
     if not found:
@@ -396,24 +400,73 @@ def recover(sticks: dict[str, Stick]) -> None:
         )
         return
     print(f"bench: {', '.join(found)}", flush=True)
+    if not (found := _reset(sticks, found)):
+        return
+    if not POWER_CYCLE_SCRIPT.exists():
+        raise BenchError(
+            f"{', '.join(found)}, and this host has no USB power cycle "
+            f"({POWER_CYCLE_SCRIPT}; see ansible/README.md)"
+        )
+    if found := _reset(sticks, _cycle_power(sticks)):
+        raise BenchError(
+            "after resetting the sticks and the USB controller, and switching "
+            f"the USB power off and on: {', '.join(found)}"
+        )
+    print("bench: every stick and probe is back, and every probe answers", flush=True)
+
+
+def power_cycle(sticks: dict[str, Stick]) -> None:
+    """Switch the power of the bench's USB ports off and on, so every stick
+    and probe starts from power-up, then reset what did not come back."""
+    if not POWER_CYCLE_SCRIPT.exists():
+        raise BenchError(
+            f"this host has no USB power cycle ({POWER_CYCLE_SCRIPT}; "
+            "see ansible/README.md)"
+        )
+    if found := _reset(sticks, _cycle_power(sticks)):
+        raise BenchError(
+            "after switching the USB power off and on, and resetting the "
+            f"sticks and the USB controller: {', '.join(found)}"
+        )
+    print("bench: every stick and probe is on USB, and every probe answers", flush=True)
+
+
+def _reset(sticks: dict[str, Stick], found: list[str]) -> list[str]:
+    """Clear the bench's faults: reset each stick that is off USB over its
+    probe, and if that is not enough, the host's USB controller. The faults
+    left."""
+    if not found:
+        return []
     if _reset_off_usb(sticks) and not (found := _faults_after(sticks, ENUMERATE_S)):
         print("bench: every stick is back on USB", flush=True)
-        return
+        return []
     if not RESET_USB_SCRIPT.exists():
-        raise BenchError(
-            f"{', '.join(found)}, and this host has no USB controller reset "
-            f"({RESET_USB_SCRIPT}; see ansible/README.md)"
+        print(
+            f"bench: this host has no USB controller reset ({RESET_USB_SCRIPT})",
+            flush=True,
         )
+        return found
     print("bench: resetting the USB controller", flush=True)
     _run(RESET_USB, timeout_s=RESET_USB_S)
     found = _faults_after(sticks, RECOVER_S)
     if found and _reset_off_usb(sticks):
         found = _faults_after(sticks, ENUMERATE_S)
-    if found:
-        raise BenchError(
-            f"after resetting the USB controller and the sticks: {', '.join(found)}"
+    if not found:
+        print(
+            "bench: every stick and probe is back, and every probe answers", flush=True
         )
-    print("bench: every stick and probe is back, and every probe answers", flush=True)
+    return found
+
+
+def _cycle_power(sticks: dict[str, Stick]) -> list[str]:
+    """Switch the power of the bench's USB ports off and on. The faults left
+    once the bench is back on USB, or after RECOVER_S."""
+    print("bench: switching the USB power off and on", flush=True)
+    _run(POWER_CYCLE, timeout_s=POWER_CYCLE_S)
+    found = _faults_after(sticks, RECOVER_S)
+    if found:
+        print(f"bench: {', '.join(found)}", flush=True)
+    return found
 
 
 # ----------------------------------------------------------------------
@@ -673,6 +726,7 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
     commands.add_parser("build")
     commands.add_parser("gds")
     commands.add_parser("recover")
+    commands.add_parser("power-cycle")
     for name in ("flash", "elf", "probe-args"):
         commands.add_parser(name).add_argument("role", choices=ROLES)
     port = commands.add_parser("port")
@@ -696,6 +750,8 @@ def main(argv: list[str]) -> int:
             build_images(sticks)
         case "recover":
             recover(sticks)
+        case "power-cycle":
+            power_cycle(sticks)
         case "flash":
             flash(_stick_named(sticks, args.role))
         case "test":
