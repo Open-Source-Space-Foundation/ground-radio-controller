@@ -123,15 +123,18 @@ jobs:
           pattern: build-artifacts-*
           path: artifacts
 
-      # Every board builds a zephyr.uf2, so the release names each file for its board.
+      # The release names each file for its board. Every board builds a
+      # zephyr.elf; only the RP2350 boards build a zephyr.uf2 (the STM32 board
+      # is flashed from its ELF), so the .uf2 is copied where it exists.
       - name: Name the release assets
         run: |
           mkdir release-assets
           for dir in artifacts/build-artifacts-*; do
             board="${dir#artifacts/build-artifacts-}"
-            for file in zephyr.uf2 zephyr.elf; do
-              cp "$dir/$file" "release-assets/$board-$file"
-            done
+            cp "$dir/zephyr.elf" "release-assets/$board-zephyr.elf"
+            if [ -f "$dir/zephyr.uf2" ]; then
+              cp "$dir/zephyr.uf2" "release-assets/$board-zephyr.uf2"
+            fi
           done
 
       - name: Release
