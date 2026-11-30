@@ -7,6 +7,27 @@ from common import MAX_LORA_DATA_FRAME_SIZE, assert_no_warnings, max_size_tc_fra
 LONG_FRAME_COUNT = 64
 PING_PONG_EXCHANGE_COUNT = 32
 PING_PONG_EXCHANGE_MAX_SECONDS = 60.0
+# Issue #29 stopped uplink after about 600 frames of a run; this takes ~20 min.
+SOAK_FRAME_COUNT = 1000
+
+
+def test_link_one_to_two_sustained_uplink(
+    fprime_test_api, data_port_one, data_port_two
+):
+    """Issue #29: one failed LoRa send stopped all uplink. Keep stick one's
+    radio sending back to back, the next frame always queued behind the one
+    on the air, and check that every frame arrives."""
+    frames = [max_size_tc_frame(number % 256) for number in range(SOAK_FRAME_COUNT)]
+    try:
+        data_port_one.write(frames[0])
+        for number, frame in enumerate(frames):
+            if number + 1 < len(frames):
+                data_port_one.write(frames[number + 1])
+            assert data_port_two.read(len(frame)) == frame, (
+                f"frame {number} of {len(frames)} did not arrive at stick two"
+            )
+    finally:
+        assert_no_warnings(fprime_test_api)
 
 
 def test_link_one_to_two_64_max_tc_frames(
