@@ -28,9 +28,10 @@ steps 1–3 of [Runner setup](../test/README.md#runner-setup-linux).
 - **A USB power cycle**, `/usr/local/sbin/grc-hil-cycle-usb-power`, which
   switches the ports of the hubs in `usb_power_hubs` off and on with
   `uhubctl` (installed with it). A sudo rule lets `runner` run it, with no
-  arguments. Every hil job starts with it (`make power-cycle`), since a probe
-  can stop enumerating and only losing power brings it back. On a Pi 4 the
-  four ports switch together, so it restarts the sticks too. Leave
+  arguments. `make recover` runs it when the stick and controller resets
+  leave a fault, since a probe can stop enumerating and only losing power
+  brings it back. On a Pi 4 the four ports switch together, so it restarts
+  the sticks too. Leave
   `usb_power_hubs` unset and neither is installed. With neither this nor the
   controller reset, the runner service also sets `NoNewPrivileges`, which
   blocks sudo.

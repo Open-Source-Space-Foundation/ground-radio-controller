@@ -19,6 +19,7 @@ bench_file: "{{ playbook_dir }}/../bench.toml"
 # inventory; it is machine-specific.
 usb_controller: ""
 usb_controller_driver: xhci_hcd
-# The uhubctl locations of the hubs whose ports power the bench, which every
-# hil job switches off and on (`make power-cycle`). Set them in the inventory.
+# The uhubctl locations of the hubs whose ports power the bench, which the
+# hil job switches off and on when resets do not bring the bench back
+# (`make recover`). Set them in the inventory.
 usb_power_hubs: []

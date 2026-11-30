@@ -415,22 +415,6 @@ def recover(sticks: dict[str, Stick]) -> None:
     print("bench: every stick and probe is back, and every probe answers", flush=True)
 
 
-def power_cycle(sticks: dict[str, Stick]) -> None:
-    """Switch the power of the bench's USB ports off and on, so every stick
-    and probe starts from power-up. It reports what did not come back and
-    leaves it to recover."""
-    if not POWER_CYCLE_SCRIPT.exists():
-        raise BenchError(
-            f"this host has no USB power cycle ({POWER_CYCLE_SCRIPT}; "
-            "see ansible/README.md)"
-        )
-    if not _cycle_power(sticks):
-        print(
-            "bench: every stick and probe is on USB, and every probe answers",
-            flush=True,
-        )
-
-
 def _reset(sticks: dict[str, Stick], found: list[str]) -> list[str]:
     """Clear the bench's faults: reset each stick that is off USB over its
     probe, and if that is not enough, the host's USB controller. The faults
@@ -726,7 +710,6 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
     commands.add_parser("build")
     commands.add_parser("gds")
     commands.add_parser("recover")
-    commands.add_parser("power-cycle")
     for name in ("flash", "elf", "probe-args"):
         commands.add_parser(name).add_argument("role", choices=ROLES)
     port = commands.add_parser("port")
@@ -750,8 +733,6 @@ def main(argv: list[str]) -> int:
             build_images(sticks)
         case "recover":
             recover(sticks)
-        case "power-cycle":
-            power_cycle(sticks)
         case "flash":
             flash(_stick_named(sticks, args.role))
         case "test":
