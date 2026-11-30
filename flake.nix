@@ -43,20 +43,32 @@
           gitleaks
           ruff
           clang-tools
+          # Sets up the HIL runner (ansible/).
+          ansible
+          ansible-lint
+          # Fetches the peer's image from main in the hil job.
+          gh
           (writeShellScriptBin "pre-commit" ''exec ${pre-commit}/bin/pre-commit "$@"'')
         ];
 
-      env = pkgs: {
-        # Marker the Makefile checks to confirm it runs inside the flake.
-        GRC_NIX_SHELL = "1";
-        # Zephyr builds with the Nix-provided ARM toolchain rather than the
-        # downloaded Zephyr SDK.
-        ZEPHYR_TOOLCHAIN_VARIANT = "gnuarmemb";
-        GNUARMEMB_TOOLCHAIN_PATH = "${pkgs.gcc-arm-embedded}";
-        # Never let uv fetch or pick its own interpreter; use the one from Nix.
-        UV_PYTHON_DOWNLOADS = "never";
-        UV_PYTHON_PREFERENCE = "only-system";
-      };
+      env =
+        pkgs:
+        {
+          # Marker the Makefile checks to confirm it runs inside the flake.
+          GRC_NIX_SHELL = "1";
+          # Zephyr builds with the Nix-provided ARM toolchain rather than the
+          # downloaded Zephyr SDK.
+          ZEPHYR_TOOLCHAIN_VARIANT = "gnuarmemb";
+          GNUARMEMB_TOOLCHAIN_PATH = "${pkgs.gcc-arm-embedded}";
+          # Never let uv fetch or pick its own interpreter; use the one from Nix.
+          UV_PYTHON_DOWNLOADS = "never";
+          UV_PYTHON_PREFERENCE = "only-system";
+        }
+        // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # The venv's manylinux wheels (pyzmq) link libstdc++, which Nix's
+          # Python can't find on the host.
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
+        };
 
       # Creates fprime-venv and installs requirements.txt into it, but only when
       # the requirements files or the Python version changed since the last sync.
@@ -163,6 +175,7 @@
             apply_patch lib/zephyr-workspace/zephyr "$PWD/patches/zephyr-sx126x-wakeup-busy-delay.patch"
             apply_patch lib/zephyr-workspace/zephyr "$PWD/patches/zephyr-cdc-acm-resume-tx.patch"
             apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-zephyr-4.5.patch"
+            apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-uart-rx-backpressure.patch"
             apply_patch lib/fprime "$PWD/patches/fprime-comqueue-raw-buffer-apid.patch"
           '';
 

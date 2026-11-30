@@ -20,6 +20,7 @@ lib/zephyr-workspace/*
 *.gcov
 build
 /bench.toml
+/ansible/inventory.yml
 /hil-images/
 /build-hil-*/
 /unframed-data.log

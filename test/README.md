@@ -69,10 +69,14 @@ ports, images, flashing and resets; the Makefile, CI and conftest all call it.
 
 1. **Now:** v3 with the probe as stick one, v2 as stick two. Add attenuators
    before running two-board tests.
-2. **When the probes arrive:** put one on the v2. Both sticks are then reset
-   before each test, and either can be flashed from any state. Add a second
-   bench file with the roles swapped, so both families take a turn as the
-   GDS-observed stick, and run both in CI.
+2. **When the probes arrive:** put one on the v2, after updating its firmware
+   to 2.2.0 or newer (probe-rs refuses older ones; hold the probe's BOOTSEL
+   button and copy `debugprobe.uf2` from
+   [raspberrypi/debugprobe](https://github.com/raspberrypi/debugprobe/releases)
+   onto it). Both sticks are then reset
+   before each test, and either can be flashed from any state. `NEAR=<build>`
+   then makes either stick stick one, which is how CI tests each board in
+   turn (see [CI](#ci)).
 3. **Spare v2:** a third stick for an RP2350↔RP2350 link and a hot spare when
    a stick is suspect. More can be ordered.
 4. **Flight Control Board v5e:** it runs this firmware as
@@ -91,6 +95,7 @@ make bft2-main     # build, flash both sticks, run the main two-board tests
 make test1         # run the one-board tests on already-flashed sticks
 make test2-linux   # USB suspend test (Linux only)
 PT_ARGS='-k oversized' make test1   # extra pytest arguments
+NEAR=proves_radio_stick_v2 make test1   # the stick with that build as stick one
 ```
 
 `make images` builds each stick's image into `hil-images/`, the same layout
@@ -103,13 +108,30 @@ chip family, and are deselected (not skipped) when stick one is the other.
 
 ## CI
 
-The `hil` job in `.github/workflows/ci.yaml` needs `build`, downloads every
-board's image into `hil-images/`, flashes the bench, and runs the one-board,
-two-board and USB suspend suites, plus the long suite on pushes to `main`. It
-runs only on a runner labelled `grc-hil`, and never for pull requests from
-forks: a self-hosted runner must not execute untrusted code.
+The `hil` job in `.github/workflows/ci.yaml` runs once per board under test
+(`proves_radio_stick_v3` and `proves_radio_stick_v2`), as `build` runs once
+per board. Each run:
+
+1. resets the runner's USB controller if a stick or probe is off USB
+   (`make recover`), which an earlier run can leave stuck;
+2. flashes the board under test with the image `build` just made;
+3. flashes its peer, the other stick, with the peer board's image from the
+   latest passing run on `main` (`scripts/fetch-main-image.sh`), so a failure
+   points at the change and not at both ends of the link;
+4. runs the one-board and two-board suites with the board under test as stick
+   one (`NEAR`), so the GDS watches it and the `family` tests follow it, plus
+   the long suite on pushes to `main`;
+5. runs the USB suspend suite with the board under test as stick two, since
+   the GDS keeps stick one's USB awake.
+
+The runs share the bench, so the runner takes them one at a time. They run
+only on a runner labelled `grc-hil`, and never for pull requests from forks: a
+self-hosted runner must not execute untrusted code.
 
 ### Runner setup (Linux)
+
+On a Raspberry Pi, the playbook in [`ansible/`](../ansible/README.md) does
+steps 1–4.
 
 1. Install Nix with flakes, and register a runner with the label `grc-hil`.
    Also turn on *Require approval for all outside collaborators* in the
@@ -118,24 +140,11 @@ forks: a self-hosted runner must not execute untrusted code.
    runner's `.env`: `BENCH=/home/runner/bench.toml`.
 3. Give the runner user access to the sticks, the probes and the RP2350
    bootloader, and keep ModemManager off the sticks' CDC ports (it sends AT
-   commands into them). For example, in
-   `/etc/udev/rules.d/99-grc-hil.rules`:
-
-   <!-- markdownlint-disable MD013 -->
-
-   ```text
-   # Ground Radio Controller sticks: serial ports, no ModemManager
-   SUBSYSTEM=="tty", ATTRS{idVendor}=="0028", ATTRS{idProduct}=="000f", MODE="0660", GROUP="plugdev", ENV{ID_MM_DEVICE_IGNORE}="1"
-   # Let the USB suspend test drive runtime power management
-   ACTION=="add", SUBSYSTEM=="usb", ATTR{idVendor}=="0028", ATTR{idProduct}=="000f", RUN+="/bin/chmod 0666 /sys%p/power/control /sys%p/power/autosuspend_delay_ms"
-   # RP2350 BOOTSEL (picotool) and the Raspberry Pi Debug Probe (probe-rs)
-   SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000f", MODE="0660", GROUP="plugdev"
-   SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="000c", MODE="0660", GROUP="plugdev"
-   ```
-
-   <!-- markdownlint-enable MD013 -->
-
-   Add the runner user to `plugdev`, then `udevadm control --reload` and
-   replug the sticks.
-4. Flash each stick once by hand (`make flash2`) and run `make test1` to
+   commands into them), with the rules in
+   [`ansible/files/99-grc-hil.rules`](../ansible/files/99-grc-hil.rules)
+   copied to `/etc/udev/rules.d/`. Add the runner user to `plugdev`, then
+   `udevadm control --reload` and replug the sticks.
+4. Optional: let the runner user run `make recover`'s USB controller reset
+   with sudo, as the playbook does when `usb_controller` is set.
+5. Flash each stick once by hand (`make flash2`) and run `make test1` to
    check the bench before enabling the job.

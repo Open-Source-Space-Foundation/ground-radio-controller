@@ -2,18 +2,20 @@
 
 import time
 
-from common import assert_no_warnings, max_size_tc_frame, tc_frame
+from common import (
+    MAX_FRAME_AIRTIME_S,
+    UPLINK_FRAME_BUFFERS,
+    assert_no_warnings,
+    max_size_tc_frame,
+    tc_frame,
+)
 
 BASELINE_FREQUENCY_HZ = 437400000
 PASS_FREQUENCY_HZ = 437425000
 FAIL_FREQUENCY_HZ = 437435000
-UPLINK_QUEUE_DEPTH = 16
-UPLINK_FRAME_BUFFERS = UPLINK_QUEUE_DEPTH + 1
 ALTERNATE_FRAME_IDS = ((0x45, 3), (0x46, 4))
-# More max-size frames than stick two's 2 KiB USB TX ring holds.
+# More max-size frames than stick one's 2 KiB USB TX ring holds.
 UNREAD_FRAME_COUNT = 10
-# Airtime of one max-size frame is about 0.9 s at SF8/125 kHz.
-MAX_FRAME_AIRTIME_S = 1.0
 
 
 def test_link_one_to_two_one_packet(fprime_test_api, data_port_one, data_port_two):
@@ -51,19 +53,19 @@ def test_link_two_to_one_max_size_frame(fprime_test_api, data_port_one, data_por
 def test_link_recovers_after_unread_data_port(
     fprime_test_api, data_port_one, data_port_two
 ):
-    # With no host reading, stick two must drop frames rather than stall its
+    # With no host reading, stick one must drop frames rather than stall its
     # downlink for good.
-    data_port_two.close()
+    data_port_one.close()
     for fill in range(UNREAD_FRAME_COUNT):
-        data_port_one.write(max_size_tc_frame(fill))
+        data_port_two.write(max_size_tc_frame(fill))
         time.sleep(MAX_FRAME_AIRTIME_S)
-    data_port_two.open()
+    data_port_one.open()
 
     fresh = max_size_tc_frame(0xFF)
-    data_port_one.write(fresh)
+    data_port_two.write(fresh)
 
-    # Frames stick two held while unread may arrive first.
-    received = data_port_two.read_until(
+    # Frames stick one held while unread may arrive first.
+    received = data_port_one.read_until(
         fresh, size=len(fresh) * (UNREAD_FRAME_COUNT + 1)
     )
     assert received.endswith(fresh)
@@ -105,24 +107,26 @@ def test_link_allows_different_scids_and_vcids(
         assert_no_warnings(fprime_test_api)
 
 
-def test_link_recovers_after_frame_buffer_exhaustion(
-    fprime_test_api, data_port_one, data_port_two
-):
-    max_size_packet = max_size_tc_frame(ord("x"))
+def test_link_delivers_burst_that_fills_uplink_buffers(data_port_one, data_port_two):
+    sent = [max_size_tc_frame(fill) for fill in range(UPLINK_FRAME_BUFFERS)]
 
-    data_port_one.write(max_size_packet * (UPLINK_FRAME_BUFFERS + 1))
+    data_port_one.write(b"".join(sent))
 
-    assert fprime_test_api.await_event(
-        "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable", timeout=2
+    assert [data_port_two.read(len(frame)) for frame in sent] == sent
+
+
+def test_link_recovers_after_frame_buffer_exhaustion(data_port_one, data_port_two):
+    data_port_one.write(max_size_tc_frame(ord("x")) * (UPLINK_FRAME_BUFFERS + 1))
+    time.sleep(UPLINK_FRAME_BUFFERS * MAX_FRAME_AIRTIME_S)
+
+    fresh = max_size_tc_frame(0xFF)
+    data_port_one.write(fresh)
+
+    # Burst frames still on their way may arrive first.
+    received = data_port_two.read_until(
+        fresh, size=len(fresh) * (UPLINK_FRAME_BUFFERS + 2)
     )
-
-    for _ in range(UPLINK_FRAME_BUFFERS):
-        assert data_port_two.read(len(max_size_packet)) == max_size_packet
-
-    # Verify packet can come through after GRC has time to return the buffer
-    data_port_one.write(max_size_packet)
-
-    assert data_port_two.read(len(max_size_packet)) == max_size_packet
+    assert received.endswith(fresh)
 
 
 def test_link_drops_unframed_bytes(fprime_test_api, data_port_one, data_port_two):

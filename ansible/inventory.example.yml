@@ -1,0 +1,14 @@
+---
+# Copy to inventory.yml (gitignored). The host name becomes the runner's name
+# on GitHub.
+hil_runners:
+  hosts:
+    grc-hil:
+      ansible_host: grc-hil.local
+      # Your login on the Pi; it needs sudo.
+      ansible_user: pi
+      # Defaults to the repo's bench.toml.
+      # bench_file: /path/to/bench.toml
+      # The USB host controller's PCI address (`readlink -f /sys/bus/usb/devices/usb1`
+      # shows it); 0000:01:00.0 on a Pi 4. Lets the hil job reset it.
+      usb_controller: "0000:01:00.0"

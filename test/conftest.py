@@ -19,6 +19,12 @@ def pytest_addoption(parser):
         help="bench file describing the sticks (see bench.example.toml)",
     )
     parser.addoption(
+        "--near",
+        default=None,
+        metavar="BUILD",
+        help="make the stick with this CI build stick one",
+    )
+    parser.addoption(
         "--no-reset-before-test",
         action="store_true",
         default=False,
@@ -40,7 +46,7 @@ def pytest_configure(config):
 
 def _load_bench(config) -> dict[str, bench.Stick]:
     try:
-        return bench.load(Path(config.getoption("--bench")))
+        return bench.load(Path(config.getoption("--bench")), config.getoption("--near"))
     except bench.BenchError as error:
         raise pytest.UsageError(str(error)) from error
 
@@ -72,8 +78,10 @@ def _stick(sticks, role: str) -> bench.Stick:
 
 def _wait_for_boot(api):
     # FrameworkVersion is emitted during boot, so this confirms reset finished.
-    # The default start="NOW" ignores stale events from earlier resets.
-    if api.await_event("CdhCore.version.FrameworkVersion", timeout=10) is None:
+    # The histories were cleared before the reset, so searching from the
+    # start finds only this boot's event, even one that arrived while the
+    # ports came back.
+    if api.await_event("CdhCore.version.FrameworkVersion", start=0, timeout=10) is None:
         pytest.fail(
             "Timed out waiting for CdhCore.version.FrameworkVersion after reset"
         )
@@ -100,6 +108,7 @@ def reset_sticks_between_tests(request, sticks):
     if "fprime_test_api" in request.fixturenames:
         # Join the GDS before the reset, so the boot events are not missed.
         api = request.getfixturevalue("fprime_test_api_session")
+        api.clear_histories()
 
     for stick in to_reset:
         bench.reset(stick)

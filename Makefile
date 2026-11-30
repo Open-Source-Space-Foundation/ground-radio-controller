@@ -35,7 +35,8 @@ menuconfig:
 
 # The bench file. CI runners set BENCH in their environment.
 BENCH ?= bench.toml
-BENCH_PY = python test/bench.py --bench "$(BENCH)"
+# NEAR=<build> makes the stick with that CI build stick one (the GDS side).
+BENCH_PY = python test/bench.py --bench "$(BENCH)" $(if $(NEAR),--near "$(NEAR)")
 
 .PHONY: check-no-gds
 check-no-gds:
@@ -52,6 +53,10 @@ images: ## Build every bench stick's image into hil-images/
 .PHONY: gds
 gds: check-no-gds ## Run a GDS with the web UI on stick one
 	$(BENCH_PY) gds
+
+.PHONY: recover
+recover: ## Reset the USB controller if a stick or probe is off USB (CI runner)
+	$(BENCH_PY) recover
 
 .PHONY: flash1 flash2only flash2
 flash1: ## Flash stick one with its image from hil-images/

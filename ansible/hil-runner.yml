@@ -1,0 +1,281 @@
+---
+# Sets up a Raspberry Pi (64-bit Raspberry Pi OS) as the HIL bench's
+# self-hosted GitHub Actions runner: Nix, the bench's udev rules, a dedicated
+# `runner` user and the runner service. Safe to run again; README.md says how.
+- name: Set up the HIL bench runner
+  hosts: hil_runners
+  become: true
+  # Settings are in group_vars/all.yml, so an inventory can override them.
+
+  tasks:
+    - name: Check the Pi runs a 64-bit Debian-based OS
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.architecture == "aarch64"
+          - ansible_facts.os_family == "Debian"
+        fail_msg: >-
+          Needs 64-bit Raspberry Pi OS (aarch64); found
+          {{ ansible_facts.distribution }} on {{ ansible_facts.architecture }}.
+
+    # acl lets Ansible hand its temporary files to the unprivileged runner user.
+    - name: Install the base packages
+      ansible.builtin.apt:
+        name: [acl, git, xz-utils]
+        update_cache: true
+        cache_valid_time: 3600
+
+    - name: Create the runner user (no login, no password)
+      ansible.builtin.user:
+        name: "{{ runner_user }}"
+        home: "{{ runner_home }}"
+        shell: /usr/sbin/nologin
+        system: true
+        create_home: true
+        password_lock: true
+        groups: [plugdev]
+        append: true
+
+    - name: Install the bench's udev rules
+      ansible.builtin.copy:
+        src: 99-grc-hil.rules
+        dest: /etc/udev/rules.d/99-grc-hil.rules
+        mode: "0644"
+      notify: Reload udev
+
+    # The runner's only root command: `make recover` runs it when the sticks
+    # drop off USB. Without usb_controller, neither it nor its sudo rule exists.
+    - name: Let the runner reset the USB controller
+      when: usb_controller != ""
+      block:
+        - name: Check the USB controller settings
+          ansible.builtin.assert:
+            that:
+              - usb_controller is match('^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$')
+              - usb_controller_driver is match('^[a-z0-9_-]+$')
+            fail_msg: >-
+              usb_controller must be a PCI address like 0000:01:00.0, and
+              usb_controller_driver a driver name like xhci_hcd.
+
+        - name: Install the USB controller reset
+          ansible.builtin.template:
+            src: grc-hil-reset-usb.j2
+            dest: /usr/local/sbin/grc-hil-reset-usb
+            owner: root
+            group: root
+            mode: "0755"
+
+        # The "" allows the command only without arguments.
+        - name: Allow the runner to run the reset with sudo
+          ansible.builtin.copy:
+            dest: /etc/sudoers.d/grc-hil-reset-usb
+            content: |
+              {{ runner_user }} ALL=(root) NOPASSWD: /usr/local/sbin/grc-hil-reset-usb ""
+            owner: root
+            group: root
+            mode: "0440"
+            validate: visudo -cf %s
+
+    - name: Check for an installed Nix
+      ansible.builtin.stat:
+        path: /nix/var/nix/profiles/default/bin/nix
+      register: nix_binary
+
+    # A Nix already on the machine (upstream or Determinate) is kept as it is.
+    - name: Install Nix
+      when: not nix_binary.stat.exists
+      block:
+        - name: Download Nix
+          ansible.builtin.get_url:
+            url: https://releases.nixos.org/nix/nix-{{ nix_version }}/{{ nix_release }}.tar.xz
+            dest: /root/{{ nix_release }}.tar.xz
+            checksum: sha256:{{ nix_sha256 }}
+            mode: "0600"
+
+        - name: Unpack Nix
+          ansible.builtin.unarchive:
+            src: /root/{{ nix_release }}.tar.xz
+            dest: /root
+            remote_src: true
+            creates: /root/{{ nix_release }}/install
+
+        - name: Run the Nix installer (multi-user, with the daemon)
+          ansible.builtin.command:
+            argv: ["/root/{{ nix_release }}/install", --daemon, --yes, --no-channel-add]
+            creates: /nix/var/nix/profiles/default/bin/nix
+
+    # Determinate Nix rewrites nix.conf and already includes nix.custom.conf;
+    # the upstream installer's nix.conf gets the include added.
+    - name: Include nix.custom.conf from nix.conf
+      ansible.builtin.lineinfile:
+        path: /etc/nix/nix.conf
+        line: "!include nix.custom.conf"
+      notify: Restart nix-daemon
+
+    - name: Configure Nix
+      ansible.builtin.lineinfile:
+        path: /etc/nix/nix.custom.conf
+        create: true
+        mode: "0644"
+        regexp: ^{{ item.key }}\s*=
+        line: "{{ item.key }} = {{ item.value }}"
+      loop:
+        - { key: extra-experimental-features, value: nix-command flakes }
+        # Collect garbage during builds when free space drops below 2 GiB,
+        # until 8 GiB is free, so the SD card or SSD never fills.
+        - { key: min-free, value: "2147483648" }
+        - { key: max-free, value: "8589934592" }
+      notify: Restart nix-daemon
+
+    - name: Install the bench file
+      ansible.builtin.copy:
+        src: "{{ bench_file }}"
+        dest: "{{ runner_home }}/bench.toml"
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0640"
+
+    - name: Download the runner
+      ansible.builtin.get_url:
+        url: https://github.com/actions/runner/releases/download/v{{ runner_version }}/actions-runner-linux-arm64-{{ runner_version }}.tar.gz
+        dest: "{{ runner_home }}/actions-runner-{{ runner_version }}.tar.gz"
+        checksum: sha256:{{ runner_sha256 }}
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0640"
+
+    - name: Create the runner directory
+      ansible.builtin.file:
+        path: "{{ runner_dir }}"
+        state: directory
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0750"
+
+    - name: Unpack the runner
+      ansible.builtin.unarchive:
+        src: "{{ runner_home }}/actions-runner-{{ runner_version }}.tar.gz"
+        dest: "{{ runner_dir }}"
+        remote_src: true
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        creates: "{{ runner_dir }}/config.sh"
+
+    # The script only runs apt-get install, so a second run changes nothing,
+    # but it prints nothing a task could tell "changed" from.
+    - name: Install the runner's system libraries
+      ansible.builtin.command:
+        argv: ["{{ runner_dir }}/bin/installdependencies.sh"]
+      changed_when: false
+
+    - name: Check whether the runner is registered
+      ansible.builtin.stat:
+        path: "{{ runner_dir }}/.runner"
+      register: runner_registration
+
+    - name: Register the runner
+      when: not runner_registration.stat.exists
+      block:
+        # Asked for on this machine with your `gh` login (repository admin);
+        # the token expires after an hour and is never written to disk.
+        - name: Get a registration token
+          ansible.builtin.command:
+            argv:
+              - gh
+              - api
+              - --method
+              - POST
+              - repos/{{ runner_repo }}/actions/runners/registration-token
+              - --jq
+              - .token
+          delegate_to: localhost
+          become: false
+          changed_when: false
+          no_log: true
+          register: registration_token
+
+        - name: Configure the runner
+          ansible.builtin.command:
+            argv:
+              - "{{ runner_dir }}/config.sh"
+              - --unattended
+              - --replace
+              - --url
+              - https://github.com/{{ runner_repo }}
+              - --token
+              - "{{ registration_token.stdout }}"
+              - --name
+              - "{{ inventory_hostname }}"
+              - --labels
+              - "{{ runner_labels }}"
+              - --work
+              - _work
+            chdir: "{{ runner_dir }}"
+            creates: "{{ runner_dir }}/.runner"
+          become: true
+          become_user: "{{ runner_user }}"
+          no_log: true
+          notify: Restart the runner
+
+    # The runner reads these two at start: .env into every job's environment,
+    # .path as every job's PATH. They replace the ones config.sh wrote.
+    - name: Set the jobs' environment
+      ansible.builtin.copy:
+        dest: "{{ runner_dir }}/.env"
+        content: |
+          LANG=C.UTF-8
+          BENCH={{ runner_home }}/bench.toml
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0640"
+      notify: Restart the runner
+
+    - name: Put Nix on the jobs' PATH
+      ansible.builtin.copy:
+        dest: "{{ runner_dir }}/.path"
+        content: |
+          /nix/var/nix/profiles/default/bin:/usr/local/bin:/usr/bin:/bin
+        owner: "{{ runner_user }}"
+        group: "{{ runner_user }}"
+        mode: "0640"
+      notify: Restart the runner
+
+    - name: Install the runner service
+      ansible.builtin.template:
+        src: actions-runner.service.j2
+        dest: /etc/systemd/system/actions-runner.service
+        mode: "0644"
+      notify: Restart the runner
+
+    - name: Start the runner service
+      ansible.builtin.systemd_service:
+        name: actions-runner
+        enabled: true
+        state: started
+        daemon_reload: true
+
+  handlers:
+    - name: Reload udev
+      ansible.builtin.command:
+        argv: [udevadm, control, --reload]
+      changed_when: true
+      notify: Apply the udev rules to plugged-in boards
+
+    # Replays "add" for the sticks (0028) and the probes and BOOTSEL (2e8a), so
+    # the rules apply without replugging them.
+    - name: Apply the udev rules to plugged-in boards
+      ansible.builtin.command:
+        argv: [udevadm, trigger, --action=add, --settle, "--property-match=ID_VENDOR_ID={{ item }}"]
+      loop: ["0028", "2e8a"]
+      changed_when: true
+
+    - name: Restart nix-daemon
+      ansible.builtin.systemd_service:
+        name: nix-daemon
+        state: restarted
+
+    # Stops a job that is running; run the playbook while the bench is idle.
+    - name: Restart the runner
+      ansible.builtin.systemd_service:
+        name: actions-runner
+        state: restarted
+        daemon_reload: true

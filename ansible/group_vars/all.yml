@@ -1,0 +1,21 @@
+---
+# Defaults for hil-runner.yml. They live here, not in the play's vars, because
+# play vars would override the inventory's.
+runner_user: runner
+runner_home: /home/runner
+runner_dir: "{{ runner_home }}/actions-runner"
+runner_repo: Open-Source-Space-Foundation/ground-radio-controller
+runner_labels: grc-hil
+# The first install only: after that the runner updates itself.
+runner_version: 2.338.2
+runner_sha256: 670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945
+nix_version: 2.35.6
+nix_sha256: 1f177b572baadf8c09750028f047fe943a3615a34f3e4a43927367a1e0120801
+nix_release: nix-{{ nix_version }}-aarch64-linux
+# The bench file on this machine (serials, probes); see bench.example.toml.
+bench_file: "{{ playbook_dir }}/../bench.toml"
+# The PCI address of the USB host controller the bench is on, which the hil
+# job resets when the sticks drop off USB (`make recover`). Set it in the
+# inventory; it is machine-specific.
+usb_controller: ""
+usb_controller_driver: xhci_hcd

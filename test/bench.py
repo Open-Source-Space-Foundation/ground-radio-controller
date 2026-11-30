@@ -9,13 +9,15 @@ stick's ports, image and probe are worked out in one place.
     python test/bench.py flash one             flash stick one with its image
     python test/bench.py test -- PYTEST_ARGS   run pytest against a GDS on stick one
     python test/bench.py gds                   run an interactive GDS on stick one
+    python test/bench.py recover               reset the USB controller if a stick or probe is off USB
     python test/bench.py port one data         print a stick's data (or control) port
     python test/bench.py elf one               print the path of a stick's image
     python test/bench.py probe-args one        print a stick's probe-rs selector flags
 
 Stick one is the near stick: the GDS runs on its control port. Stick two is
 the far stick at the other end of the RF link; the tests use only its data
-port.
+port. --near BUILD swaps the bench file's roles when stick two has that build,
+so CI can put the stick under test near.
 """
 
 import argparse
@@ -30,7 +32,7 @@ import urllib.error
 import urllib.request
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import tomllib
@@ -55,6 +57,12 @@ GDS_START_S = 30.0
 PROBE_RS_S = 180.0
 REMOTE_FLASH_S = 240.0
 POLL_S = 0.2
+RESET_DROP_S = 3.0
+RESET_POLL_S = 0.02
+# Installed by ansible/hil-runner.yml, with a sudo rule for the runner user.
+RESET_USB = ["sudo", "--non-interactive", "/usr/local/sbin/grc-hil-reset-usb"]
+RESET_USB_S = 180.0
+RECOVER_S = 60.0
 
 SERIAL_PATTERN = re.compile(r"[0-9A-F]{16,32}")
 BUILD_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
@@ -140,7 +148,28 @@ def _problem(stick: Stick) -> str | None:
     return None
 
 
-def load(path: Path) -> dict[str, Stick]:
+def with_near(sticks: dict[str, Stick], build: str | None) -> dict[str, Stick]:
+    """Sticks by role, with the one built as `build` as stick one.
+
+    None keeps the bench file's roles.
+    """
+    if build is None:
+        return sticks
+    matches = [stick for stick in sticks.values() if stick.build == build]
+    if len(matches) != 1:
+        raise BenchError(
+            f"--near {build}: the bench needs exactly one stick with that build, "
+            f"and has {len(matches)}"
+        )
+    if matches[0].role == "one":
+        return sticks
+    return {
+        "one": replace(sticks["two"], role="one"),
+        "two": replace(sticks["one"], role="two"),
+    }
+
+
+def load(path: Path, near: str | None = None) -> dict[str, Stick]:
     try:
         text = path.read_text(encoding="utf-8")
     except OSError as error:
@@ -148,7 +177,7 @@ def load(path: Path) -> dict[str, Stick]:
             f"cannot read the bench file {path} ({error.strerror}); "
             "copy bench.example.toml to bench.toml and describe your sticks"
         ) from error
-    return parse(text)
+    return with_near(parse(text), near)
 
 
 # ----------------------------------------------------------------------
@@ -254,6 +283,51 @@ def wait_for_ports(stick: Stick, timeout_s: float = ENUMERATE_S) -> Ports:
         time.sleep(POLL_S)
 
 
+def missing(sticks: dict[str, Stick]) -> list[str]:
+    """The sticks and probes in the bench file that are not on USB right now.
+
+    A probe is found by the serial number in its selector, through the serial
+    port every Raspberry Pi Debug Probe has.
+    """
+    serials = {port.serial_number for port in list_ports.comports()}
+    return [
+        f"stick {stick.role} ({stick.usb_serial})"
+        for stick in sticks.values()
+        if find_ports(stick) is None
+    ] + [
+        f"stick {stick.role}'s probe ({stick.probe})"
+        for stick in sticks.values()
+        if stick.probe is not None and stick.probe.split(":")[-1] not in serials
+    ]
+
+
+def recover(sticks: dict[str, Stick]) -> None:
+    """If a stick or probe is off USB, reset the host's USB controller and wait
+    until all of them are back.
+
+    The controller can stop enumerating every device on it, and a port power
+    cycle does not bring them back; rebinding its driver does.
+    """
+    gone = missing(sticks)
+    if not gone:
+        print("bench: every stick and probe is on USB", flush=True)
+        return
+    print(
+        f"bench: not on USB: {', '.join(gone)}; resetting the USB controller",
+        flush=True,
+    )
+    _run(RESET_USB, timeout_s=RESET_USB_S)
+    deadline = time.monotonic() + RECOVER_S
+    while gone := missing(sticks):
+        if time.monotonic() >= deadline:
+            raise BenchError(
+                f"still not on USB {RECOVER_S:g}s after resetting the USB controller: "
+                f"{', '.join(gone)}"
+            )
+        time.sleep(POLL_S)
+    print("bench: every stick and probe is back on USB", flush=True)
+
+
 # ----------------------------------------------------------------------
 # Probe, flash and reset
 # ----------------------------------------------------------------------
@@ -267,18 +341,40 @@ def probe_args(stick: Stick) -> list[str]:
 
 
 def reset(stick: Stick) -> None:
+    """Reset the stick and wait until it has left USB, so the caller's
+    wait_for_ports finds its new ports and not the old ones.
+
+    probe-rs returns about 0.1 s before the stick drops off USB, and the stick
+    is gone for about 0.3 s, so polling every RESET_POLL_S cannot miss it.
+    """
     _run(["probe-rs", "reset", *probe_args(stick)], timeout_s=30.0)
+    deadline = time.monotonic() + RESET_DROP_S
+    while find_ports(stick) is not None:
+        if time.monotonic() >= deadline:
+            raise BenchError(
+                f"stick {stick.role} ({stick.usb_serial}) did not leave USB within "
+                f"{RESET_DROP_S:g}s of its reset"
+            )
+        time.sleep(RESET_POLL_S)
 
 
 def flash(stick: Stick) -> None:
     """Flash the stick with its image and wait until it is back on USB."""
     if stick.probe is not None:
         image = _existing(elf(stick))
+        # Reset in the same session. A halted RP2350 stays on USB without
+        # answering, so the next probe-rs process waits ~40 s listing devices.
         _run(
-            ["probe-rs", "download", "--verify", *probe_args(stick), str(image)],
+            [
+                "probe-rs",
+                "download",
+                "--verify",
+                "--reset",
+                *probe_args(stick),
+                str(image),
+            ],
             timeout_s=PROBE_RS_S,
         )
-        reset(stick)
     else:
         _flash_over_usb(stick)
     wait_for_ports(stick)
@@ -401,7 +497,10 @@ def _http_answers(url: str) -> bool:
 
 
 def run_tests(
-    sticks: dict[str, Stick], bench_path: Path, pytest_args: list[str]
+    sticks: dict[str, Stick],
+    bench_path: Path,
+    near: str | None,
+    pytest_args: list[str],
 ) -> int:
     """Run pytest against a GDS on stick one's control port; pytest's exit code."""
     one = sticks["one"]
@@ -417,6 +516,7 @@ def run_tests(
         command = [
             "pytest",
             f"--bench={bench_path}",
+            *([f"--near={near}"] if near is not None else []),
             f"--dictionary={dictionary(one)}",
             *transport,
             *pytest_args,
@@ -449,9 +549,15 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
         default=Path(os.environ.get("BENCH", ROOT / "bench.toml")),
         help="bench file (default: $BENCH, else bench.toml)",
     )
+    parser.add_argument(
+        "--near",
+        metavar="BUILD",
+        help="make the stick with this CI build stick one (default: the bench file's roles)",
+    )
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build")
     commands.add_parser("gds")
+    commands.add_parser("recover")
     for name in ("flash", "elf", "probe-args"):
         commands.add_parser(name).add_argument("role", choices=ROLES)
     port = commands.add_parser("port")
@@ -469,10 +575,12 @@ def _stick_named(sticks: dict[str, Stick], role: str) -> Stick:
 
 def main(argv: list[str]) -> int:
     args = _arguments(argv)
-    sticks = load(args.bench)
+    sticks = load(args.bench, args.near)
     match args.command:
         case "build":
             build_images(sticks)
+        case "recover":
+            recover(sticks)
         case "flash":
             flash(_stick_named(sticks, args.role))
         case "test":
@@ -481,7 +589,7 @@ def main(argv: list[str]) -> int:
                 if args.pytest_args[:1] == ["--"]
                 else args.pytest_args
             )
-            return run_tests(sticks, args.bench.resolve(), extra)
+            return run_tests(sticks, args.bench.resolve(), args.near, extra)
         case "gds":
             return run_gds(sticks)
         case "port":

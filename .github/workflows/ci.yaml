@@ -82,11 +82,14 @@ jobs:
           name: build-artifacts-${{ matrix.name }}
           path: build-artifacts/
 
-  # Flashes the images `build` made onto the sticks of a hardware-in-the-loop
-  # bench and runs the tests against them. The runner's bench file ($BENCH,
+  # Tests one board on a hardware-in-the-loop bench: flashes it with the image
+  # `build` made, flashes its peer at the other end of the RF link with the
+  # peer board's image from the latest passing run on main, and runs the tests
+  # with the board under test as stick one. The runner's bench file ($BENCH,
   # set in the runner's .env) says which sticks are plugged in; test/README.md
   # describes the bench and the runner setup.
   hil:
+    name: hil (${{ matrix.dut }})
     needs: build
     # A self-hosted runner must never run code from a fork's pull request.
     if: >-
@@ -94,6 +97,20 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, grc-hil]
     timeout-minutes: 45
+    permissions:
+      contents: read
+      # Downloads the peer's image from an earlier run.
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dut: proves_radio_stick_v3
+            peer: proves_radio_stick_v2
+          - dut: proves_radio_stick_v2
+            peer: proves_radio_stick_v3
+    env:
+      NEAR: ${{ matrix.dut }}
     steps:
       - name: Check out
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -105,11 +122,22 @@ jobs:
       - name: Fetch the submodules the venv needs
         run: git submodule update --init --depth 1 lib/fprime lib/zephyr-workspace/zephyr
 
-      - name: Download the images
+      - name: Download the image under test
         uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
         with:
-          pattern: build-artifacts-*
-          path: hil-images
+          name: build-artifacts-${{ matrix.dut }}
+          path: hil-images/build-artifacts-${{ matrix.dut }}
+
+      - name: Download the peer's image from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PEER: ${{ matrix.peer }}
+        run: nix develop -c scripts/fetch-main-image.sh "$PEER"
+
+      # An earlier job can leave the runner's USB controller stuck, with the
+      # sticks off USB; this resets it only then.
+      - name: Recover the bench's USB
+        run: nix develop -c make recover
 
       - name: Flash
         id: flash
@@ -124,8 +152,12 @@ jobs:
         if: ${{ !cancelled() && steps.flash.outcome == 'success' }}
         run: nix develop -c make test2-main PT_ARGS=--junitxml=reports/two-board.xml
 
+      # The GDS holds stick one's USB awake, so the stick under test is the far
+      # stick here.
       - name: USB suspend tests
         if: ${{ !cancelled() && steps.flash.outcome == 'success' }}
+        env:
+          NEAR: ${{ matrix.peer }}
         run: nix develop -c make test2-linux PT_ARGS=--junitxml=reports/usb-suspend.xml
 
       # About ten minutes of airtime, so only on main.
@@ -137,7 +169,7 @@ jobs:
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hil-logs
+          name: hil-logs-${{ matrix.dut }}
           path: |
             logs/
             reports/

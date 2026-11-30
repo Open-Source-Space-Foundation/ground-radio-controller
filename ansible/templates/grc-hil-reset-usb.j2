@@ -1,0 +1,18 @@
+#!/bin/sh
+# Installed by hil-runner.yml. Rebinds the driver of the USB host controller
+# the bench is on, which re-enumerates every stick and probe. It takes no
+# arguments, so the runner user, which may run it with sudo, can do nothing
+# else with it.
+set -eu
+if [ "$#" -ne 0 ]; then
+  echo "usage: $0" >&2
+  exit 2
+fi
+driver=/sys/bus/pci/drivers/{{ usb_controller_driver }}
+device={{ usb_controller }}
+# Already unbound when an earlier run failed between the two steps.
+if [ -e "$driver/$device" ]; then
+  printf '%s' "$device" | timeout 60 tee "$driver/unbind" >/dev/null
+fi
+sleep 2
+printf '%s' "$device" | timeout 60 tee "$driver/bind" >/dev/null

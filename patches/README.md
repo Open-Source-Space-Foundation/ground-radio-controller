@@ -60,6 +60,20 @@ A workspace set up before this patch existed carries the older compile-only
 patch, and setup stops with a message. Reset the submodule with
 `git -C lib/fprime-zephyr checkout -- .` and run setup again.
 
+## fprime-zephyr-uart-rx-backpressure.patch
+
+**Required for uplink bursts over about 1 KiB.** `nix run .#setup` applies it
+to the `lib/fprime-zephyr` submodule after `fprime-zephyr-zephyr-4.5.patch`.
+It should go upstream to fprime-zephyr.
+
+`ZephyrUartDriver`'s RX callback copied every byte the device had into a
+1 KiB ring and dropped what didn't fit, with only a `printk`. `schedIn`
+drains the ring 64 bytes at a time, so a host write of more than about four
+max-size frames lost the rest without an F Prime event. The patch reads only
+what the ring can hold and turns RX off when it is full. The bytes stay in
+CDC ACM's buffers, which then stop taking OUT transfers, so the host waits
+instead of losing data. `schedIn` turns RX back on every call.
+
 ## zephyr-cdc-acm-resume-tx.patch
 
 **Required with `fprime-zephyr-zephyr-4.5.patch`.** `nix run .#setup` applies

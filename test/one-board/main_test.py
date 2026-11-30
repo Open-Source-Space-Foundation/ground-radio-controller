@@ -9,7 +9,8 @@ import pytest
 from common import (
     MAX_LORA_DATA_FRAME_SIZE,
     TC_FRAME_OVERHEAD_SIZE,
-    assert_no_warnings,
+    UPLINK_FRAME_BUFFERS,
+    max_size_tc_frame,
     tc_frame,
 )
 
@@ -40,19 +41,12 @@ def test_rejects_oversized_tc_frame(fprime_test_api, data_port_one):
 
 
 def test_reports_no_frame_buffer_available(fprime_test_api, data_port_one):
-    data_port_one.write(tc_frame(b"a") + tc_frame(b"b"))
+    # One frame more than the uplink buffers, faster than LoRa sends them.
+    data_port_one.write(max_size_tc_frame(ord("x")) * (UPLINK_FRAME_BUFFERS + 1))
 
     assert fprime_test_api.await_event(
         "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable", timeout=2
     )
-
-
-def test_accepts_valid_tc_frames(fprime_test_api, data_port_one):
-    # The fixture also fails this test if the stick reboots relaying the frame.
-    data_port_one.write(tc_frame(b"payload"))
-    time.sleep(1)
-
-    assert_no_warnings(fprime_test_api)
 
 
 def _bootloader_key(sticks):

@@ -14,7 +14,8 @@
 #   probe       probe-rs selector VID:PID:SERIAL (`probe-rs list`). Leave it
 #               out for an RP2350 stick without a probe: it is flashed over USB
 #               through BOOTSEL and is not reset between tests.
-#   chip        probe-rs chip name, when probe-rs cannot detect it (STM32)
+#   chip        probe-rs chip name, when probe-rs cannot detect it: STM32U575VI
+#               for the v3, RP235x for a v2 on a probe
 
 [one]
 usb_serial = "2037345748455006003B0027"
