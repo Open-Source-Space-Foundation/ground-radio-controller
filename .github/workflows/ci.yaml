@@ -136,8 +136,10 @@ jobs:
 
       # An earlier job can leave a probe that no longer enumerates, which only
       # losing power brings back, so every job starts the bench from power-up.
-      - name: Power-cycle the bench's USB
-        run: nix develop -c make power-cycle
+      - name: Power-cycle and recover the bench's USB
+        run: |
+          nix develop -c make power-cycle
+          nix develop -c make recover
 
       - name: Flash
         id: flash

@@ -59,7 +59,7 @@ recover: ## Bring back sticks and probes that are off USB or do not answer (CI r
 	$(BENCH_PY) recover
 
 .PHONY: power-cycle
-power-cycle: ## Switch the bench's USB power off and on, then recover (CI runner)
+power-cycle: ## Switch the bench's USB power off and on; run recover after it (CI runner)
 	$(BENCH_PY) power-cycle
 
 .PHONY: flash1 flash2only flash2

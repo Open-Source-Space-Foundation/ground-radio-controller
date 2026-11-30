@@ -417,18 +417,18 @@ def recover(sticks: dict[str, Stick]) -> None:
 
 def power_cycle(sticks: dict[str, Stick]) -> None:
     """Switch the power of the bench's USB ports off and on, so every stick
-    and probe starts from power-up, then reset what did not come back."""
+    and probe starts from power-up. It reports what did not come back and
+    leaves it to recover."""
     if not POWER_CYCLE_SCRIPT.exists():
         raise BenchError(
             f"this host has no USB power cycle ({POWER_CYCLE_SCRIPT}; "
             "see ansible/README.md)"
         )
-    if found := _reset(sticks, _cycle_power(sticks)):
-        raise BenchError(
-            "after switching the USB power off and on, and resetting the "
-            f"sticks and the USB controller: {', '.join(found)}"
+    if not _cycle_power(sticks):
+        print(
+            "bench: every stick and probe is on USB, and every probe answers",
+            flush=True,
         )
-    print("bench: every stick and probe is on USB, and every probe answers", flush=True)
 
 
 def _reset(sticks: dict[str, Stick], found: list[str]) -> list[str]:
