@@ -4,6 +4,9 @@
 #
 # A hook that changes a file fails the run.
 default_install_hook_types: [pre-commit, commit-msg]
+# Hooks run at pre-commit unless they name a stage; otherwise they would also run at
+# commit-msg, where they are handed COMMIT_EDITMSG, which is outside the repo in a worktree.
+default_stages: [pre-commit]
 repos:
   - repo: local
     hooks:
