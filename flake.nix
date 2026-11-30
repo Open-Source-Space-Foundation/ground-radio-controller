@@ -50,8 +50,6 @@
           gh
           # Checks commit messages are conventional commits (commit-msg hook).
           cocogitto
-          # Runs semantic-release (package.json); CI installs its own Node.
-          nodejs
           (writeShellScriptBin "pre-commit" ''exec ${pre-commit}/bin/pre-commit "$@"'')
         ];
 
