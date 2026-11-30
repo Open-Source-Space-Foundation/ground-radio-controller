@@ -34,7 +34,7 @@ data port disconnects while it runs, which is how a reboot looks from the host.
 ## The bench
 
 ```text
-                 USB hub (per-port power switching recommended)
+                 USB hub (one transaction translator per port)
       ┌─────────────────┬───────────────┬────────────────┐
       │                 │               │                │
  debug probe ──SWD── stick one     stick two       (probe two, when it arrives)
@@ -83,8 +83,15 @@ ports, images, flashing and resets; the Makefile, CI and conftest all call it.
    `proves_flight_control_board_v5e`; give it a bench file of its own as stick
    one so its board support gets the one-board suite.
 
-A switchable hub (`uhubctl`) lets CI power-cycle a wedged stick that has no
-probe. It does not replace BOOTSEL, so probes stay the fix for recovery.
+The sticks and probes are full-speed devices, and a hub with one transaction
+translator shares it among them all. The Pi 4's built-in hub is one, and on
+it the probes now and then stop answering until `make recover` resets the USB
+controller. Use a powered hub with a translator per port (multi-TT), such as
+the [Waveshare USB-HUB-7U](https://www.waveshare.com/usb-hub-7u.htm) (FE2.1)
+with a 5 V 4 A supply (5.5 × 2.1 mm, center positive), or the
+[USB3.2-Gen1-HUB-2IN-4OUT](https://www.waveshare.com/product/usb3.2-gen1-hub-2in-4out.htm).
+Power-cycling a hub port (`uhubctl`) did not bring a wedged probe back and
+made the bench worse, so it is not needed.
 
 ## Running the tests
 
