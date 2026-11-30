@@ -87,10 +87,11 @@ jobs:
   # committed back, so the tag sits on the commit whose images are attached.
   # Re-running it is safe: semantic-release does nothing when the commit is
   # already tagged, and the last step recreates a missing release and
-  # re-uploads the images, so a run that failed halfway heals.
+  # re-uploads the images, so a run that failed halfway heals. It releases
+  # only images that passed every hil job on the bench.
   release:
     name: release
-    needs: build
+    needs: [build, hil]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
