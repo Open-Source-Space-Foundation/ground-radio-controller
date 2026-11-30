@@ -60,6 +60,9 @@ REMOTE_FLASH_S = 240.0
 POLL_S = 0.2
 RESET_DROP_S = 3.0
 RESET_POLL_S = 0.02
+# probe-rs can report a reset that did not happen, leaving the stick on USB,
+# so reset() tries once more before failing.
+RESET_ATTEMPTS = 2
 # Installed by ansible/hil-runner.yml, with a sudo rule for the runner user.
 RESET_USB = ["sudo", "--non-interactive", "/usr/local/sbin/grc-hil-reset-usb"]
 RESET_USB_S = 180.0
@@ -411,15 +414,23 @@ def reset(stick: Stick) -> None:
     probe-rs returns about 0.1 s before the stick drops off USB, and the stick
     is gone for about 0.3 s, so polling every RESET_POLL_S cannot miss it.
     """
+    for _ in range(RESET_ATTEMPTS):
+        if _reset_and_leave_usb(stick):
+            return
+    raise BenchError(
+        f"stick {stick.role} ({stick.usb_serial}) did not leave USB within "
+        f"{RESET_DROP_S:g}s of any of {RESET_ATTEMPTS} resets"
+    )
+
+
+def _reset_and_leave_usb(stick: Stick) -> bool:
     _run(["probe-rs", "reset", *probe_args(stick)], timeout_s=30.0)
     deadline = time.monotonic() + RESET_DROP_S
     while find_ports(stick) is not None:
         if time.monotonic() >= deadline:
-            raise BenchError(
-                f"stick {stick.role} ({stick.usb_serial}) did not leave USB within "
-                f"{RESET_DROP_S:g}s of its reset"
-            )
+            return False
         time.sleep(RESET_POLL_S)
+    return True
 
 
 def flash(stick: Stick) -> None:
