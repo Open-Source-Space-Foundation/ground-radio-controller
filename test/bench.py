@@ -26,6 +26,7 @@ import os
 import re
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -51,8 +52,6 @@ LINUX_PORT = (
     "/dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_{serial}-if0{interface}"
 )
 CONTROL_INTERFACE, DATA_INTERFACE = 0, 2
-# Web UI of the GDS that remote-flash.sh drives. Not 5000: AirPlay holds it on macOS.
-FLASH_GDS_HTTP_PORT = 5052
 ENUMERATE_S = 15.0
 GDS_START_S = 30.0
 PROBE_RS_S = 180.0
@@ -64,9 +63,13 @@ RESET_POLL_S = 0.02
 # so reset() tries once more before failing.
 RESET_ATTEMPTS = 2
 # Installed by ansible/hil-runner.yml, with a sudo rule for the runner user.
-RESET_USB = ["sudo", "--non-interactive", "/usr/local/sbin/grc-hil-reset-usb"]
+RESET_USB_SCRIPT = Path("/usr/local/sbin/grc-hil-reset-usb")
+RESET_USB = ["sudo", "--non-interactive", str(RESET_USB_SCRIPT)]
 RESET_USB_S = 180.0
 RECOVER_S = 60.0
+# Written into a build cache once `fprime-util generate` finishes, holding the
+# BOARD it generated for. A cache without it is half-generated or stale.
+GENERATED_STAMP = ".hil-generated"
 # CPUID is at this address on every Cortex-M, and reading it does not halt the core.
 CPUID = "0xE000ED00"
 PROBE_CHECK_S = 30.0
@@ -116,7 +119,11 @@ def parse(text: str) -> dict[str, Stick]:
         raise BenchError(f"unknown sticks {unknown}; a bench has sticks {ROLES}")
     if "one" not in tables:
         raise BenchError("a bench needs stick one")
-    return {role: _stick(role, tables[role]) for role in ROLES if role in tables}
+    sticks = {role: _stick(role, tables[role]) for role in ROLES if role in tables}
+    boards = {stick.build: stick.board for stick in sticks.values()}
+    if len(boards) < len({(stick.build, stick.board) for stick in sticks.values()}):
+        raise BenchError("sticks with the same build must have the same board")
+    return sticks
 
 
 def _stick(role: str, table: object) -> Stick:
@@ -219,12 +226,17 @@ def _existing(path: Path) -> Path:
 def build_images(sticks: dict[str, Stick]) -> None:
     """Build each distinct image the bench needs and copy it into hil-images/.
 
-    Each board keeps its own build cache, so a rebuild is incremental. The
-    builds share the build-artifacts/ install directory, so they run in turn.
+    Each build keeps its own build cache, so a rebuild is incremental. A
+    cache that never finished generating, or was generated for another
+    board, is generated again from scratch. The builds share the
+    build-artifacts/ install directory, so they run in turn.
     """
     for stick in {stick.build: stick for stick in sticks.values()}.values():
         cache = ROOT / f"build-hil-{stick.build}"
-        if not cache.is_dir():
+        stamp = cache / GENERATED_STAMP
+        if not (stamp.is_file() and stamp.read_text(encoding="utf-8") == stick.board):
+            if cache.exists():
+                shutil.rmtree(cache)
             _run(
                 [
                     "fprime-util",
@@ -235,6 +247,7 @@ def build_images(sticks: dict[str, Stick]) -> None:
                 ],
                 timeout_s=None,
             )
+            stamp.write_text(stick.board, encoding="utf-8")
         _run(["fprime-util", "build", "--build-cache", str(cache)], timeout_s=None)
         target = image_dir(stick)
         if target.exists():
@@ -293,14 +306,17 @@ def wait_for_ports(stick: Stick, timeout_s: float = ENUMERATE_S) -> Ports:
 def missing(sticks: dict[str, Stick]) -> list[str]:
     """The sticks and probes in the bench file that are not on USB right now.
 
-    A probe is found by the serial number in its selector, through the serial
-    port every Raspberry Pi Debug Probe has.
+    An RP2350 stick in BOOTSEL is on USB, though it runs no image: no reset
+    brings it back, and flashing it does. A probe is found by the serial
+    number in its selector, through the serial port every Raspberry Pi Debug
+    Probe has.
     """
     serials = {port.serial_number for port in list_ports.comports()}
     return [
         f"stick {stick.role} ({stick.usb_serial})"
         for stick in sticks.values()
         if find_ports(stick) is None
+        and not (stick.family == "rp2350" and _in_bootsel(stick))
     ] + [
         f"stick {stick.role}'s probe ({stick.probe})"
         for stick in sticks.values()
@@ -383,6 +399,11 @@ def recover(sticks: dict[str, Stick]) -> None:
     if _reset_off_usb(sticks) and not (found := _faults_after(sticks, ENUMERATE_S)):
         print("bench: every stick is back on USB", flush=True)
         return
+    if not RESET_USB_SCRIPT.exists():
+        raise BenchError(
+            f"{', '.join(found)}, and this host has no USB controller reset "
+            f"({RESET_USB_SCRIPT}; see ansible/README.md)"
+        )
     print("bench: resetting the USB controller", flush=True)
     _run(RESET_USB, timeout_s=RESET_USB_S)
     found = _faults_after(sticks, RECOVER_S)
@@ -425,6 +446,11 @@ def reset(stick: Stick) -> None:
 
 def _reset_and_leave_usb(stick: Stick) -> bool:
     _run(["probe-rs", "reset", *probe_args(stick)], timeout_s=30.0)
+    return _left_usb(stick)
+
+
+def _left_usb(stick: Stick) -> bool:
+    """Whether the stick drops off USB within RESET_DROP_S."""
     deadline = time.monotonic() + RESET_DROP_S
     while find_ports(stick) is not None:
         if time.monotonic() >= deadline:
@@ -450,6 +476,10 @@ def flash(stick: Stick) -> None:
             ],
             timeout_s=PROBE_RS_S,
         )
+        # probe-rs returns before the stick leaves USB, as with reset(); without
+        # this wait, wait_for_ports finds the old image's ports.
+        if not _left_usb(stick):
+            reset(stick)
     else:
         _flash_over_usb(stick)
     wait_for_ports(stick)
@@ -465,7 +495,8 @@ def _flash_over_usb(stick: Stick) -> None:
     hold BOOTSEL while plugging it in, once.
     """
     image = _existing(uf2(stick))
-    url = f"http://127.0.0.1:{FLASH_GDS_HTTP_PORT}"
+    gui_port = _free_port()
+    url = f"http://127.0.0.1:{gui_port}"
     command = [
         str(ROOT / "scripts" / "remote-flash.sh"),
         "--serial", stick.usb_serial,
@@ -477,10 +508,19 @@ def _flash_over_usb(stick: Stick) -> None:
         return
     # The new image's dictionary also addresses the old image: bootloaderTrigger's
     # opcodes stay put as long as the topology keeps its base id.
-    gui = ["--gui", "html", "--gui-port", str(FLASH_GDS_HTTP_PORT)]
+    gui = ["--gui", "html", "--gui-port", str(gui_port)]
     with gds(wait_for_ports(stick).control, dictionary(stick), gui) as (process, _):
         _wait_until(lambda: _http_answers(url), f"{url} answered", process)
         _run(command, timeout_s=REMOTE_FLASH_S)
+
+
+def _free_port() -> int:
+    """A TCP port on localhost that nothing is listening on, for the web UI of
+    the GDS remote-flash.sh drives: two flashes run at once, and macOS holds
+    5000, the GDS default, for AirPlay."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def _in_bootsel(stick: Stick) -> bool:
@@ -680,6 +720,10 @@ def main(argv: list[str]) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except BenchError as error:
+    except (
+        BenchError,
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+    ) as error:
         print(f"bench: {error}", file=sys.stderr)
         sys.exit(1)

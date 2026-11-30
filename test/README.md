@@ -28,8 +28,9 @@ and with `763424c` the same tests pass. The existing `make bft1` would have
 caught it; what was missing was a bench that runs it on every change.
 
 Before this suite, `test_accepts_valid_tc_frames` passed on a stick that
-rebooted: a reboot emits no WARNING event. Now every test fails if a stick's
-data port disconnects while it runs, which is how a reboot looks from the host.
+rebooted: a reboot emits no WARNING event. Now every test fails if a stick it
+uses re-enumerates on USB while it runs, which is how a reboot looks from the
+host.
 
 ## The bench
 

@@ -5,6 +5,7 @@ test starts from a fresh boot of the sticks it uses that have a probe, and
 fails if a stick reboots while it runs.
 """
 
+import os
 from pathlib import Path
 
 import bench
@@ -108,18 +109,39 @@ def _reset_until_booted(api, stick: bench.Stick) -> None:
     )
 
 
+def _uses(request, role: str) -> bool:
+    """Whether the test uses the stick: its data port, or for stick one, the
+    GDS on its control port."""
+    return f"data_port_{role}" in request.fixturenames or (
+        role == "one" and "fprime_test_api" in request.fixturenames
+    )
+
+
+def _port_nodes(ports: bench.Ports) -> tuple[int, int]:
+    """The inodes of the stick's port device nodes. A stick that re-enumerates
+    gets new nodes, and devfs and devtmpfs give each new node a new inode, so
+    a change means the stick rebooted, even while the test had its port closed."""
+    return os.stat(ports.control).st_ino, os.stat(ports.data).st_ino
+
+
+def _assert_not_rebooted(stick: bench.Stick, nodes: tuple[int, int]) -> None:
+    ports = bench.find_ports(stick)
+    if ports is None or _port_nodes(ports) != nodes:
+        pytest.fail(
+            f"stick {stick.role} rebooted during the test: its ports re-enumerated",
+            pytrace=False,
+        )
+
+
 @pytest.fixture(autouse=True)
 def reset_sticks_between_tests(request, sticks):
-    """Reset, over its probe, each stick the test uses.
+    """Reset, over its probe, each stick the test uses, and fail the test if
+    one reboots while it runs.
 
     A stick without a probe is not reset, so it carries its state from one
     test to the next.
     """
-    in_use = [
-        _stick(sticks, role)
-        for role in bench.ROLES
-        if f"data_port_{role}" in request.fixturenames
-    ]
+    in_use = [_stick(sticks, role) for role in bench.ROLES if _uses(request, role)]
     to_reset = (
         []
         if request.config.getoption("--no-reset-before-test")
@@ -136,44 +158,35 @@ def reset_sticks_between_tests(request, sticks):
     for stick in in_use:
         bench.wait_for_ports(stick)
 
-    if api is None:
-        return
-    for stick in to_reset:
-        if stick.role == "one":
-            _reset_until_booted(api, stick)
-    # NO_OP confirms GDS can dispatch commands before the test starts.
-    api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=10)
+    if api is not None:
+        for stick in to_reset:
+            if stick.role == "one":
+                _reset_until_booted(api, stick)
+        # NO_OP confirms GDS can dispatch commands before the test starts.
+        api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=10)
+
+    # After the boot wait: the second reset in _reset_until_booted makes new nodes.
+    nodes = {stick.role: _port_nodes(bench.wait_for_ports(stick)) for stick in in_use}
+    yield
+    if request.node.get_closest_marker("reboots") is None:
+        for stick in in_use:
+            _assert_not_rebooted(stick, nodes[stick.role])
 
 
-def _assert_still_connected(tty: serial.Serial, stick: bench.Stick) -> None:
-    """Fail if the stick rebooted: its USB re-enumerated and took the open port with it."""
-    try:
-        _ = (
-            tty.in_waiting
-        )  # asks the OS about the port, so it fails once the port is gone
-    except (serial.SerialException, OSError) as error:
-        pytest.fail(
-            f"stick {stick.role} rebooted during the test: its data port went away ({error})",
-            pytrace=False,
-        )
-
-
-def _data_port(request, stick: bench.Stick):
+def _data_port(stick: bench.Stick):
     tty = serial.Serial(port=bench.wait_for_ports(stick).data, timeout=2.0)
     try:
         tty.reset_input_buffer()
         yield tty
-        if request.node.get_closest_marker("reboots") is None:
-            _assert_still_connected(tty, stick)
     finally:
         tty.close()
 
 
 @pytest.fixture
-def data_port_one(request, sticks):
-    yield from _data_port(request, _stick(sticks, "one"))
+def data_port_one(sticks):
+    yield from _data_port(_stick(sticks, "one"))
 
 
 @pytest.fixture
-def data_port_two(request, sticks):
-    yield from _data_port(request, _stick(sticks, "two"))
+def data_port_two(sticks):
+    yield from _data_port(_stick(sticks, "two"))

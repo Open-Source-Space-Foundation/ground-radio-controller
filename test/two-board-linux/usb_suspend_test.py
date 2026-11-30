@@ -7,12 +7,10 @@ needs write access to its power/ attributes (see test/README.md).
 import time
 from pathlib import Path
 
-from common import max_size_tc_frame
+from common import MAX_FRAME_AIRTIME_S, max_size_tc_frame
 
 SYSFS_USB_DEVICES = Path("/sys/bus/usb/devices")
 SUSPEND_TIMEOUT_S = 10.0
-# Airtime of one max-size frame is about 0.9 s at SF8/125 kHz.
-MAX_FRAME_AIRTIME_S = 1.0
 
 
 def _usb_device(usb_serial: str) -> Path:

@@ -10,6 +10,7 @@ from common import (
     MAX_LORA_DATA_FRAME_SIZE,
     TC_FRAME_OVERHEAD_SIZE,
     UPLINK_FRAME_BUFFERS,
+    assert_no_warnings,
     max_size_tc_frame,
     tc_frame,
 )
@@ -47,6 +48,13 @@ def test_reports_no_frame_buffer_available(fprime_test_api, data_port_one):
     assert fprime_test_api.await_event(
         "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable", timeout=2
     )
+
+
+def test_accepts_valid_tc_frames(fprime_test_api, data_port_one):
+    data_port_one.write(tc_frame(b"payload"))
+    time.sleep(1)
+
+    assert_no_warnings(fprime_test_api)
 
 
 def _bootloader_key(sticks):
@@ -108,9 +116,18 @@ def test_enter_bootloader_reboots_into_bootsel(fprime_test_api, data_port_one, s
     in_bootsel = False
     while not in_bootsel and time.monotonic() < deadline:
         info = subprocess.run(
-            ["picotool", "info", "--ser", serial], check=False, capture_output=True
+            ["picotool", "info", "--ser", serial],
+            check=False,  # a non-zero exit is the answer: not in BOOTSEL yet
+            capture_output=True,
+            timeout=5,
         )
         in_bootsel = info.returncode == 0
         time.sleep(0.5)
-    subprocess.run(["picotool", "reboot", "--ser", serial], check=False)
     assert in_bootsel, f"{serial} did not appear in BOOTSEL"
+    # Boot the image again, for the tests that follow.
+    subprocess.run(
+        ["picotool", "reboot", "--ser", serial],
+        check=True,
+        capture_output=True,
+        timeout=30,
+    )
