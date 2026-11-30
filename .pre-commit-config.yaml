@@ -176,7 +176,7 @@ repos:
       # subject is not one is stopped here, and by the pr-title workflow on a PR.
       - id: conventional-commit
         name: conventional commit
-        entry: scripts/check-commit-msg.sh
+        entry: cog verify --ignore-merge-commits --ignore-fixup-commits --file
         language: system
         stages: [commit-msg]
         always_run: true
