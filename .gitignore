@@ -19,7 +19,11 @@ lib/zephyr-workspace/*
 .DS_Store
 *.gcov
 build
-/testconfig
+/bench.toml
+/ansible/inventory.yml
+/hil-images/
+/build-hil-*/
+/unframed-data.log
 
 **/__pycache__/
 **/*.egg-info/

@@ -1,0 +1,33 @@
+--- a/fprime-zephyr/Drv/ZephyrUartDriver/ZephyrUartDriver.cpp
++++ b/fprime-zephyr/Drv/ZephyrUartDriver/ZephyrUartDriver.cpp
+@@ -68,12 +68,14 @@
+
+         if (uart_irq_rx_ready(dev)) {
+             U8 c;
+-            // TODO: Get rid of the endless loop (in an IRQ handler!).
+-            while (uart_fifo_read(dev, &c, 1) == 1) {
+-                if (ring_buf_put(&self->m_ring_buf, &c, 1) != 1) {
+-                    // TODO: Handle properly.
+-                    printk("UART buffer overrun\n");
+-                }
++            // Read only what the ring can hold. The rest stays in the device's FIFO,
++            // which back-pressures a USB CDC ACM host, until schedIn makes room and
++            // enables RX again.
++            while (ring_buf_space_get(&self->m_ring_buf) > 0 && uart_fifo_read(dev, &c, 1) == 1) {
++                (void)ring_buf_put(&self->m_ring_buf, &c, 1);  // fits: space checked above
++            }
++            if (ring_buf_space_get(&self->m_ring_buf) == 0) {
++                uart_irq_rx_disable(dev);
+             }
+         }
+
+@@ -127,6 +129,9 @@
+         Fw::Buffer recv_buffer = this->allocate_out(0, SERIAL_BUFFER_SIZE);
+
+         U32 recv_size = ring_buf_get(&this->m_ring_buf, recv_buffer.getData(), recv_buffer.getSize());
++        // Every call, not only after a full ring: serial_cb may disable RX just after
++        // this, and the next call then re-enables it.
++        uart_irq_rx_enable(this->m_dev);
+         if (recv_size == 0) {
+             // No data received, deallocate buffer
+             this->deallocate_out(0, recv_buffer);

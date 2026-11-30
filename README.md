@@ -180,44 +180,22 @@ Now you may use the flash commands defined in the `Makefile`.
 
 ### Hardware Setup & Configuration Files
 
-You must connect four USB devices to the host, two radio controller boards and
-two identical debug probes (only Rpi Debug Probe is tested).
+The hardware-in-the-loop tests run on a bench of two sticks joined over RF,
+described by a `bench.toml` in the root (copy `bench.example.toml`). Each stick
+entry names its USB serial number, chip family, image and, if it has one, its
+debug probe. See [`test/README.md`](test/README.md) for how to wire the bench
+(the RF path needs attenuators) and what each test covers.
 
-You must make a file `testconfig` in the root defining the device id of the
-probe and the serial numbers of the boards and probes:
-
-```python
-BOARD_ONE = "E68F0394CBF4638F"
-BOARD_TWO = "146BC0289199FFC7"
-PROBE_USB_ID = "2e8a:000c"
-PROBE_ONE = "E6647C74033F7030"
-PROBE_TWO = "E6647C7403481E2F"
-```
-
-`PROBE_ONE` must be connected to `BOARD_ONE` and `PROBE_TWO` to `BOARD_TWO`.
-
-You can get the MCU S/Ns by flashing them with the firmware using the above
-BOOTSEL procedure then doing:
+You can get a stick's USB serial number once it runs the firmware:
 
 ```console
 $ ls /dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_*
 /dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_291E95CA969699F2-if00
 /dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_291E95CA969699F2-if02
-/dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_C1C760D69E02825F-if00
-/dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_C1C760D69E02825F-if02
 ```
 
-You can get the debug probe S/Ns this way:
-
-```console
-$ ls /dev/serial/by-id/usb-Raspberry_Pi_Debug_Probe__CMSIS-DAP__*
-/dev/serial/by-id/usb-Raspberry_Pi_Debug_Probe__CMSIS-DAP__E6647C74033F7030-if01
-/dev/serial/by-id/usb-Raspberry_Pi_Debug_Probe__CMSIS-DAP__E6647C7403481E2F-if01
-```
-
-It is also possible to only set `BOARD_ONE`, `PROBE_USB_ID`, and `PROBE_ONE`
-develop with only one board. But then you're unable to test key things like
-whether the radio link actually works.
+and a debug probe's selector with `probe-rs list`. A bench with only stick
+one runs the one-board tests.
 
 To flash the GRC software on a PROVES Radio Stick V2 (RP2350A with an
 SX1268-based E22-400M30S LoRa module), edit `settings.ini` and set
@@ -270,18 +248,19 @@ intermittently fails to retune the radio in release builds.
 
 Most important operations in this repo have a Make helper.
 
-There are BFT (Build-Flash-Test) targets that build the project, flash the
-board(s), then run the tests. They are:
+There are BFT (Build-Flash-Test) targets that build each stick's image, flash
+the stick(s), then run the tests. They are:
 
 - `bft1` for the one-board tests
 - `bft2` for all the two-board-tests
 - `bft2-main` for the main two-board-tests
 - `bft2-long` for the long-running two-board tests
+- `bft2-linux` for the USB suspend test (Linux only)
 
-There are targets `test1`, `test2`, `test2-main`, `test2-long` that do the
-same as their BFT counterparts, but they skip the build & flash phases. They
-also do *not* start the GDS, so you must run `make gds` in another terminal
-before starting one of these.
+The `test1`, `test2`, `test2-main`, `test2-long` and `test2-linux` targets run
+the same tests on sticks that are already flashed. Every test target starts its
+own GDS on stick one and stops it afterwards; `make gds` starts one with the
+web UI for interactive use. Pass extra pytest arguments with `PT_ARGS`.
 
 There are debugging targets `gdb1` and `gdb2` for starting a debugging session
 on each board. Although probe-rs bug

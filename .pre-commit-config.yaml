@@ -155,3 +155,18 @@ repos:
         entry: ruff format
         language: system
         types: [python]
+
+      - id: ansible-lint
+        name: ansible-lint
+        entry: ansible-lint --offline --strict ansible/hil-runner.yml
+        language: system
+        files: ^ansible/
+        pass_filenames: false
+
+      # Regenerates the HIL bench plate files; fails if a committed one is stale.
+      - id: bench-plate
+        name: bench plate files
+        entry: nix run .#bench-plate
+        language: system
+        files: ^(docs/hil-bench/|flake\.(nix|lock)$)
+        pass_filenames: false

@@ -1,0 +1,33 @@
+# {{ ansible_managed }}
+[Unit]
+Description=GitHub Actions runner for the HIL bench
+After=network-online.target nix-daemon.socket
+Wants=network-online.target
+# Stop restarting after 5 failures in 10 minutes.
+StartLimitIntervalSec=600
+StartLimitBurst=5
+
+[Service]
+User={{ runner_user }}
+Group={{ runner_user }}
+WorkingDirectory={{ runner_dir }}
+# As GitHub's own unit (svc.sh). runsvc.sh turns SIGTERM into SIGINT for the
+# listener, which stops it cleanly; run.sh would leave it running.
+ExecStart={{ runner_dir }}/bin/runsvc.sh
+KillMode=process
+KillSignal=SIGTERM
+TimeoutStopSec=5min
+Restart=on-failure
+RestartSec=10
+{% if usb_controller == "" %}
+NoNewPrivileges=yes
+{% else %}
+# NoNewPrivileges would stop sudo, so the jobs could not run the USB
+# controller reset the sudoers rule allows.
+{% endif %}
+PrivateTmp=yes
+# /usr, /boot and /etc read-only. /sys stays writable for the USB suspend test.
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -26,6 +26,11 @@ module ReferenceDeployment {
     # the frame in flight. FrameAccumulator strands a frame in its ring on
     # NoBufferAvailable until the next host write, so buffers must never run out.
     constant UPLINK_QUEUE_DEPTH = 16
+    # While LoRa sends a frame it blocks uplinkComQueue's thread, so new frames wait in
+    # that component's message queue, not its buffer queue. The message queue holds
+    # every frame buffer plus the rate group and status messages; were it full, its
+    # overflow hook would hand frames back without an event.
+    constant UPLINK_MESSAGE_QUEUE_SIZE = UPLINK_QUEUE_DEPTH + QUEUE_SIZE
   }
 
   # ----------------------------------------------------------------------
@@ -43,7 +48,7 @@ module ReferenceDeployment {
     priority 4
 
   instance uplinkComQueue: Svc.ComQueue base id 0x10004000 \
-    queue size Default.QUEUE_SIZE \
+    queue size Default.UPLINK_MESSAGE_QUEUE_SIZE \
     stack size Default.STACK_SIZE \
     priority 5 \
     {

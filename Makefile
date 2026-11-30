@@ -4,8 +4,6 @@ SHELL := /bin/bash
 # Parallelize 2-board flash
 MAKEFLAGS := --jobs=2
 
--include testconfig
-
 ifndef GRC_NIX_SHELL
 $(error Not in the Nix shell. Use direnv, `nix develop`, or `nix develop -c make ...`)
 endif
@@ -15,8 +13,8 @@ help: ## Display this help.
 	@awk 'BEGIN {FS = ":.*##"; printf "\nUsage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
 .PHONY: clean
-clean: ## Remove all gitignored files except testconfig
-	git clean -dfX -e '!testconfig'
+clean: ## Remove all gitignored files except bench.toml
+	git clean -dfX -e '!bench.toml'
 
 ##@ Development
 
@@ -25,10 +23,20 @@ fmt: ## Lint and format files
 	@pre-commit run --all-files
 
 # Tooling lives in the flake: `nix run .#setup`, `.#generate`, `.#build`, `.#flash`.
-# One shared prerequisite so parallel flash targets build only once.
 .PHONY: build
 build:
 	nix run .#build
+
+.PHONY: menuconfig
+menuconfig:
+	fprime-util build --target menuconfig
+
+##@ Hardware-in-the-loop (bench described by $(BENCH); see test/README.md)
+
+# The bench file. CI runners set BENCH in their environment.
+BENCH ?= bench.toml
+# NEAR=<build> makes the stick with that CI build stick one (the GDS side).
+BENCH_PY = python test/bench.py --bench "$(BENCH)" $(if $(NEAR),--near "$(NEAR)")
 
 .PHONY: check-no-gds
 check-no-gds:
@@ -38,84 +46,59 @@ check-no-gds:
 		exit 1; \
 	fi
 
+.PHONY: images
+images: ## Build every bench stick's image into hil-images/
+	$(BENCH_PY) build
+
 .PHONY: gds
-gds: check-no-gds
-	fprime-gds \
-		--uart-device "$(BOARD_ONE_CONTROL_PORT)" \
-		--uart-skip-port-check
+gds: check-no-gds ## Run a GDS with the web UI on stick one
+	$(BENCH_PY) gds
 
-.PHONY: menuconfig
-menuconfig:
-	fprime-util build --target menuconfig
+.PHONY: recover
+recover: ## Bring back sticks and probes that are off USB or do not answer (CI runner)
+	$(BENCH_PY) recover
 
-BOARD_ONE_CONTROL_PORT := /dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_$(BOARD_ONE)-if00
-BOARD_ONE_DATA_PORT := /dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_$(BOARD_ONE)-if02
-BOARD_TWO_DATA_PORT := /dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_$(BOARD_TWO)-if02
+.PHONY: flash1 flash2only flash2
+flash1: ## Flash stick one with its image from hil-images/
+	$(BENCH_PY) flash one
+flash2only:
+	$(BENCH_PY) flash two
+flash2: flash1 flash2only ## Flash both sticks
 
-PYTEST_ONE_BOARD_CFG_ARGS := \
-	--probe-usb-id="$(PROBE_USB_ID)" \
-	--probe-one="$(PROBE_ONE)" \
-	--data-port-one="$(BOARD_ONE_DATA_PORT)"
-
-PYTEST_TWO_BOARD_CFG_ARGS := \
-	$(PYTEST_ONE_BOARD_CFG_ARGS) \
-	--probe-two="$(PROBE_TWO)" \
-	--data-port-two="$(BOARD_TWO_DATA_PORT)"
-
-GDS_ARGS := \
-	--uart-device "$(BOARD_ONE_CONTROL_PORT)" \
-	--uart-skip-port-check \
-	--output-unframed-data unframed-data.log \
-	--gui none
-
-ONE_BOARD_TEST_TARGETS := bft1 bft1-main test1 test1-main
-TWO_BOARD_TEST_TARGETS := bft2 bft2-main bft2-long test2 test2-main test2-long
-BFT_TARGETS := bft1 bft1-main bft2 bft2-main bft2-long
-TEST_TARGETS := test1 test1-main test2 test2-main test2-long
-
-$(ONE_BOARD_TEST_TARGETS): PYTEST_CFG_ARGS := $(PYTEST_ONE_BOARD_CFG_ARGS)
-$(TWO_BOARD_TEST_TARGETS): PYTEST_CFG_ARGS := $(PYTEST_TWO_BOARD_CFG_ARGS)
-bft1 test1: PYTEST_TESTS := test/one-board
-bft1-main test1-main: PYTEST_TESTS := test/one-board/main_test.py
-bft2 test2: PYTEST_TESTS := test/two-board/
-bft2-main test2-main: PYTEST_TESTS := test/two-board/main_test.py
-bft2-long test2-long: PYTEST_TESTS := test/two-board/long_test.py
-
-bft1 bft1-main: check-no-gds flash1
-bft2 bft2-main bft2-long: check-no-gds flash2
-
-.PHONY: $(BFT_TARGETS)
-$(BFT_TARGETS):
-	# Serial port symlinks seem to appear and disappear briefly after device is first
-	# flashed. Can't find a good event to block on to be sure they're stable.
-	# `udevadm settle` and `udevadm wait` don't seem to work as advertised. Just
-	# `sleep 1` and forget about it.
-
-	setsid fprime-gds $(GDS_ARGS) 2>&1 & \
-	GDS_PID=$$!; \
-	trap 'kill -SIGTERM -$$GDS_PID 2>/dev/null || true' EXIT; \
-	sleep 1; \
-	pytest $(PYTEST_CFG_ARGS) $(PT_ARGS) $(PYTEST_TESTS)
+TEST_TARGETS := test1 test1-main test2 test2-main test2-long test2-linux
+test1: PYTEST_TESTS := test/one-board
+test1-main: PYTEST_TESTS := test/one-board/main_test.py
+test2: PYTEST_TESTS := test/two-board
+test2-main: PYTEST_TESTS := test/two-board/main_test.py
+test2-long: PYTEST_TESTS := test/two-board/long_test.py
+test2-linux: PYTEST_TESTS := test/two-board-linux
 
 .PHONY: $(TEST_TARGETS)
-$(TEST_TARGETS):
-	pytest $(PYTEST_CFG_ARGS) $(PT_ARGS) $(PYTEST_TESTS)
+$(TEST_TARGETS): check-no-gds ## Run tests on flashed sticks (test1, test2, -main, -long, -linux)
+	$(BENCH_PY) test -- $(PT_ARGS) $(PYTEST_TESTS)
 
-gdb1 attach1 flash1: ACTIVE_PROBE := $(PROBE_ONE)
-gdb2 attach2 flash2only: ACTIVE_PROBE := $(PROBE_TWO)
+# Build, flash, then test. Sub-makes keep the steps in order under --jobs.
+BFT_TARGETS := bft1 bft1-main bft2 bft2-main bft2-long bft2-linux
+.PHONY: $(BFT_TARGETS)
+bft1 bft1-main: ## Build, flash and test (bft1, bft2, -main, -long, -linux)
+	$(MAKE) images
+	$(MAKE) flash1
+	$(MAKE) $(patsubst bft%,test%,$@)
+bft2 bft2-main bft2-long bft2-linux:
+	$(MAKE) images
+	$(MAKE) flash2
+	$(MAKE) $(patsubst bft%,test%,$@)
 
-.PHONY: flash1 flash2only
-flash1 flash2only: build
-	probe-rs download --probe "$(PROBE_USB_ID):$(ACTIVE_PROBE)" ./build-artifacts/zephyr.elf
-	probe-rs reset --probe "$(PROBE_USB_ID):$(ACTIVE_PROBE)"
+gdb1 attach1: STICK := one
+gdb2 attach2: STICK := two
 
-.PHONY: flash2
-flash2: flash1 flash2only
-
+# probe-args prints several flags, so $$probe is left unquoted on purpose.
 .PHONY: gdb1 gdb2
-gdb1 gdb2:
-	probe-rs gdb --gdb gdb-multiarch --probe $(PROBE_USB_ID):$(ACTIVE_PROBE) build-artifacts/zephyr.elf
+gdb1 gdb2: ## Debug a stick over its probe
+	probe=$$($(BENCH_PY) probe-args $(STICK)); elf=$$($(BENCH_PY) elf $(STICK)); \
+	probe-rs gdb --gdb gdb-multiarch $$probe "$$elf"
 
 .PHONY: attach1 attach2
-attach1 attach2:
-	probe-rs attach --probe $(PROBE_USB_ID):$(ACTIVE_PROBE) build-artifacts/zephyr.elf
+attach1 attach2: ## Stream a stick's RTT log over its probe
+	probe=$$($(BENCH_PY) probe-args $(STICK)); elf=$$($(BENCH_PY) elf $(STICK)); \
+	probe-rs attach $$probe "$$elf"
