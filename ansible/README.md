@@ -25,7 +25,8 @@ steps 1–3 of [Runner setup](../test/README.md#runner-setup-linux).
   USB or a probe does not answer: the Pi's controller can stop enumerating
   everything on it, or leave the probes on USB without answering, and a port
   power cycle does not bring them back. Leave `usb_controller` unset and
-  neither is installed.
+  neither is installed, and the runner service also sets `NoNewPrivileges`,
+  which blocks sudo.
 - **The runner** in `/home/runner/actions-runner`, registered to this
   repository and run by systemd as `actions-runner.service`. Every job gets
   `BENCH=/home/runner/bench.toml` and Nix on its `PATH`.

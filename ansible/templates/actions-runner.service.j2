@@ -19,7 +19,12 @@ KillSignal=SIGTERM
 TimeoutStopSec=5min
 Restart=on-failure
 RestartSec=10
+{% if usb_controller == "" %}
 NoNewPrivileges=yes
+{% else %}
+# NoNewPrivileges would stop sudo, so the jobs could not run the USB
+# controller reset the sudoers rule allows.
+{% endif %}
 PrivateTmp=yes
 # /usr, /boot and /etc read-only. /sys stays writable for the USB suspend test.
 ProtectSystem=full
