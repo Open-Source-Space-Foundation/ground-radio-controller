@@ -1,0 +1,21 @@
+#!/bin/sh
+# Installed by hil-runner.yml. Switches off the power of every port on the
+# USB hubs the bench is on, then on again, so every stick and probe starts
+# from power-up. It takes no arguments, so the runner user, which may run it
+# with sudo, can do nothing else with it.
+set -u
+if [ "$#" -ne 0 ]; then
+  echo "usage: $0" >&2
+  exit 2
+fi
+status=0
+for hub in {{ usb_power_hubs | join(' ') }}; do
+  timeout 60 /usr/sbin/uhubctl -l "$hub" -a off >/dev/null || status=1
+done
+# Long enough for a bus-powered board to lose power.
+sleep 5
+# Switched back on even when switching off failed, so no port stays off.
+for hub in {{ usb_power_hubs | reverse | join(' ') }}; do
+  timeout 60 /usr/sbin/uhubctl -l "$hub" -a on >/dev/null || status=1
+done
+exit "$status"

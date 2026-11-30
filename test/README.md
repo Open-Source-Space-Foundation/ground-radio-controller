@@ -91,8 +91,9 @@ controller. Use a powered hub with a translator per port (multi-TT), such as
 the [Waveshare USB-HUB-7U](https://www.waveshare.com/usb-hub-7u.htm) (FE2.1)
 with a 5 V 4 A supply (5.5 × 2.1 mm, center positive), or the
 [USB3.2-Gen1-HUB-2IN-4OUT](https://www.waveshare.com/product/usb3.2-gen1-hub-2in-4out.htm).
-Power-cycling a hub port (`uhubctl`) did not bring a wedged probe back and
-made the bench worse, so it is not needed.
+A probe can also stop enumerating, which only losing power fixes, so when the
+resets are not enough `make recover` switches the bench's USB power off and
+on. On a Pi 4 that restarts every stick and probe at once.
 
 ## Running the tests
 
@@ -121,9 +122,10 @@ The `hil` job in `.github/workflows/ci.yaml` runs once per board under test
 per board. Each run:
 
 1. brings back the sticks and probes an earlier run left off USB or not
-   answering (`make recover`): it resets a stick over its probe, and the
-   runner's USB controller if that is not enough, and does so again before
-   each suite after the first;
+   answering (`make recover`): it resets a stick over its probe, then the
+   runner's USB controller, then switches the USB power off and on, stopping
+   as soon as the bench is whole, and recovers again before each suite after
+   the first;
 2. flashes the board under test with the image `build` just made;
 3. flashes its peer, the other stick, with the peer board's image from the
    latest passing run on `main` (`scripts/fetch-main-image.sh`), so a failure
@@ -155,6 +157,7 @@ steps 1–4.
    copied to `/etc/udev/rules.d/`. Add the runner user to `plugdev`, then
    `udevadm control --reload` and replug the sticks.
 4. Optional: let the runner user run `make recover`'s USB controller reset
-   with sudo, as the playbook does when `usb_controller` is set.
+   and USB power cycle with sudo, as the playbook does when `usb_controller`
+   and `usb_power_hubs` are set.
 5. Flash each stick once by hand (`make flash2`) and run `make test1` to
    check the bench before enabling the job.

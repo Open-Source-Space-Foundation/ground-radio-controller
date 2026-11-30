@@ -135,7 +135,8 @@ jobs:
         run: nix develop -c scripts/fetch-main-image.sh "$PEER"
 
       # An earlier job can leave sticks off USB or probes not answering; this
-      # resets those sticks, or the runner's USB controller, only then.
+      # resets those sticks, the runner's USB controller, or the USB power,
+      # only then.
       - name: Recover the bench's USB
         run: nix develop -c make recover
 

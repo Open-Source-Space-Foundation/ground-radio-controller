@@ -12,3 +12,7 @@ hil_runners:
       # The USB host controller's PCI address (`readlink -f /sys/bus/usb/devices/usb1`
       # shows it); 0000:01:00.0 on a Pi 4. Lets the hil job reset it.
       usb_controller: "0000:01:00.0"
+      # The hubs whose ports power the bench (`uhubctl` lists them). A Pi 4
+      # switches its four ports' power together; switch both its USB 2 hub
+      # (1-1) and its USB 3 root hub (2).
+      usb_power_hubs: ["1-1", "2"]
