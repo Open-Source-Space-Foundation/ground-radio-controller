@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   fmt:
+    name: fmt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -90,11 +91,12 @@ jobs:
   # already tagged, and the last step recreates a missing release and
   # re-uploads the images, so a run that failed halfway heals.
   release:
+    name: release
     needs: build
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # pushes the tag, creates the release, uploads its assets
     # Releases are decided one at a time against the tags that exist. A push
     # that lands while one runs waits, and the newest pending run releases
     # every commit since the last tag.
@@ -166,12 +168,12 @@ jobs:
     if: >-
       github.event_name == 'push' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, grc-hil]
+    # The bench is physical hardware, so it can only run on its own runner.
+    runs-on: [self-hosted, grc-hil] # zizmor: ignore[self-hosted-runner]
     timeout-minutes: 45
     permissions:
-      contents: read
-      # Downloads the peer's image from an earlier run.
-      actions: read
+      contents: read # checks out the repository
+      actions: read # downloads the peer's image from an earlier run
     strategy:
       fail-fast: false
       matrix:
