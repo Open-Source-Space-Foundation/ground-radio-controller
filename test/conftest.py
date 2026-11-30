@@ -76,15 +76,36 @@ def _stick(sticks, role: str) -> bench.Stick:
     return sticks[role]
 
 
-def _wait_for_boot(api):
+# The stick sends its boot events before the GDS has reopened its port, and
+# the USB stack drops what does not fit in its buffer, so one boot in many
+# loses them. A second reset rarely does.
+BOOT_ATTEMPTS = 2
+
+
+def _booted(api) -> bool:
     # FrameworkVersion is emitted during boot, so this confirms reset finished.
     # The histories were cleared before the reset, so searching from the
     # start finds only this boot's event, even one that arrived while the
     # ports came back.
-    if api.await_event("CdhCore.version.FrameworkVersion", start=0, timeout=10) is None:
-        pytest.fail(
-            "Timed out waiting for CdhCore.version.FrameworkVersion after reset"
-        )
+    return (
+        api.await_event("CdhCore.version.FrameworkVersion", start=0, timeout=10)
+        is not None
+    )
+
+
+def _reset_until_booted(api, stick: bench.Stick) -> None:
+    """Wait for stick one's boot, which the caller has already reset once."""
+    for attempt in range(BOOT_ATTEMPTS):
+        if attempt > 0:
+            api.clear_histories()
+            bench.reset(stick)
+            bench.wait_for_ports(stick)
+        if _booted(api):
+            return
+    pytest.fail(
+        "Timed out waiting for CdhCore.version.FrameworkVersion after "
+        f"{BOOT_ATTEMPTS} resets"
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -117,8 +138,9 @@ def reset_sticks_between_tests(request, sticks):
 
     if api is None:
         return
-    if any(stick.role == "one" for stick in to_reset):
-        _wait_for_boot(api)
+    for stick in to_reset:
+        if stick.role == "one":
+            _reset_until_booted(api, stick)
     # NO_OP confirms GDS can dispatch commands before the test starts.
     api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=10)
 

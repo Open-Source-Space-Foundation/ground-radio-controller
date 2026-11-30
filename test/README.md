@@ -114,7 +114,8 @@ per board. Each run:
 
 1. brings back the sticks and probes an earlier run left off USB or not
    answering (`make recover`): it resets a stick over its probe, and the
-   runner's USB controller if that is not enough;
+   runner's USB controller if that is not enough, and does so again before
+   each suite after the first;
 2. flashes the board under test with the image `build` just made;
 3. flashes its peer, the other stick, with the peer board's image from the
    latest passing run on `main` (`scripts/fetch-main-image.sh`), so a failure
