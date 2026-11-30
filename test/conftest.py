@@ -174,9 +174,10 @@ def reset_sticks_between_tests(request, sticks):
     except (bench.BenchError, subprocess.SubprocessError) as error:
         # A probe or the USB controller can wedge partway through a suite (see
         # test/README.md). Recover the bench once and reset again, so a wedge
-        # fails at most this test, not every test left in the suite.
+        # fails at most this test, not every test left in the suite. The
+        # failure is passed on, since the probe may answer recover's check.
         print(f"bench: {error}; recovering the bench", flush=True)
-        bench.recover(sticks)
+        bench.recover(sticks, seen=(f"a reset failed: {error}",))
         _reset_and_wait(to_reset, in_use)
 
     if api is not None:

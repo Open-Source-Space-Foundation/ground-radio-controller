@@ -380,12 +380,16 @@ def _reset_off_usb(sticks: dict[str, Stick]) -> bool:
     return bool(off_usb)
 
 
-def recover(sticks: dict[str, Stick]) -> None:
+def recover(sticks: dict[str, Stick], seen: tuple[str, ...] = ()) -> None:
     """If a stick or probe is off USB, or a probe does not answer, bring them
     back: reset each stick that is off USB over its probe, and if that is not
     enough, reset the host's USB controller. If that is not enough either,
     switch the USB power off and on and try both once more. Then reset each
     stick left in BOOTSEL over its probe, once.
+
+    `seen` is the faults the caller already hit. A probe can fail a reset,
+    answer the check here, and fail the next reset, so when the check finds
+    nothing, those faults are recovered from instead.
 
     The controller can stop enumerating every device on it, or leave the
     probes on USB without answering; rebinding its driver brings them back.
@@ -394,7 +398,7 @@ def recover(sticks: dict[str, Stick]) -> None:
     probe can stop enumerating altogether; only losing power brings it back.
     An RP2350 can come back from the controller reset in BOOTSEL.
     """
-    _bring_back(sticks)
+    _bring_back(sticks, seen)
     _reset_in_bootsel(sticks)
 
 
@@ -419,8 +423,8 @@ def _reset_in_bootsel(sticks: dict[str, Stick]) -> None:
             print(f"bench: {error}; it stays in BOOTSEL until flashed", flush=True)
 
 
-def _bring_back(sticks: dict[str, Stick]) -> None:
-    found = faults(sticks)
+def _bring_back(sticks: dict[str, Stick], seen: tuple[str, ...]) -> None:
+    found = faults(sticks) or list(seen)
     if not found:
         print(
             "bench: every stick and probe is on USB, and every probe answers",
