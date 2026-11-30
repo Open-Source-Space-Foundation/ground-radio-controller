@@ -63,7 +63,11 @@ Nothing is downloaded outside Nix and the Python venv.
 Enter the environment with `direnv allow` (uses `.envrc`) or `nix develop`.
 The first entry creates `fprime-venv` and installs `requirements.txt`; it is
 re-synced whenever the requirements change. The shell also installs the
-pre-commit git hook.
+pre-commit and commit-msg git hooks. Commit subjects, and PR titles, must be
+[conventional commits](https://www.conventionalcommits.org/) such as
+`fix: ...` or `feat(radio): ...`: every merge to `main` that is a `fix`,
+`feat`, `perf` or breaking change is tagged `vX.Y.Z` and published as a GitHub
+release with its board images attached.
 
 Then, once per clone, fetch the submodules and set up the Zephyr workspace:
 

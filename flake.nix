@@ -48,6 +48,8 @@
           ansible-lint
           # Fetches the peer's image from main in the hil job.
           gh
+          # Checks commit messages are conventional commits (commit-msg hook).
+          cocogitto
           (writeShellScriptBin "pre-commit" ''exec ${pre-commit}/bin/pre-commit "$@"'')
         ];
 
@@ -137,9 +139,11 @@
               ${syncVenv}
               ( cd "$(git rev-parse --show-toplevel)" && sync_venv )
               # Enforce the git hook: install it whenever it is missing.
-              if hook="$(git rev-parse --git-path hooks/pre-commit 2>/dev/null)" && [ ! -e "$hook" ]; then
-                pre-commit install >/dev/null || echo "warning: pre-commit install failed" >&2
-              fi
+              for hook_type in pre-commit commit-msg; do
+                if hook="$(git rev-parse --git-path "hooks/$hook_type" 2>/dev/null)" && [ ! -e "$hook" ]; then
+                  pre-commit install --hook-type "$hook_type" >/dev/null || echo "warning: pre-commit install failed" >&2
+                fi
+              done
             '';
           }
           // env pkgs

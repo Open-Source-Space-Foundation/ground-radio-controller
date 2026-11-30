@@ -17,6 +17,7 @@ concurrency:
 
 jobs:
   fmt:
+    name: fmt
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -82,6 +83,78 @@ jobs:
           name: build-artifacts-${{ matrix.name }}
           path: build-artifacts/
 
+  # Tags the commit that `build` built and publishes a GitHub release for it,
+  # with release notes generated from its conventional commits. Commits that
+  # are not releasable (chore, docs, ci, ...) produce no release. Nothing is
+  # committed back, so the tag sits on the commit whose images are attached.
+  # Re-running it is safe: semantic-release does nothing when the commit is
+  # already tagged, and the last step recreates a missing release and
+  # re-uploads the images, so a run that failed halfway heals.
+  release:
+    name: release
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the tag, creates the release, uploads its assets
+    # Releases are decided one at a time against the tags that exist. A push
+    # that lands while one runs waits, and the newest pending run releases
+    # every commit since the last tag.
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    steps:
+      - name: Check out
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          # semantic-release reads every tag and commit since the last release.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Download the build artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: build-artifacts-*
+          path: artifacts
+
+      # Every board builds a zephyr.uf2, so the release names each file for its board.
+      - name: Name the release assets
+        run: |
+          mkdir release-assets
+          for dir in artifacts/build-artifacts-*; do
+            board="${dir#artifacts/build-artifacts-}"
+            for file in zephyr.uf2 zephyr.elf; do
+              cp "$dir/$file" "release-assets/$board-$file"
+            done
+          done
+
+      - name: Release
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        # semantic-release comes from the nixpkgs that flake.lock pins, with the
+        # plugins .releaserc.json names.
+        run: nix shell --inputs-from . nixpkgs#semantic-release -c semantic-release
+
+      - name: Ensure the release and its assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$(git tag --points-at HEAD --list 'v[0-9]*' | sort -V | tail -n 1)"
+          if [ -z "$tag" ]; then
+            echo "No release for this commit."
+            exit 0
+          fi
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --title "$tag" --generate-notes
+          fi
+          gh release upload "$tag" release-assets/* --clobber
+
   # Tests one board on a hardware-in-the-loop bench: flashes it with the image
   # `build` made, flashes its peer at the other end of the RF link with the
   # peer board's image from the latest passing run on main, and runs the tests
@@ -95,12 +168,12 @@ jobs:
     if: >-
       github.event_name == 'push' ||
       github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, grc-hil]
+    # The bench is physical hardware, so it can only run on its own runner.
+    runs-on: [self-hosted, grc-hil] # zizmor: ignore[self-hosted-runner]
     timeout-minutes: 45
     permissions:
-      contents: read
-      # Downloads the peer's image from an earlier run.
-      actions: read
+      contents: read # checks out the repository
+      actions: read # downloads the peer's image from an earlier run
     strategy:
       fail-fast: false
       matrix:
