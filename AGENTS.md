@@ -12,9 +12,12 @@ One-time workspace setup (submodules, west workspace, SX126x patch):
 the board), `nix run .#build`, `nix run .#flash` (BOOTSEL board via picotool).
 Lint and format with `make fmt` (runs pre-commit).
 
-The pre-commit git hook needs the flake's tools on PATH. Outside direnv (for
-example in an agent shell), commit with `nix develop -c git commit ...`, or the
-hook fails with "Executable ... not found".
+The pre-commit git hook needs the flake's tools on PATH, or it fails with
+"Executable ... not found". An agent shell is non-interactive, so direnv never
+loads there. Load it once at session start with `direnv export bash` (in Claude
+Code, a SessionStart hook that appends its output to `$CLAUDE_ENV_FILE`), then
+commit with plain `git commit`. Without that, `nix develop -c git commit ...`
+also works.
 
 ## Tests
 
