@@ -157,3 +157,32 @@ Extends the console line `LoRa` prints for a failed send with the frame size,
 the uptime and the time since the last good send. A failure right after boot,
 after a long idle, or only for large frames points at different faults. It is a
 diagnostic for #29 and can be dropped once the cause is fixed.
+
+## zephyr-sx12xx-tx-timeout-snapshot.patch
+
+`nix run .#setup` applies it to the `lib/zephyr-workspace/zephyr` submodule.
+
+`sx12xx_lora_send` waits twice the expected airtime for TX-done and returns -11
+(`-EAGAIN`) if it does not come. It then calls `modem_release`, which puts the
+radio to sleep, so by the time the caller sees the failure the state that
+explains it is gone. The patch reads the SX126x status byte, the pending IRQ
+flags, the device errors and the DIO1 level just before that, keeps them, and
+`sx12xx_take_tx_timeout_snapshot` hands them to the caller once. The reads
+change nothing on the radio. It is a diagnostic for #29.
+
+How to read a snapshot: DIO1 high or IRQ bit 0 set with no TX-done handled
+means the interrupt or the workqueue was missed; a standby chip mode with no IRQ
+means the TX command was ignored; a TX chip mode means the radio is still
+transmitting.
+
+## fprime-zephyr-lora-send-failure-radio-state.patch
+
+`nix run .#setup` applies it to the `lib/fprime-zephyr` submodule after
+`fprime-zephyr-lora-send-failure-context.patch`, and it needs the Zephyr patch
+above.
+
+Adds the snapshot to the `SendFailed` event (`chipStatus`, `irqStatus`,
+`deviceErrors`, `dio1`) and to the console line. The event reaches the GDS, so a
+failed run in CI shows the radio state in its warning list; the console line is
+dropped when no probe is attached to read RTT. A failure that is not a TX
+timeout has no snapshot, and the fields read 0xFF and 0xFFFF.
