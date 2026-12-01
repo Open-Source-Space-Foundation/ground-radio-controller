@@ -2,6 +2,7 @@
 These tests require that one board be connected to the PC.
 """
 
+import statistics
 import subprocess
 import time
 
@@ -24,6 +25,17 @@ def test_downlinks_telemetry(fprime_test_api, data_port_one):
     assert fprime_test_api.await_telemetry(
         "CdhCore.cmdDisp.CommandsDispatched", timeout=5
     )
+
+
+def test_command_round_trip_is_fast(fprime_test_api, data_port_one):
+    # About 0.12 s with the aggregator flushed at 100 Hz, 1.02 s at 1 Hz (#53).
+    round_trips_s = []
+    for _ in range(10):
+        start = time.monotonic()
+        fprime_test_api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=5)
+        round_trips_s.append(time.monotonic() - start)
+
+    assert statistics.median(round_trips_s) < 0.5
 
 
 def test_rejects_oversized_tc_frame(fprime_test_api, data_port_one):
