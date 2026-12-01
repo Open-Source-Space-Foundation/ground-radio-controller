@@ -385,6 +385,32 @@ def _faults_after(sticks: dict[str, Stick], timeout_s: float) -> list[str]:
     return []
 
 
+def _flash_off_usb(sticks: dict[str, Stick]) -> bool:
+    """Flash each stick that is still off USB while its probe answers and its
+    image is built: a stick with a broken image, such as one whose flash was
+    cut short, never comes back from a reset. Whether it flashed any. A flash
+    that fails is reported and leaves the stick for the next step."""
+    dead = [
+        stick
+        for stick in sticks.values()
+        if stick.probe is not None
+        and find_ports(stick) is None
+        and elf(stick).exists()
+        and _answers(stick)
+    ]
+    for stick in dead:
+        print(f"bench: flashing stick {stick.role}, which stays off USB", flush=True)
+        try:
+            flash(stick)
+        except (
+            BenchError,
+            subprocess.CalledProcessError,
+            subprocess.TimeoutExpired,
+        ) as error:
+            print(f"bench: {error}", flush=True)
+    return bool(dead)
+
+
 def _reset_off_usb(sticks: dict[str, Stick]) -> bool:
     """Reset, over its probe, each stick that is off USB while its probe
     answers. Whether it reset any."""
@@ -468,11 +494,14 @@ def _bring_back(sticks: dict[str, Stick], seen: tuple[str, ...]) -> None:
 
 def _reset(sticks: dict[str, Stick], found: list[str]) -> list[str]:
     """Clear the bench's faults: reset each stick that is off USB over its
-    probe, and if that is not enough, the host's USB controller. The faults
-    left."""
+    probe, then flash each one that stays off USB, and if that is not enough,
+    reset the host's USB controller. The faults left."""
     if not found:
         return []
     if _reset_off_usb(sticks) and not (found := _faults_after(sticks, ENUMERATE_S)):
+        print("bench: every stick is back on USB", flush=True)
+        return []
+    if _flash_off_usb(sticks) and not (found := faults(sticks)):
         print("bench: every stick is back on USB", flush=True)
         return []
     if not RESET_USB_SCRIPT.exists():
