@@ -145,5 +145,15 @@ disabled the driver still reports FAILURE, and `start()` sends the SUCCESS when
 transmit is enabled again.
 
 The failed frame is lost, so a test that sends a burst through a failed send
-sees one frame missing. The cause of the timeout is not known: 80 runs of the
-burst test on the bench never hit it. `SendFailures` counts every occurrence.
+sees one frame missing. The cause of the timeout is not known and no run on the
+bench has reproduced it. `SendFailures` counts every occurrence.
+
+## fprime-zephyr-lora-send-failure-context.patch
+
+`nix run .#setup` applies it to the `lib/fprime-zephyr` submodule after
+`fprime-zephyr-lora-send-failed-recover.patch`.
+
+Extends the console line `LoRa` prints for a failed send with the frame size,
+the uptime and the time since the last good send. A failure right after boot,
+after a long idle, or only for large frames points at different faults. It is a
+diagnostic for #29 and can be dropped once the cause is fixed.

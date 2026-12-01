@@ -183,6 +183,7 @@
             apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-uart-rx-buffer-size.patch"
             apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-lora-send-failures.patch"
             apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-lora-send-failed-recover.patch"
+            apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-lora-send-failure-context.patch"
             apply_patch lib/fprime "$PWD/patches/fprime-comqueue-raw-buffer-apid.patch"
           '';
 

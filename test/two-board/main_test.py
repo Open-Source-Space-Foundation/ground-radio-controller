@@ -71,13 +71,18 @@ def test_link_recovers_after_unread_data_port(
     assert received.endswith(fresh)
 
 
-def test_link_one_to_two_back_to_back_packets(data_port_one, data_port_two):
-    packets = [tc_frame(f"back-to-back-{i}".encode()) for i in range(4)]
+def test_link_one_to_two_back_to_back_packets(
+    fprime_test_api, data_port_one, data_port_two
+):
+    try:
+        packets = [tc_frame(f"back-to-back-{i}".encode()) for i in range(4)]
 
-    for first, second in zip(packets[::2], packets[1::2]):
-        data_port_one.write(first + second)
-        assert data_port_two.read(len(first)) == first
-        assert data_port_two.read(len(second)) == second
+        for first, second in zip(packets[::2], packets[1::2]):
+            data_port_one.write(first + second)
+            assert data_port_two.read(len(first)) == first
+            assert data_port_two.read(len(second)) == second
+    finally:
+        assert_no_warnings(fprime_test_api)
 
 
 def test_link_delivers_gds_command_burst(fprime_test_api, data_port_one, data_port_two):
@@ -107,12 +112,19 @@ def test_link_allows_different_scids_and_vcids(
         assert_no_warnings(fprime_test_api)
 
 
-def test_link_delivers_burst_that_fills_uplink_buffers(data_port_one, data_port_two):
-    sent = [max_size_tc_frame(fill) for fill in range(UPLINK_FRAME_BUFFERS)]
+def test_link_delivers_burst_that_fills_uplink_buffers(
+    fprime_test_api, data_port_one, data_port_two
+):
+    # A failed send drops its frame and raises SendFailed (#29), so the warning
+    # check also catches a failure the recovery hid from the frame count.
+    try:
+        sent = [max_size_tc_frame(fill) for fill in range(UPLINK_FRAME_BUFFERS)]
 
-    data_port_one.write(b"".join(sent))
+        data_port_one.write(b"".join(sent))
 
-    assert [data_port_two.read(len(frame)) for frame in sent] == sent
+        assert [data_port_two.read(len(frame)) for frame in sent] == sent
+    finally:
+        assert_no_warnings(fprime_test_api)
 
 
 def test_link_recovers_after_frame_buffer_exhaustion(data_port_one, data_port_two):
