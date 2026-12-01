@@ -74,6 +74,20 @@ what the ring can hold and turns RX off when it is full. The bytes stay in
 CDC ACM's buffers, which then stop taking OUT transfers, so the host waits
 instead of losing data. `schedIn` turns RX back on every call.
 
+## fprime-zephyr-uart-rx-buffer-size.patch
+
+**Recommended for the LoRa relay.** `nix run .#setup` applies it to the
+`lib/fprime-zephyr` submodule after `fprime-zephyr-uart-rx-backpressure.patch`.
+It should go upstream to fprime-zephyr.
+
+`schedIn` hands the RX ring on in `SERIAL_BUFFER_SIZE` chunks, 64 bytes by
+default, so a 248-byte radio frame leaves the UART in four polls. At the 100 Hz
+rate group that adds about 30 ms of latency, and at 25 Hz about 120 ms. The
+patch raises the chunk to 256 bytes, so a frame leaves in one poll. The
+data buffer manager's bin is 256 bytes, which is the most the data UART can
+take. On the bench (SF7, 125 kHz) throughput reaches the radio's airtime limit,
+about 538 B/s, and latency 0.46 s, at 100, 50 and 25 Hz. See #53.
+
 ## zephyr-cdc-acm-resume-tx.patch
 
 **Required with `fprime-zephyr-zephyr-4.5.patch`.** `nix run .#setup` applies

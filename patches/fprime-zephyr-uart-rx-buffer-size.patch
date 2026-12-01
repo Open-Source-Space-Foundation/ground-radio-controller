@@ -1,0 +1,11 @@
+--- a/fprime-zephyr/Drv/ZephyrUartDriver/ZephyrUartDriver.hpp
++++ b/fprime-zephyr/Drv/ZephyrUartDriver/ZephyrUartDriver.hpp
+@@ -23,5 +23,5 @@
+   {
+-
+-    const FwSizeType SERIAL_BUFFER_SIZE = 64;
+-
++
++    const FwSizeType SERIAL_BUFFER_SIZE = 256;
++
+     public:
