@@ -181,8 +181,9 @@ transmitting.
 `fprime-zephyr-lora-send-failure-context.patch`, and it needs the Zephyr patch
 above.
 
-Adds the snapshot to the `SendFailed` event (`chipStatus`, `irqStatus`,
-`deviceErrors`, `dio1`) and to the console line. The event reaches the GDS, so a
-failed run in CI shows the radio state in its warning list; the console line is
-dropped when no probe is attached to read RTT. A failure that is not a TX
-timeout has no snapshot, and the fields read 0xFF and 0xFFFF.
+Adds a `SendFailedRadioState` event (`chipStatus`, `irqStatus`, `deviceErrors`,
+`dio1`) and a console line, both emitted just before `SendFailed` when the
+driver left a snapshot. `SendFailed` itself is unchanged. The event reaches the
+GDS, so a failed run in CI shows the radio state in its warning list; the
+console line is dropped when no probe is attached to read RTT. A failure that is
+not a TX timeout leaves no snapshot and emits neither.
