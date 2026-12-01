@@ -47,6 +47,7 @@ telemetry packets ReferenceDeploymentPackets {
     uhf.BytesSent
     uhf.LastRssi
     uhf.LastSnr
+    uhf.SendFailures
   }
 
   packet Version id 6 group 3 {
