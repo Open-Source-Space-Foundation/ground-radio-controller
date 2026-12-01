@@ -39,6 +39,7 @@ from pathlib import Path
 
 import tomllib
 from serial.tools import list_ports
+from serial.tools.list_ports_common import ListPortInfo
 
 ROOT = Path(__file__).resolve().parent.parent
 ROLES = ("one", "two")
@@ -57,6 +58,7 @@ GDS_START_S = 30.0
 PROBE_RS_S = 180.0
 REMOTE_FLASH_S = 240.0
 POLL_S = 0.2
+LIST_PORTS_ATTEMPTS = 3
 RESET_DROP_S = 3.0
 RESET_POLL_S = 0.02
 # probe-rs can report a reset that did not happen, leaving the stick on USB,
@@ -263,6 +265,23 @@ def build_images(sticks: dict[str, Stick]) -> None:
 # ----------------------------------------------------------------------
 
 
+def _comports() -> list[ListPortInfo]:
+    """The serial ports on USB right now.
+
+    pyserial raises TypeError when a port leaves USB while it lists them: the
+    /dev node is still there, but the sysfs files it reads are gone. The next
+    listing skips that port, so the ports are listed again, and the last
+    attempt's error is raised.
+    """
+    for _ in range(LIST_PORTS_ATTEMPTS - 1):
+        try:
+            return list_ports.comports()
+        except TypeError as error:
+            print(f"bench: listing serial ports failed ({error}); retrying", flush=True)
+            time.sleep(POLL_S)
+    return list_ports.comports()
+
+
 def find_ports(stick: Stick) -> Ports | None:
     """The stick's serial ports if it is enumerated right now, else None.
 
@@ -283,7 +302,7 @@ def find_ports(stick: Stick) -> Ports | None:
     if sys.platform == "darwin":
         devices = sorted(
             port.device
-            for port in list_ports.comports()
+            for port in _comports()
             if port.vid == USB_VID and port.serial_number == stick.usb_serial
         )
         return Ports(*devices) if len(devices) == 2 else None
@@ -314,7 +333,7 @@ def missing(sticks: dict[str, Stick]) -> list[str]:
     number in its selector, through the serial port every Raspberry Pi Debug
     Probe has.
     """
-    serials = {port.serial_number for port in list_ports.comports()}
+    serials = {port.serial_number for port in _comports()}
     return [
         f"stick {stick.role} ({stick.usb_serial})"
         for stick in sticks.values()
