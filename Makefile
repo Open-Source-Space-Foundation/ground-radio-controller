@@ -63,7 +63,11 @@ flash1: ## Flash stick one with its image from hil-images/
 	$(BENCH_PY) flash one
 flash2only:
 	$(BENCH_PY) flash two
-flash2: flash1 flash2only ## Flash both sticks
+# One after the other: the bench's USB hub is shared by both probes, and
+# flashing both at once timed out on it (a flash cut short leaves a stick dead).
+flash2: ## Flash both sticks
+	$(MAKE) flash1
+	$(MAKE) flash2only
 
 TEST_TARGETS := test1 test1-main test2 test2-main test2-long test2-linux
 test1: PYTEST_TESTS := test/one-board
