@@ -119,3 +119,31 @@ valid `ComCfg::Apid` keep their value, so queues of real F Prime packets (the
 `FW_PACKET_UNKNOWN` and passes through unchanged. This is the relay's normal
 case for every spacecraft, not a legacy mode. The `Nominal.RawFrameApid` unit
 test in `Svc/ComQueue/test/ut` covers both cases.
+
+## fprime-zephyr-lora-send-failures.patch
+
+**Recommended for the LoRa relay.** `nix run .#setup` applies it to the
+`lib/fprime-zephyr` submodule. It should go upstream to fprime-zephyr.
+
+A failed `lora_send` (such as a TX-done timeout, -11) raised `SendFailed`, an
+event throttled to 2, so after two failures the log went quiet. The patch adds
+a `SendFailures` telemetry channel that counts every failure, and prints each
+one to the console with the bytes sent so far. This is for #29.
+
+## fprime-zephyr-lora-send-failed-recover.patch
+
+**Required for the LoRa relay.** `nix run .#setup` applies it to the
+`lib/fprime-zephyr` submodule after `fprime-zephyr-lora-send-failures.patch`.
+It should go upstream to fprime-zephyr.
+
+`LoRa::dataIn_handler` answered a failed send (a TX-done timeout, -11) with a
+FAILURE status. `ComQueue` waits after a FAILURE until it gets a SUCCESS, and
+nothing else sends one, so one failed send stopped the uplink until reboot
+(#29). While transmit is enabled, the patch drops the failed frame and still
+reports SUCCESS, as `ZephyrUartDriver` does for a dropped frame. With transmit
+disabled the driver still reports FAILURE, and `start()` sends the SUCCESS when
+transmit is enabled again.
+
+The failed frame is lost, so a test that sends a burst through a failed send
+sees one frame missing. The cause of the timeout is not known: 80 runs of the
+burst test on the bench never hit it. `SendFailures` counts every occurrence.
