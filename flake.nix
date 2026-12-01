@@ -181,6 +181,7 @@
             apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-zephyr-4.5.patch"
             apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-uart-rx-backpressure.patch"
             apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-uart-rx-buffer-size.patch"
+            apply_patch lib/fprime-zephyr "$PWD/patches/fprime-zephyr-lora-send-failures.patch"
             apply_patch lib/fprime "$PWD/patches/fprime-comqueue-raw-buffer-apid.patch"
           '';
 

@@ -1,0 +1,43 @@
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.cpp b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+index cf0ed63..410e23c 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.cpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+@@ -142,6 +142,12 @@ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::
+             int send_status =
+                 lora_send(this->m_lora_device, this->m_send_buffer, sizeof(LoRaConfig::HEADER) + data.getSize());
+             if (send_status != 0) {
++                // The event is throttled, so count every failure and log it to the console as well.
++                this->m_send_failures++;
++                this->tlmWrite_SendFailures(this->m_send_failures);
++                Fw::Logger::log("[LoRa] send failed: status %d, %" PRI_U32 " failures, %" PRI_FwSizeType
++                                " bytes sent\n",
++                                send_status, this->m_send_failures, this->m_bytes_sent);
+                 this->log_WARNING_HI_SendFailed(static_cast<I32>(send_status));
+                 returnStatus = Fw::Success::FAILURE;
+             } else {
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.fpp b/fprime-zephyr/Drv/LoRa/LoRa.fpp
+index aa412e4..6cd13f8 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.fpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.fpp
+@@ -77,6 +77,9 @@ module Zephyr {
+         @ Bytes received
+         telemetry BytesSent: FwSizeType update on change
+
++        @ Sends the radio reported as failed, such as a TX-done timeout
++        telemetry SendFailures: U32 update on change
++
+         @ Last received RSSI
+         telemetry LastRssi: I16 update on change
+
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.hpp b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+index 347a6a4..8c8efc2 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.hpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+@@ -115,6 +115,7 @@ class LoRa final : public LoRaComponentBase {
+     Os::Mutex m_mutex;  //!< Mutex for thread safety
+     bool m_lora_ever_on = false;  //!< Latched true after transmit is first enabled
+
++    U32 m_send_failures = 0;         //!< Sends the radio reported as failed
+     FwSizeType m_bytes_sent = 0;     //!< Total bytes sent telemetry
+     FwSizeType m_bytes_received = 0; //!< Total bytes received telemetry
+ };

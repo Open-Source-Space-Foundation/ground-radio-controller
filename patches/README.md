@@ -119,3 +119,13 @@ valid `ComCfg::Apid` keep their value, so queues of real F Prime packets (the
 `FW_PACKET_UNKNOWN` and passes through unchanged. This is the relay's normal
 case for every spacecraft, not a legacy mode. The `Nominal.RawFrameApid` unit
 test in `Svc/ComQueue/test/ut` covers both cases.
+
+## fprime-zephyr-lora-send-failures.patch
+
+**Recommended for the LoRa relay.** `nix run .#setup` applies it to the
+`lib/fprime-zephyr` submodule. It should go upstream to fprime-zephyr.
+
+A failed `lora_send` (such as a TX-done timeout, -11) raised `SendFailed`, an
+event throttled to 2, so after two failures the log went quiet. The patch adds
+a `SendFailures` telemetry channel that counts every failure, and prints each
+one to the console with the bytes sent so far. This is for #29.
