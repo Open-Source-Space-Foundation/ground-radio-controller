@@ -35,6 +35,9 @@ Everything the bench needs. The plate rows are for the 3D-printed plate (option
 | 16 | [M2 × 5 mm screw](https://www.mcmaster.com/94017A102/) | sticks and probes |
 | 4 | [M2.5 × 5 mm screw](https://www.mcmaster.com/94017A152/) | Pi |
 
+Cost, December 2026: about $197 in parts, counting whole packs of inserts and
+screws and leaving out the two sticks, the Pi's power supply and the filament.
+
 A stick must never transmit into a bare antenna port or straight into the other
 stick: keep at least 40 dB inline. The two 30 dB attenuators give 60 dB.
 
