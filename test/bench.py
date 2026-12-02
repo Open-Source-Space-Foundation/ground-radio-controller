@@ -78,6 +78,7 @@ GENERATED_STAMP = ".hil-generated"
 # CPUID is at this address on every Cortex-M, and reading it does not halt the core.
 CPUID = "0xE000ED00"
 PROBE_CHECK_S = 30.0
+REAP_S = 5.0
 
 SERIAL_PATTERN = re.compile(r"[0-9A-F]{16,32}")
 BUILD_PATTERN = re.compile(r"[A-Za-z0-9_.-]+")
@@ -443,8 +444,43 @@ def recover(sticks: dict[str, Stick], seen: tuple[str, ...] = ()) -> None:
     probe can stop enumerating altogether; only losing power brings it back.
     An RP2350 can come back from the controller reset in BOOTSEL.
     """
+    _reap_probe_rs(sticks)
     _bring_back(sticks, seen)
     _reset_in_bootsel(sticks)
+
+
+def _reap_probe_rs(sticks: dict[str, Stick]) -> None:
+    """Stop each probe-rs process left holding one of the bench's probes, by
+    an earlier run that was killed or hung. Its hold on the probe makes the
+    probe fail to answer. Each is matched by its probe's serial, so nothing
+    else is touched. SIGTERM first, SIGKILL if it is still there after REAP_S."""
+    for stick in sticks.values():
+        if stick.probe is None:
+            continue
+        pattern = f"probe-rs .*{re.escape(stick.probe.split(':')[-1])}"
+        for signal_name in ("TERM", "KILL"):
+            # pkill exits 1 when nothing matched, which is the good case.
+            if (
+                subprocess.run(
+                    ["pkill", f"-{signal_name}", "-f", pattern], check=False
+                ).returncode
+                != 0
+            ):
+                break
+            print(
+                f"bench: stopped a stale probe-rs on stick {stick.role}'s probe ({signal_name})",
+                flush=True,
+            )
+            deadline = time.monotonic() + REAP_S
+            while (
+                subprocess.run(
+                    ["pgrep", "-f", pattern], check=False, capture_output=True
+                ).returncode
+                == 0
+            ):
+                if time.monotonic() >= deadline:
+                    break
+                time.sleep(POLL_S)
 
 
 def _reset_in_bootsel(sticks: dict[str, Stick]) -> None:
