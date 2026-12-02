@@ -7,10 +7,39 @@ the tests use it; this page covers making the plate and mounting the boards.
 
 ![Wiring view](bench-wiring.png)
 
+![The assembled bench, from above](bench-assembled.jpg)
+
 The plate is 252.8 × 91 mm. Stick geometry comes from the KiCad files in
 [proveskit/proves-radio-stick](https://github.com/proveskit/proves-radio-stick)
 (V2 and V3), the probe holes from Raspberry Pi drawing RP-008192, and the Pi's
 from its mechanical drawing.
+
+## Bill of materials
+
+Everything the bench needs. The plate rows are for the 3D-printed plate (option
+1); the laser-cut plate (option 2) swaps the inserts for standoffs.
+
+| Qty | Part | Notes |
+| --- | --- | --- |
+| 1 | [Raspberry Pi 4 Model B, 2 GB](https://www.mouser.com/en/ProductDetail/Raspberry-Pi/SC01939?qs=T%252BzbugeAwjieYVS2HrrK%2FQ%3D%3D) (or Pi 5) and official USB-C supply | CI runner (Linux, Nix) |
+| 1 | [microSD card, 64 GB](https://www.amazon.com/-/en/SANDISK-adaptador-velocidades-inteligentes-computadoras/dp/B0G8KLQ64L) | the Pi's disk |
+| 2 | [Raspberry Pi Debug Probe](https://www.mouser.com/en/ProductDetail/Raspberry-Pi/SC0889?qs=amGC7iS6iy9zSCCLsPnjYw%3D%3D) | out of its case, so it screws down; its USB-A→micro-B cable goes to the Pi and its JST-SH cable is the SWD cable to the stick |
+| 1 | Radio Stick V3 (STM32U575) | stick 1 |
+| 1 | Radio Stick V2 (RP2350) | stick 2 |
+| 2 | [Fixed attenuator, 30 dB](https://www.amazon.com/gp/aw/d/B0GHBT37BB), SMA male→female, 50 Ω, ≥ 2 W, DC to ≥ 1 GHz | one on each stick's SMA jack |
+| 1 | [SMA male–male jumper](https://www.amazon.com/-/en/exgoofit-pulgadas-paquete-extensor-extensi%C3%B3n/dp/B0CNYW6FGF), 50 Ω (RG316) | joins the two attenuators |
+| 2 | [USB-A→USB-C cable](https://www.mcmaster.com/4974T45/) | Pi to each stick |
+| 1 | 3D-printed plate, PLA or PETG | [`plate/bench-plate.3mf`](plate/bench-plate.3mf) |
+| 16 | [M2 heat-set insert](https://www.mcmaster.com/94459A120/), 4 mm long, for a 3.2 mm hole | sticks and probes |
+| 4 | [M2.5 heat-set insert](https://www.mcmaster.com/94459A768/), 4 mm long, for a 3.6 mm hole | Pi |
+| 16 | [M2 × 5 mm screw](https://www.mcmaster.com/94017A102/) | sticks and probes |
+| 4 | [M2.5 × 5 mm screw](https://www.mcmaster.com/94017A152/) | Pi |
+
+A stick must never transmit into a bare antenna port or straight into the other
+stick: keep at least 40 dB inline. The two 30 dB attenuators give 60 dB.
+
+[A video of the assembly](https://youtu.be/f1936aF4IJw) shows the inserts being
+set and the boards, SWD cables and RF jumper going on.
 
 ## Option 1: 3D print (recommended)
 
