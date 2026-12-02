@@ -19,24 +19,24 @@ from its mechanical drawing.
 Everything the bench needs. The plate rows are for the 3D-printed plate (option
 1); the laser-cut plate (option 2) swaps the inserts for standoffs.
 
-| Qty | Part | Notes |
-| --- | --- | --- |
-| 1 | [Raspberry Pi 4 Model B, 2 GB](https://www.mouser.com/en/ProductDetail/Raspberry-Pi/SC01939?qs=T%252BzbugeAwjieYVS2HrrK%2FQ%3D%3D) (or Pi 5) and official USB-C supply | CI runner (Linux, Nix) |
-| 1 | [microSD card, 64 GB](https://www.amazon.com/-/en/SANDISK-adaptador-velocidades-inteligentes-computadoras/dp/B0G8KLQ64L) | the Pi's disk |
-| 2 | [Raspberry Pi Debug Probe](https://www.mouser.com/en/ProductDetail/Raspberry-Pi/SC0889?qs=amGC7iS6iy9zSCCLsPnjYw%3D%3D) | out of its case, so it screws down; its USB-A→micro-B cable goes to the Pi and its JST-SH cable is the SWD cable to the stick |
-| 1 | Radio Stick V3 (STM32U575) | stick 1 |
-| 1 | Radio Stick V2 (RP2350) | stick 2 |
-| 2 | [Fixed attenuator, 30 dB](https://www.amazon.com/gp/aw/d/B0GHBT37BB), SMA male→female, 50 Ω, ≥ 2 W, DC to ≥ 1 GHz | one on each stick's SMA jack |
-| 1 | [SMA male–male jumper](https://www.amazon.com/-/en/exgoofit-pulgadas-paquete-extensor-extensi%C3%B3n/dp/B0CNYW6FGF), 50 Ω (RG316) | joins the two attenuators |
-| 2 | [USB-A→USB-C cable](https://www.mcmaster.com/4974T45/) | Pi to each stick |
-| 1 | 3D-printed plate, PLA or PETG | [`plate/bench-plate.3mf`](plate/bench-plate.3mf) |
-| 16 | [M2 heat-set insert](https://www.mcmaster.com/94459A120/), 4 mm long, for a 3.2 mm hole | sticks and probes |
-| 4 | [M2.5 heat-set insert](https://www.mcmaster.com/94459A768/), 4 mm long, for a 3.6 mm hole | Pi |
-| 16 | [M2 × 5 mm screw](https://www.mcmaster.com/94017A102/) | sticks and probes |
-| 4 | [M2.5 × 5 mm screw](https://www.mcmaster.com/94017A152/) | Pi |
+| Qty | Part | Notes | Cost (Dec 2026) |
+| --- | --- | --- | --- |
+| 1 | [Raspberry Pi 4 Model B, 2 GB](https://www.mouser.com/en/ProductDetail/Raspberry-Pi/SC01939?qs=T%252BzbugeAwjieYVS2HrrK%2FQ%3D%3D) (or Pi 5) and official USB-C supply | CI runner (Linux, Nix) | $67.50 (Pi only) |
+| 1 | [microSD card, 64 GB](https://www.amazon.com/-/en/SANDISK-adaptador-velocidades-inteligentes-computadoras/dp/B0G8KLQ64L) | the Pi's disk | $21.99 |
+| 2 | [Raspberry Pi Debug Probe](https://www.mouser.com/en/ProductDetail/Raspberry-Pi/SC0889?qs=amGC7iS6iy9zSCCLsPnjYw%3D%3D) | out of its case, so it screws down; its USB-A→micro-B cable goes to the Pi and its JST-SH cable is the SWD cable to the stick | $24.00 |
+| 1 | Radio Stick V3 (STM32U575) | stick 1 | $98.00 |
+| 1 | Radio Stick V2 (RP2350) | stick 2 | $40.00 |
+| 2 | [Fixed attenuator, 30 dB](https://www.amazon.com/gp/aw/d/B0GHBT37BB), SMA male→female, 50 Ω, ≥ 2 W, DC to ≥ 1 GHz | one on each stick's SMA jack | $19.88 |
+| 1 | [SMA male–male jumper](https://www.amazon.com/-/en/exgoofit-pulgadas-paquete-extensor-extensi%C3%B3n/dp/B0CNYW6FGF), 50 Ω (RG316) | joins the two attenuators | $6.99 |
+| 2 | [USB-A→USB-C cable](https://www.mcmaster.com/4974T45/) | Pi to each stick | $14.98 |
+| 1 | 3D-printed plate, PLA or PETG | [`plate/bench-plate.3mf`](plate/bench-plate.3mf) | not counted |
+| 16 | [M2 heat-set insert](https://www.mcmaster.com/94459A120/), 4 mm long, for a 3.2 mm hole | sticks and probes | $9.91 (pack of 50) |
+| 4 | [M2.5 heat-set insert](https://www.mcmaster.com/94459A768/), 4 mm long, for a 3.6 mm hole | Pi | $8.18 (pack of 25) |
+| 16 | [M2 × 5 mm screw](https://www.mcmaster.com/94017A102/) | sticks and probes | $10.40 (pack of 50) |
+| 4 | [M2.5 × 5 mm screw](https://www.mcmaster.com/94017A152/) | Pi | $12.78 (pack of 50) |
 
-Cost, December 2026: about $197 in parts, counting whole packs of inserts and
-screws and leaving out the two sticks, the Pi's power supply and the filament.
+**Total, December 2026: $334.61**, counting whole packs of inserts and screws
+and leaving out the Pi's power supply and the plate's filament.
 
 A stick must never transmit into a bare antenna port or straight into the other
 stick: keep at least 40 dB inline. The two 30 dB attenuators give 60 dB.
