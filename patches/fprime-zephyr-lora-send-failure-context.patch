@@ -1,0 +1,36 @@
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.cpp b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+index ff3521d..c30d7bf 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.cpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+@@ -151,11 +151,17 @@ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::
+                 // The event is throttled, so count every failure and log it to the console as well.
+                 this->m_send_failures++;
+                 this->tlmWrite_SendFailures(this->m_send_failures);
++                // Timing and size narrow the cause: a failure right after boot, after a long idle, or only for
++                // large frames points at different faults (#29).
++                const U32 now_ms = k_uptime_get_32();
+                 Fw::Logger::log("[LoRa] send failed: status %d, %" PRI_U32 " failures, %" PRI_FwSizeType
+-                                " bytes sent\n",
+-                                send_status, this->m_send_failures, this->m_bytes_sent);
++                                " byte frame, %" PRI_U32 " ms since boot, %" PRI_U32
++                                " ms since last good send, %" PRI_FwSizeType " bytes sent\n",
++                                send_status, this->m_send_failures, data.getSize(), now_ms,
++                                now_ms - this->m_last_good_send_ms, this->m_bytes_sent);
+                 this->log_WARNING_HI_SendFailed(static_cast<I32>(send_status));
+             } else {
++                this->m_last_good_send_ms = k_uptime_get_32();
+                 this->m_bytes_sent += data.getSize();
+                 this->tlmWrite_BytesSent(this->m_bytes_sent);
+                 this->log_WARNING_HI_ConfigurationFailed_ThrottleClear();
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.hpp b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+index 8c8efc2..ca3c188 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.hpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.hpp
+@@ -116,6 +116,7 @@ class LoRa final : public LoRaComponentBase {
+     bool m_lora_ever_on = false;  //!< Latched true after transmit is first enabled
+
+     U32 m_send_failures = 0;         //!< Sends the radio reported as failed
++    U32 m_last_good_send_ms = 0;     //!< Uptime of the last good send; 0 until one succeeds (wraps with uptime)
+     FwSizeType m_bytes_sent = 0;     //!< Total bytes sent telemetry
+     FwSizeType m_bytes_received = 0; //!< Total bytes received telemetry
+ };

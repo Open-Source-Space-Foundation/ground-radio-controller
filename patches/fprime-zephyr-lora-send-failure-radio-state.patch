@@ -1,0 +1,64 @@
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.cpp b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+index c30d7bf..4491d84 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.cpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.cpp
+@@ -8,6 +8,15 @@
+ #include "zephyr-config/LoRaCfg.hpp"
+ #include <Fw/Logger/Logger.hpp>
+ #include <zephyr/kernel.h>
++
++#ifdef CONFIG_HAS_SEMTECH_SX126X
++// Defined by the Zephyr LoRa driver (patches/zephyr-sx12xx-tx-timeout-snapshot.patch)
++extern "C" bool sx12xx_take_tx_timeout_snapshot(uint8_t* chip_status,
++                                                uint16_t* irq_status,
++                                                uint16_t* device_errors,
++                                                uint8_t* dio1);
++#endif
++
+ namespace Zephyr {
+
+ // Extra time to wait, beyond the requested continuous-wave duration, for the
+@@ -159,6 +168,19 @@ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::
+                                 " ms since last good send, %" PRI_FwSizeType " bytes sent\n",
+                                 send_status, this->m_send_failures, data.getSize(), now_ms,
+                                 now_ms - this->m_last_good_send_ms, this->m_bytes_sent);
++                // The radio state the driver read when the send timed out. The driver puts the radio to sleep
++                // after that, so it cannot be read here. A failure that is not a timeout leaves no reading.
++#ifdef CONFIG_HAS_SEMTECH_SX126X
++                U8 chip_status = 0;
++                U16 irq_status = 0;
++                U16 device_errors = 0;
++                U8 dio1 = 0;
++                if (sx12xx_take_tx_timeout_snapshot(&chip_status, &irq_status, &device_errors, &dio1)) {
++                    Fw::Logger::log("[LoRa] radio at send failure: status 0x%02x, IRQ 0x%04x, errors 0x%04x, DIO1 %u\n",
++                                    chip_status, irq_status, device_errors, dio1);
++                    this->log_WARNING_HI_SendFailedRadioState(chip_status, irq_status, device_errors, dio1);
++                }
++#endif
+                 this->log_WARNING_HI_SendFailed(static_cast<I32>(send_status));
+             } else {
+                 this->m_last_good_send_ms = k_uptime_get_32();
+@@ -166,6 +188,7 @@ void LoRa ::dataIn_handler(FwIndexType portNum, Fw::Buffer& data, const ComCfg::
+                 this->tlmWrite_BytesSent(this->m_bytes_sent);
+                 this->log_WARNING_HI_ConfigurationFailed_ThrottleClear();
+                 this->log_WARNING_HI_SendFailed_ThrottleClear();
++                this->log_WARNING_HI_SendFailedRadioState_ThrottleClear();
+             }
+         } else {
+             this->log_WARNING_HI_ConfigurationFailed(LoRaMode::Transmit);
+diff --git a/fprime-zephyr/Drv/LoRa/LoRa.fpp b/fprime-zephyr/Drv/LoRa/LoRa.fpp
+index 6cd13f8..f04cbf0 100644
+--- a/fprime-zephyr/Drv/LoRa/LoRa.fpp
++++ b/fprime-zephyr/Drv/LoRa/LoRa.fpp
+@@ -63,6 +63,11 @@ module Zephyr {
+         event ConfigurationFailed(mode: LoRaMode) severity warning high \
+             format "Failed to configure LoRa into mode: {}" throttle 2
+
++        @ The radio state read when a send timed out, which a SendFailed follows. The driver puts the
++        @ radio to sleep after the timeout, so this is the only record of why it timed out
++        event SendFailedRadioState(chipStatus: U8, irqStatus: U16, deviceErrors: U16, dio1: U8) severity warning high \
++            format "Radio state at send failure: status {x}, IRQ {x}, errors {x}, DIO1 {}" throttle 2
++
+         @ Event to indicate configuration failure
+         event SendFailed(status: I32) severity warning high \
+             format "Failed to send LoRa message: {}" throttle 2

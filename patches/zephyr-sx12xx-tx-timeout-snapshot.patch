@@ -1,0 +1,107 @@
+diff --git a/drivers/lora/loramac-node/sx126x.c b/drivers/lora/loramac-node/sx126x.c
+index 0567859..6578a67 100644
+--- a/drivers/lora/loramac-node/sx126x.c
++++ b/drivers/lora/loramac-node/sx126x.c
+@@ -423,4 +423,13 @@ uint32_t SX126xGetDio1PinState(void)
+ }
+
++void sx126x_read_diagnostics(uint8_t *chip_status, uint16_t *irq_status,
++			     uint16_t *device_errors, uint8_t *dio1)
++{
++	*chip_status = SX126xGetStatus().Value;
++	*irq_status = SX126xGetIrqStatus();
++	*device_errors = SX126xGetDeviceErrors().Value;
++	*dio1 = SX126xGetDio1PinState() ? 1U : 0U;
++}
++
+ static void sx126x_dio1_irq_work_handler(struct k_work *work)
+ {
+diff --git a/drivers/lora/loramac-node/sx12xx_common.c b/drivers/lora/loramac-node/sx12xx_common.c
+index a1704e9..cad4e42 100644
+--- a/drivers/lora/loramac-node/sx12xx_common.c
++++ b/drivers/lora/loramac-node/sx12xx_common.c
+@@ -290,4 +290,30 @@ static bool have_tx_config(void)
+ }
+
++/* The radio's state when the last TX-done wait timed out; see
++ * sx12xx_take_tx_timeout_snapshot().
++ */
++static struct {
++	bool valid;
++	uint8_t chip_status;
++	uint16_t irq_status;
++	uint16_t device_errors;
++	uint8_t dio1;
++} tx_timeout_snapshot;
++
++bool sx12xx_take_tx_timeout_snapshot(uint8_t *chip_status, uint16_t *irq_status,
++				     uint16_t *device_errors, uint8_t *dio1)
++{
++	if (!tx_timeout_snapshot.valid) {
++		return false;
++	}
++
++	*chip_status = tx_timeout_snapshot.chip_status;
++	*irq_status = tx_timeout_snapshot.irq_status;
++	*device_errors = tx_timeout_snapshot.device_errors;
++	*dio1 = tx_timeout_snapshot.dio1;
++	tx_timeout_snapshot.valid = false;
++	return true;
++}
++
+ int sx12xx_lora_send(const struct device *dev, uint8_t *data,
+ 		     uint32_t data_len)
+@@ -323,4 +349,18 @@ int sx12xx_lora_send(const struct device *dev, uint8_t *data,
+ 	if (ret < 0) {
+ 		LOG_ERR("Packet transmission failed!");
++#ifdef CONFIG_HAS_SEMTECH_SX126X
++		/* Read the radio before modem_release() puts it to sleep, which
++		 * erases what the timeout says about it. Reads only: nothing here
++		 * changes the radio, so the recovery below is unchanged.
++		 */
++		sx126x_read_diagnostics(&tx_timeout_snapshot.chip_status,
++					&tx_timeout_snapshot.irq_status,
++					&tx_timeout_snapshot.device_errors,
++					&tx_timeout_snapshot.dio1);
++		tx_timeout_snapshot.valid = true;
++		LOG_ERR("Radio status 0x%02x, IRQ 0x%04x, errors 0x%04x, DIO1 %u",
++			tx_timeout_snapshot.chip_status, tx_timeout_snapshot.irq_status,
++			tx_timeout_snapshot.device_errors, tx_timeout_snapshot.dio1);
++#endif
+ 		if (!modem_release(&dev_data)) {
+ 			/* TX done interrupt is currently running */
+diff --git a/drivers/lora/loramac-node/sx12xx_common.h b/drivers/lora/loramac-node/sx12xx_common.h
+index 04ef5a4..712ec6c 100644
+--- a/drivers/lora/loramac-node/sx12xx_common.h
++++ b/drivers/lora/loramac-node/sx12xx_common.h
+@@ -34,4 +34,30 @@ int sx12xx_lora_recv_async(const struct device *dev, lora_recv_cb cb, void *user
+ uint32_t sx12xx_airtime(const struct device *dev, uint32_t data_len);
+
++/**
++ * @brief Take the radio state that sx12xx_lora_send() saw when its TX-done wait
++ * timed out.
++ *
++ * sx12xx_lora_send() puts the radio to sleep before it returns, so the state
++ * that explains the timeout is gone by the time the caller sees -EAGAIN. The
++ * snapshot is read just before that. Only the SX126x radio is read; others
++ * report no snapshot. A snapshot can be taken once, and only by the thread that
++ * called the send.
++ *
++ * @param chip_status   GetStatus byte: chip mode in bits 6:4, command status in 3:1
++ * @param irq_status    pending IRQ flags (bit 0 TxDone, bit 9 Timeout)
++ * @param device_errors OpError flags
++ * @param dio1          DIO1 pin level: 1 when the radio is signalling an IRQ
++ * @retval true  a timeout left a snapshot, now cleared
++ * @retval false no snapshot
++ */
++bool sx12xx_take_tx_timeout_snapshot(uint8_t *chip_status, uint16_t *irq_status,
++				     uint16_t *device_errors, uint8_t *dio1);
++
++#ifdef CONFIG_HAS_SEMTECH_SX126X
++/* Reads the SX126x registers a TX timeout needs; defined in sx126x.c */
++void sx126x_read_diagnostics(uint8_t *chip_status, uint16_t *irq_status,
++			     uint16_t *device_errors, uint8_t *dio1);
++#endif
++
+ int sx12xx_lora_config(const struct device *dev,
+ 		       const struct lora_modem_config *config);
