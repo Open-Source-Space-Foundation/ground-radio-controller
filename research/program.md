@@ -11,7 +11,8 @@ the stick).
 An agent (or engineer) picks **one** track at a time, measures on the real
 bench, tests one isolated hypothesis per iteration, keeps only wins that beat
 the noise and pass every guardrail, and leaves a short, reproducible paper trail
-in `results.csv`, `iterations/`, and `future_ideas.md` (all under `research/`).
+in `results.csv`, `iterations/`, and `future_ideas.md`, plus an offline
+progress view in `dashboard.html` (all under `research/`).
 
 ---
 
@@ -231,12 +232,14 @@ jitter.
 
 <!-- markdownlint-enable MD013 MD060 -->
 
-**KEEP:** stage code, tests, docs and log files together; update `BEST`; log it
-(Step 7); give the user the commit message.
+**KEEP:** stage code, tests, docs and log files (including the regenerated
+`dashboard.html`) together; update `BEST`; log it (Step 7); give the user the
+commit message.
 
 **REVERT:** discard the code change, reflash the baseline image before the next
-iteration (never measure against a reverted image), and still log it with a
-verdict of `reverted_noise`, `reverted_regressed`, or `reverted_guardrail`.
+iteration (never measure against a reverted image), and still log it and
+regenerate the dashboard, with a verdict of `reverted_noise`,
+`reverted_regressed`, or `reverted_guardrail`.
 
 A reverted run that exposed a **fault** (a reboot, a stuck link, a corrupt
 frame) is the most valuable output: add it to `future_ideas.md` under
@@ -294,6 +297,24 @@ isolated edit.
 1–3 bullets: why it worked (or did not), side effects on other directions or
 resources, and the next concrete hypothesis.
 ```
+
+#### `dashboard.html`
+
+A single self-contained page (inline CSS and JS, no network, no external
+libraries) generated from `results.csv` by `research/dashboard.py`. Iteration
+`000` writes the script; after that, regenerate the page at the end of every
+iteration and commit it with the other log files. Never edit it by hand.
+
+It shows, per track:
+
+- each primary metric over iterations, with the baseline, the best kept value
+  and the IQR band, kept and reverted points drawn differently;
+- the current delta against the track's first baseline;
+- lost frames and reboots per iteration, so a fault is visible at a glance;
+- a table of iterations linking to their `iterations/NNN-<slug>.md` write-ups.
+
+It must render from `file://` and stay readable at phone width and in dark
+mode.
 
 ### Step 8 — Checkpoints and landing
 
