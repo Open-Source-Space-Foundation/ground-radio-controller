@@ -26,7 +26,21 @@ table{border-collapse:collapse;width:100%;font-size:.85rem}
 th,td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:right}
 th:first-child,td:first-child,td.s,th.s{text-align:left}
 a{color:inherit}.bad{color:var(--rev);font-weight:600}
+.tab{position:absolute;opacity:0}
+.tabset{display:flex;flex-wrap:wrap;gap:4px;margin:1rem 0}
+.tabset label{order:1;padding:6px 12px;border:1px solid var(--line);border-bottom:0;border-radius:6px 6px 0 0;cursor:pointer;color:var(--mute)}
+.panel{display:none;order:2;flex:0 0 100%;border-top:1px solid var(--line)}
+.tab:focus-visible+label{outline:2px solid var(--fg)}
 """
+
+
+def tab_rules(n: int) -> str:
+    """CSS that shows panel i and marks label i when radio i is checked."""
+    return "".join(
+        f"#t{i}:checked~#p{i}{{display:block}}"
+        f"#t{i}:checked+label{{color:var(--fg);font-weight:600;border-bottom:2px solid var(--bg);margin-bottom:-1px}}"
+        for i in range(n)
+    )
 
 
 def load() -> list[dict]:
@@ -87,7 +101,7 @@ def chart(rows: list[dict], bound: float | None = None) -> str:
 
 
 def section(track: str, rows: list[dict]) -> str:
-    parts = [f"<h2>{html.escape(track)}</h2>"]
+    parts = []
     for metric in dict.fromkeys(r["metric"] for r in rows):
         mr = [r for r in rows if r["metric"] == metric]
         first = float(mr[0]["baseline_val"])
@@ -128,14 +142,23 @@ def section(track: str, rows: list[dict]) -> str:
 
 def main() -> None:
     rows = load()
-    body = "".join(
-        section(t, [r for r in rows if r["track"] == t])
-        for t in dict.fromkeys(r["track"] for r in rows)
+    tracks = list(dict.fromkeys(r["track"] for r in rows))
+    # Radio inputs and their labels come first, then the panels, so a CSS
+    # sibling selector can show the checked track without any script.
+    controls = "".join(
+        f'<input class="tab" type="radio" name="track" id="t{i}"{" checked" if i == len(tracks) - 1 else ""}>'
+        f'<label for="t{i}">{html.escape(t)}</label>'
+        for i, t in enumerate(tracks)
+    )
+    panels = "".join(
+        f'<div class="panel" id="p{i}">{section(t, [r for r in rows if r["track"] == t])}</div>'
+        for i, t in enumerate(tracks)
     )
     page = (
         f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-        f"<title>GRC autoresearch</title><style>{CSS}</style></head><body><h1>Ground Radio Controller autoresearch</h1>"
-        f'<p class="mute">Generated from results.csv by dashboard.py. Green dot: kept or baseline. Red cross: reverted. Band: IQR.</p>{body}</body></html>'
+        f"<title>GRC autoresearch</title><style>{CSS}{tab_rules(len(tracks))}</style></head><body><h1>Ground Radio Controller autoresearch</h1>"
+        f'<p class="mute">Generated from results.csv by dashboard.py. Green dot: kept or baseline. Red cross: reverted. Band: IQR.</p>'
+        f'<div class="tabset">{controls}{panels}</div></body></html>'
     )
     (HERE / "dashboard.html").write_text(page + "\n")
 
