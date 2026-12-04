@@ -23,7 +23,9 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   re-arm: find the command that drops the chip to STDBY_RC.
 - **Skip the TX reconfig between queued sends** — reverted (iter 008): +1.4%
   but a packet is lost at the v3 receiver when the gap falls under about 1 ms.
-  Retry with a bounded minimum gap.
+  Retried with a minimum gap (iter 009): 2 ms is at the floor (+1.0%) and
+  only 2x above the failing gap; 4 ms gives under 1%. Needs the receiver's
+  limit understood first.
 
 ## fault-recovery
 
