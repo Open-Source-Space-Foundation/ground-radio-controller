@@ -305,6 +305,10 @@ jobs:
           nix print-dev-env > "$RUNNER_TEMP/devshell.sh"
           # A step's `shell` is found on PATH, not relative to the checkout.
           echo "$PWD/scripts" >> "$GITHUB_PATH"
+          # The venv is rebuilt every job, which would recompile every library's
+          # bytecode; a cache outside the checkout survives it (the sources keep
+          # the modification times uv gives them), 9 s on the first suite.
+          echo "PYTHONPYCACHEPREFIX=$HOME/.cache/grc-pycache" >> "$GITHUB_ENV"
 
       - name: Download the image under test
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
