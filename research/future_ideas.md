@@ -70,3 +70,10 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   fixture would save about 20 s per job but weakens test isolation.
 - **Build-only dev shell** — still proposed; the closure fetch (1 GiB) is part
   of the 37 s setup step.
+- **Cancelling a run during `Flash` can wedge both probes** — proposed (seen
+  during the ci-speed track). After a PR run was superseded mid-flash, the next
+  job failed with "Failed to open the debug probe"; `make recover` found both
+  probes not answering and a USB controller reset fixed it. The job's own
+  `Recover the bench's USB` step passed just before, so the check missed it.
+  Look at making `Recover` fail on a probe that answers a read but cannot be
+  opened for download.
