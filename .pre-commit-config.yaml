@@ -86,13 +86,13 @@ repos:
         pass_filenames: false
 
       # Every shell script, found by extension or shebang. The Jinja templates
-      # are not shell until ansible fills them in.
+      # are not shell until ansible fills them in, and .envrc is direnv syntax.
       - id: shellcheck
         name: shellcheck
         entry: shellcheck
         language: system
         types: [shell]
-        exclude: \.j2$
+        exclude: \.j2$|^\.envrc$
 
       - id: actionlint
         name: actionlint
