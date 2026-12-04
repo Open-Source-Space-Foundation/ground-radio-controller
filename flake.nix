@@ -14,7 +14,9 @@
       ];
       forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
 
-      tools =
+      # What the apps (setup, generate, build, flash) need. CI's build jobs run
+      # only these, so they fetch a fraction of the dev shell's closure.
+      buildTools =
         pkgs: with pkgs; [
           uv
           python314
@@ -28,6 +30,13 @@
           gcc-arm-embedded
           probe-rs-tools
           picotool
+        ];
+
+      # The dev shell adds the linters and the runner tooling.
+      tools =
+        pkgs:
+        buildTools pkgs
+        ++ (with pkgs; [
           # Wrapped so nixpkgs' Python setup hook doesn't leak its own
           # interpreter into PATH/PYTHONPATH of the dev shell.
           # Hook executables and linters that .pre-commit-config.yaml runs.
@@ -51,7 +60,7 @@
           # Checks commit messages are conventional commits (commit-msg hook).
           cocogitto
           (writeShellScriptBin "pre-commit" ''exec ${pre-commit}/bin/pre-commit "$@"'')
-        ];
+        ]);
 
       env =
         pkgs:
@@ -118,7 +127,7 @@
         program = pkgs.lib.getExe (
           pkgs.writeShellApplication {
             inherit name;
-            runtimeInputs = tools pkgs;
+            runtimeInputs = buildTools pkgs;
             runtimeEnv = env pkgs;
             text = preamble + text;
           }
