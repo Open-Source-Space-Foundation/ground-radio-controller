@@ -99,6 +99,17 @@ drops from 458 ms to 436 ms (about 540 to 567 B/s). The sleeping loop still
 follows, so a slow BUSY behaves as before. Apply with `nix run .#setup`.
 Worth sending upstream.
 
+## zephyr-sx12xx-xosc-idle.patch
+
+**Speeds up the LoRa link by about 2.5% on SX126x boards.** The driver put the
+radio to sleep after every TX and RX, and each wake from sleep made the next
+SetTx or SetRx wait out the board's 10 ms TCXO start. This idles in
+`STDBY_XOSC` instead and sets the TX/RX fallback mode to `STDBY_XOSC`, which
+removes one of the two TCXO waits per frame (about 12 ms of a 436 ms cycle).
+One wait remains in the RX re-arm and is not yet explained. The TCXO now stays
+powered while idle, which raises idle current; measure it before a
+battery-powered use. SX127x builds are unchanged.
+
 ## zephyr-cdc-acm-resume-tx.patch
 
 **Required with `fprime-zephyr-zephyr-4.5.patch`.** `nix run .#setup` applies

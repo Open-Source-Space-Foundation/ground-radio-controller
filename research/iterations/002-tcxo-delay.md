@@ -34,3 +34,5 @@ IQR ±0.5 throughout; no reboots.
 - Better lever: skip the TCXO wait instead of shortening it. Idle in standby
   with the crystal running (`STDBY_XOSC`) instead of sleeping after each
   operation, so SetTx and SetRx need no TCXO start.
+
+_Note: the 4 ms row is re-evaluated under the new gate in a later iteration._

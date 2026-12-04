@@ -18,10 +18,9 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   750 kHz and up. Do not repeat unless the cause of the loss changes.
 - **TCXO startup delay 10 to 2 ms** — reverted (iter 002). +3.7%, but 1 ms
   corrupted a frame; needs a human decision on margin (2 or 3 ms).
-- **Stay in STDBY_XOSC instead of sleeping between operations** — proposed.
-  Removes the ~22 ms of TCXO wait per frame (two 10.9 ms BUSY waits) without
-  shortening the delay. The stick is in RX most of the time, so the crystal is
-  mostly on anyway.
+- **Stay in STDBY_XOSC** — kept (iter 004; first reverted in iter 003 under
+  the old 3.5% bar). +2.4% / +2.7%. One 10.9 ms TCXO wait remains in the RX
+  re-arm: find the command that drops the chip to STDBY_RC.
 
 ## fault-recovery
 
@@ -29,8 +28,3 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   With `tcxo-power-startup-delay-ms = <1>` one of 20 runs (two to one) delivered
   a frame whose bytes differed from what was sent. Check why a corrupt packet
   passed the LoRa CRC and reached the host, since a bad packet should be dropped.
-- **Stay in STDBY_XOSC (retry)** — reverted (iter 003): +2.4% / +2.7%, one of the
-  two TCXO waits removed. Diff: replace the three `Radio.Sleep()` in
-  `sx12xx_common.c` with `SX126xSetStandby(STDBY_XOSC)` and call
-  `SX126xSetRxTxFallbackMode(0x30)` after `Radio.Init`. Retry once the
-  remaining 10.9 ms wait in the RX re-arm is explained; check idle current.

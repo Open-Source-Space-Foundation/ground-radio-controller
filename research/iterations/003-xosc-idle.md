@@ -2,7 +2,7 @@
 
 - **Date (UTC):** 2026-12-04T02:30:00Z
 - **Track:** `link-throughput`
-- **Verdict:** **REVERTED (noise: gain under the 3.5% bar)**
+- **Verdict:** **REVERTED under the old 3.5% bar; superseded by iteration 004 (kept)**
 - **Commit:** `64bb3ca6e350-dirty` | boards: both (shared driver)
 
 <!-- markdownlint-disable MD013 MD060 -->
