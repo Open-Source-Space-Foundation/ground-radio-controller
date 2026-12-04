@@ -23,7 +23,8 @@ also works.
 
 The tests are located in `test/one-board/main_test.py`,
 `test/two-board/main_test.py`, `test/two-board/long_test.py` and
-`test/two-board-linux/usb_suspend_test.py`. They run on real sticks described
+`test/two-board-linux/usb_suspend_test.py`. `test/unit/` holds tests that need no
+stick (a stub `probe-rs`); `make test1` runs them too. They run on real sticks described
 by `bench.toml` (see `test/README.md`); `test/bench.py` is the one place that
 knows how to reach, flash and reset them.
 

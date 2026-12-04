@@ -638,6 +638,34 @@ def flash(stick: Stick) -> None:
     wait_for_ports(stick)
 
 
+def flash_recovering(sticks: dict[str, Stick], stick: Stick) -> None:
+    """Flash the stick; if that fails while the bench has a fault, recover the
+    bench and flash once more.
+
+    A probe that cannot be opened is such a fault (see test/README.md), and
+    `make recover` fixes it, so it need not fail the job. A flash that fails
+    with the bench healthy is a real failure and is raised at once, as is a
+    second failure. Flashing twice is safe.
+    """
+    try:
+        flash(stick)
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        BenchError,
+    ) as error:
+        found = faults(sticks)
+        if not found:
+            raise
+        print(
+            f"bench: flashing stick {stick.role} failed ({error}); "
+            f"recovering the bench: {'; '.join(found)}",
+            flush=True,
+        )
+        recover(sticks, seen=tuple(found))
+        flash(stick)
+
+
 def _flash_over_usb(stick: Stick) -> None:
     """Flash an RP2350 stick that has no probe, through BOOTSEL.
 
@@ -850,7 +878,7 @@ def main(argv: list[str]) -> int:
         case "recover":
             recover(sticks)
         case "flash":
-            flash(_stick_named(sticks, args.role))
+            flash_recovering(sticks, _stick_named(sticks, args.role))
         case "test":
             extra = (
                 args.pytest_args[1:]
