@@ -15,8 +15,9 @@ MAX_TC_FRAME_PAYLOAD_SIZE = MAX_LORA_DATA_FRAME_SIZE - TC_FRAME_OVERHEAD_SIZE
 # UPLINK_QUEUE_DEPTH in instances.fpp; one more buffer covers the frame in flight.
 UPLINK_QUEUE_DEPTH = 16
 UPLINK_FRAME_BUFFERS = UPLINK_QUEUE_DEPTH + 1
-# Airtime of one max-size frame is about 0.9 s at SF8/125 kHz.
-MAX_FRAME_AIRTIME_S = 1.0
+# One max-size frame is about 0.4 s on air at SF7/125 kHz/CR 4/5, and a frame
+# cycle takes about 0.41 s; this paces a host just above that.
+MAX_FRAME_AIRTIME_S = 0.5
 
 # FATAL counts: an assert that reboots the stick is never a pass.
 _BAD_SEVERITIES = {
