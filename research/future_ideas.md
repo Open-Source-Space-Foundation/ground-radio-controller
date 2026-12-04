@@ -135,9 +135,11 @@ nightly, and changing what the exhaustion test sends.
   start-up is waiting for the bind; 6 to 12 s a run. Unchecked that the test
   API tolerates an early connect; a GDS that never starts would show as test
   timeouts, not a clear error.
-- **Small fixes** — proposed. `POLL_S` 0.2 to 0.02 in `wait_for_ports`; the 1 s
-  sleep in `test_accepts_valid_tc_frames`; the full 2 s read timeout in
-  `test_link_breaks_after_mismatched_freq`. About 8 s combined.
+- **Small fixes** — mostly closed. `POLL_S` 0.2 to 0.02 in `wait_for_ports`
+  was tried and reverted (iter 012): no step-level change. The 1 s sleep in
+  `test_accepts_valid_tc_frames` and the full 2 s read timeout in
+  `test_link_breaks_after_mismatched_freq` are negative checks, so
+  shortening them narrows what they catch: not pursued.
 - **Flash stick two while stick one runs the one-board suite** — proposed, high
   risk. About 50 s a run, since the one-board suite never touches stick two.
   The same shared-hub contention that timed out parallel flashing. Stress it
