@@ -8,5 +8,5 @@
 set -eo pipefail
 # The file is written by the step that precedes the ones using this shell.
 # shellcheck disable=SC1091
-source "${RUNNER_TEMP:?RUNNER_TEMP must name the runner's temp directory}/devshell.sh"
+source "${RUNNER_TEMP:?RUNNER_TEMP must name the temp directory}/devshell.sh"
 exec bash -eo pipefail "$1"
