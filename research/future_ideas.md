@@ -74,3 +74,5 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   `Recover the bench's USB` step passed just before, so the check missed it.
   Look at making `Recover` fail on a probe that answers a read but cannot be
   opened for download.
+- **Flash at a 4 MHz SWD clock** — kept (iter 008). 51 s to 31.5 s per bench
+  job with the verify kept; no gain above 4000 kHz.
