@@ -237,6 +237,11 @@ jobs:
       - name: Fetch the submodules the venv needs
         run: git submodule update --init --depth 1 lib/fprime lib/zephyr-workspace/zephyr
 
+      # Evaluating the flake takes about 10 s on the runner, so it happens once
+      # here and every later step sources the result (scripts/devshell-bash).
+      - name: Evaluate the dev shell
+        run: nix print-dev-env > "$RUNNER_TEMP/devshell.sh"
+
       - name: Download the image under test
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -247,29 +252,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PEER: ${{ matrix.peer }}
-        run: nix develop -c scripts/fetch-main-image.sh "$PEER"
+        shell: scripts/devshell-bash {0}
+        run: scripts/fetch-main-image.sh "$PEER"
 
       # An earlier job can leave sticks off USB or probes not answering; this
       # resets those sticks, the runner's USB controller, or the USB power,
       # only then.
       - name: Recover the bench's USB
-        run: nix develop -c make recover
+        shell: scripts/devshell-bash {0}
+        run: make recover
 
       - name: Flash
         id: flash
-        run: nix develop -c make flash2
+        shell: scripts/devshell-bash {0}
+        run: make flash2
 
       # Each suite runs even when the one before it failed, but none runs on
       # sticks that did not flash. A probe can stop answering mid-job, so each
       # later suite first recovers the bench.
       - name: One-board tests
-        run: nix develop -c make test1 PT_ARGS=--junitxml=reports/one-board.xml
+        shell: scripts/devshell-bash {0}
+        run: make test1 PT_ARGS=--junitxml=reports/one-board.xml
 
       - name: Two-board tests
         if: ${{ !cancelled() && steps.flash.outcome == 'success' }}
+        shell: scripts/devshell-bash {0}
         run: |
-          nix develop -c make recover
-          nix develop -c make test2-main PT_ARGS=--junitxml=reports/two-board.xml
+          make recover
+          make test2-main PT_ARGS=--junitxml=reports/two-board.xml
 
       # The GDS holds stick one's USB awake, so the stick under test is the far
       # stick here.
@@ -277,16 +287,18 @@ jobs:
         if: ${{ !cancelled() && steps.flash.outcome == 'success' }}
         env:
           NEAR: ${{ matrix.peer }}
+        shell: scripts/devshell-bash {0}
         run: |
-          nix develop -c make recover
-          nix develop -c make test2-linux PT_ARGS=--junitxml=reports/usb-suspend.xml
+          make recover
+          make test2-linux PT_ARGS=--junitxml=reports/usb-suspend.xml
 
       # About ten minutes of airtime, so only on main.
       - name: Long two-board tests
         if: ${{ !cancelled() && steps.flash.outcome == 'success' && github.event_name == 'push' }}
+        shell: scripts/devshell-bash {0}
         run: |
-          nix develop -c make recover
-          nix develop -c make test2-long PT_ARGS=--junitxml=reports/long.xml
+          make recover
+          make test2-long PT_ARGS=--junitxml=reports/long.xml
 
       # The GDS names its test logs with the time, colons included, and
       # upload-artifact refuses a path with a colon, so they go up as one tarball.
