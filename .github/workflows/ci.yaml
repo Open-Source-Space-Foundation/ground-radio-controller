@@ -121,6 +121,45 @@ jobs:
           name: build-artifacts-${{ matrix.name }}
           path: build-artifacts/
 
+  # Fetches the images the bench flashes onto the peer of each stick under
+  # test, from the latest passing run on main. It runs beside the builds, so
+  # the bench runner, which can run only one job at a time, does not spend its
+  # time on the download.
+  peer:
+    name: peer (${{ matrix.build }})
+    if: >-
+      github.event_name == 'push' ||
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # checks out the repository
+      actions: read # downloads an image from an earlier run
+    strategy:
+      fail-fast: false
+      matrix:
+        build:
+          - proves_radio_stick_v2
+          - proves_radio_stick_v3
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Download the image from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          BUILD: ${{ matrix.build }}
+        run: scripts/fetch-main-image.sh "$BUILD"
+
+      - name: Archive the image
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: peer-image-${{ matrix.build }}
+          path: hil-images/build-artifacts-${{ matrix.build }}/
+          retention-days: 1
+
   # Tags the commit that `build` built and publishes a GitHub release for it,
   # with release notes generated from its conventional commits. Commits that
   # are not releasable (chore, docs, ci, ...) produce no release. Nothing is
@@ -205,7 +244,7 @@ jobs:
   # describes the bench and the runner setup.
   hil:
     name: hil (${{ matrix.dut }})
-    needs: build
+    needs: [build, peer]
     # A self-hosted runner must never run code from a fork's pull request.
     if: >-
       github.event_name == 'push' ||
@@ -244,10 +283,10 @@ jobs:
           path: hil-images/build-artifacts-${{ matrix.dut }}
 
       - name: Download the peer's image from main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PEER: ${{ matrix.peer }}
-        run: nix develop -c scripts/fetch-main-image.sh "$PEER"
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: peer-image-${{ matrix.peer }}
+          path: hil-images/build-artifacts-${{ matrix.peer }}
 
       # An earlier job can leave sticks off USB or probes not answering; this
       # resets those sticks, the runner's USB controller, or the USB power,
