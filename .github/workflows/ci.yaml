@@ -73,6 +73,28 @@ jobs:
           done <<< "$files"
           echo "code=$code" >> "$GITHUB_OUTPUT"
 
+  # The ruleset on main requires the build and hil checks by name, and a
+  # skipped matrix job reports under its unexpanded name, so those checks would
+  # wait forever. On a docs-only pull request this job reports each of them as
+  # passed instead. Keep the names in step with the ruleset and the jobs below.
+  skipped:
+    name: ${{ matrix.check }}
+    needs: changes
+    if: needs.changes.outputs.code == 'false'
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        check:
+          - build (proves_radio_stick_v1)
+          - build (proves_radio_stick_v2)
+          - build (proves_radio_stick_v3)
+          - build (proves_flight_control_board_v5e)
+          - hil (proves_radio_stick_v2)
+          - hil (proves_radio_stick_v3)
+    steps:
+      - name: Nothing to build or run
+        run: echo "This pull request changes only docs, so there is nothing to build or run on the bench."
+
   build:
     name: build (${{ matrix.name }})
     needs: changes
