@@ -72,6 +72,7 @@ jobs:
         run: echo "submodules=$(git ls-tree HEAD lib/ | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - name: Restore the workspace
+        id: workspace-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
@@ -81,6 +82,16 @@ jobs:
             lib/fprime-zephyr
             lib/zephyr-workspace
           key: workspace-${{ hashFiles('west.yml', 'patches/**') }}-${{ steps.workspace-key.outputs.submodules }}
+
+      # `setup` cannot re-apply a stack of patches that touch the same file, so
+      # a restored workspace goes back to its unpatched state first.
+      - name: Unpatch the restored workspace
+        if: steps.workspace-cache.outputs.cache-hit == 'true'
+        run: |
+          for repo in lib/fprime lib/fprime-zephyr lib/zephyr-workspace/zephyr; do
+            git -C "$repo" checkout -- .
+            git -C "$repo" clean -fdq
+          done
 
       - name: Set up workspace
         run: nix run .#setup
