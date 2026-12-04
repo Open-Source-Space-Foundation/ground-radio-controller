@@ -56,6 +56,11 @@ CONTROL_INTERFACE, DATA_INTERFACE = 0, 2
 ENUMERATE_S = 15.0
 GDS_START_S = 30.0
 PROBE_RS_S = 180.0
+# SWD clock for a download. Measured on the bench with --verify: 23.6 s at the
+# default 1000 kHz, 13.0 s at 4000, and 11.5 s at 6000 and up, so 4000 is the
+# knee. Only the download uses it; the verify read-back stays on. A probe that
+# then fails to open is recovered by flash_recovering.
+FLASH_SWD_KHZ = 4000
 REMOTE_FLASH_S = 240.0
 POLL_S = 0.2
 LIST_PORTS_ATTEMPTS = 3
@@ -624,6 +629,8 @@ def flash(stick: Stick) -> None:
                 "download",
                 "--verify",
                 "--reset",
+                "--speed",
+                str(FLASH_SWD_KHZ),
                 *probe_args(stick),
                 str(image),
             ],
