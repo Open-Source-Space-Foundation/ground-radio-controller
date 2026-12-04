@@ -212,10 +212,14 @@ constraint changed. Write down:
 
 ### Step 5 — Confirm apparent wins
 
-If the primary metric improves by more than `max(1.5 × IQR, 3.5 %)`, repeat the
-full ≥10-run measurement once more on a fresh flash, preferably after a
-`make recover`. Require the improvement to hold. This removes single-session
-jitter.
+Run `python research/stats.py <metric> <baseline runs> <candidate runs>` on the
+two sets of ≥10 runs. If it says `KEEP-eligible` (the 95 % bootstrap interval of
+the median difference is above zero **and** the median gain exceeds the effect
+floor `max(1.0 %, 5 × between-session spread)`), repeat the full ≥10-run
+measurement once more on a fresh flash, preferably after a `make recover`.
+Require the improvement to hold. This removes single-session jitter. Interleave
+candidate and baseline runs when the bench allows: drift is the real noise
+source, not run-to-run scatter.
 
 ### Step 6 — Decide: KEEP or REVERT
 
@@ -224,7 +228,7 @@ jitter.
 | Criterion | Required for KEEP |
 |---|---|
 | Correctness | Every test in `bft1` and `bft2` passes; no stick reboot; **zero lost or corrupted frames** in all measurement runs |
-| Primary metric | Better than `BEST` by more than `max(1.5 × IQR, 3.5 %)` and confirmed on a second pass |
+| Primary metric | `research/stats.py` says `KEEP-eligible` (interval above zero and gain above `max(1.0 %, 5 × between-session spread)`), confirmed on a second pass |
 | Cross-metric | Other throughput directions and command latency not worse than their noise band; free RAM and flash not worse by more than 5 % without a stated reason |
 | Fault tolerance | `make bft2-long` and `make test2-linux` pass on both NEAR choices when the change touches the radio, USB or buffering paths |
 | Stability | No new warnings in the RTT log; no `make recover` needed during the iteration |
