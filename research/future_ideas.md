@@ -44,7 +44,8 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Start `hil` after its own build** — proposed. Both `hil` jobs wait for all
   four builds; v1 and v5e finish about 50 s after v3. Expected gain: 40 to 50 s
   on every run.
-- **Cache the workspace setup** — proposed. `nix run .#setup` takes 2 min 10 s in
+- **Cache the workspace setup** — kept (iter 001). Build phase -22%.
+  Original note: `nix run .#setup` takes 2 min 10 s in
   each of four parallel jobs (submodules plus west update). Cache keyed on the
   submodule SHAs and `west.yml`.
 - **Run the long suite for one board only, or concurrently with the other job's
@@ -54,3 +55,6 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   the spike.
 - **Flash both sticks at once** — do not repeat: it timed out on the shared hub
   (see the `flash2` comment in the Makefile).
+- **Build-only dev shell** — proposed. After the cache, `setup` still fetches
+  266 store paths (1 GiB) per build job, mostly lint and ansible tools the
+  build does not use. A smaller closure for `build` jobs.
