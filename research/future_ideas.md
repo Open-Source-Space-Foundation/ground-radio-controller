@@ -113,11 +113,14 @@ that would lose coverage are left out on purpose: dropping a test, shorter
 long-suite streams or ping-pong, running the long suite for one board or
 nightly, and changing what the exhaustion test sends.
 
-- **Each `hil` job waits only for its own board's build** — proposed. Split the
-  build matrix so v2 and v3 are one job and v1 and v5e another, keeping the
-  check names. The last build finished 10 to 56 s (median 22) after the stick
-  builds in 8 runs. `release` still needs every build; `hil` would run even
-  if v1 or v5e failed. Measure `hil` start minus its build's end.
+- **Each `hil` job waits only for its own board's build** — not pursued. On 28
+  recent cached runs the last build ended 0 s after the v2 and v3 builds in 22
+  of them (6 to 21 s in the rest), so the saving is now near zero. Original
+  note: split the build matrix so v2 and v3 are one job and v1 and v5e
+  another, keeping the check names. The last build finished 10 to 56 s
+  (median 22) after the stick builds in 8 runs. `release` still needs every
+  build; `hil` would run even if v1 or v5e failed. Measure `hil` start minus
+  its build's end.
 - **Shorter boot NO_OP wait** — proposed. `NO_OP_TIMEOUT_S` 2.0 to about 0.5 in
   `test/conftest.py`, keeping the 10 s deadline. 7 to 11 NO_OPs a run wait out
   the full 2 s, all in the one-board suite; about 13 s saved. NO_OP is safe to
