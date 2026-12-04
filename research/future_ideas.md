@@ -104,3 +104,48 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   frames. The extra 0.2 s a frame when the link has idle gaps is the TX
   reconfiguration and RX re-arm the back-to-back path skips; a single send after
   an idle period could skip them too.
+
+## ci-speed: ideas from another agent's analysis
+
+Numbers are that agent's, not re-measured here, and were taken before
+iteration 009 was reverted (its 0.5 s pacing figures no longer apply). Ideas
+that would lose coverage are left out on purpose: dropping a test, shorter
+long-suite streams or ping-pong, running the long suite for one board or
+nightly, and changing what the exhaustion test sends.
+
+- **Each `hil` job waits only for its own board's build** — proposed. Split the
+  build matrix so v2 and v3 are one job and v1 and v5e another, keeping the
+  check names. The last build finished 10 to 56 s (median 22) after the stick
+  builds in 8 runs. `release` still needs every build; `hil` would run even
+  if v1 or v5e failed. Measure `hil` start minus its build's end.
+- **Shorter boot NO_OP wait** — proposed. `NO_OP_TIMEOUT_S` 2.0 to about 0.5 in
+  `test/conftest.py`, keeping the 10 s deadline. 7 to 11 NO_OPs a run wait out
+  the full 2 s, all in the one-board suite; about 13 s saved. NO_OP is safe to
+  send twice. Cause (a lost command before the GDS reopens its port) is inferred.
+- **Keep the Python bytecode cache between jobs** — proposed. The venv is
+  rebuilt every job, so the first suite spends about 4.7 s compiling bytecode
+  (9.2 s start-up against 4.5 s for later suites). Untested: that the cache
+  stays valid with uv's install mode.
+- **Start pytest while the GDS binds** — proposed. About 2.2 of the 4.5 s
+  start-up is waiting for the bind; 6 to 12 s a run. Unchecked that the test
+  API tolerates an early connect; a GDS that never starts would show as test
+  timeouts, not a clear error.
+- **Small fixes** — proposed. `POLL_S` 0.2 to 0.02 in `wait_for_ports`; the 1 s
+  sleep in `test_accepts_valid_tc_frames`; the full 2 s read timeout in
+  `test_link_breaks_after_mismatched_freq`. About 8 s combined.
+- **Flash stick two while stick one runs the one-board suite** — proposed, high
+  risk. About 50 s a run, since the one-board suite never touches stick two.
+  The same shared-hub contention that timed out parallel flashing. Stress it
+  on the idle bench (20 or more cycles) before CI, and not before the hub
+  change below.
+- **Fit the multi-TT powered hub that `test/README.md` recommends** — proposed,
+  hardware. About 6 s directly, and it is what makes the two ideas above and
+  parallel flashing safe. The bench baseline would need capturing again.
+- **Recover found a wedged probe in 9 of 16 jobs, at the default clock too** —
+  observation (unverified here). The only run with no controller reset was the
+  4 MHz one. It weakens the case that the clock caused iteration 008's
+  failure; it does not clear it. Revisit 2000 kHz after the probe-open retry
+  exists, and measure resets per job.
+- **A one-off 75 s stall before `test_command_round_trip_is_fast`** — observation.
+  Seen once in the v3 job of main run 47279794871; the junit file has no output
+  to explain it.
