@@ -29,3 +29,4 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 003,2026-12-04T21:00:00Z,ci-speed,ci_pr_s,s,lower,725.0,697.0,-3.86,27.8,10,0,0,reverted_noise,9650a6f,iterations/ci-003-peer-job.md,fetch the peer images in a hosted job; interval on the gain crosses zero
 004,2026-12-04T23:00:00Z,ci-speed,ci_pr_s,s,lower,725.0,574.0,-20.83,36.8,5,0,0,kept,0bd5908,iterations/ci-004-devshell-once.md,evaluate the dev shell once per bench job; all five runs beat all ten earlier ones but one
 005,2026-12-05T00:00:00Z,ci-speed,ci_pr_s,s,lower,926.5,574.0,-38.04,36.8,5,0,0,checkpoint,7d9bf87,iterations/ci-005-checkpoint.md,three kept changes on the branch; ci_main_s not measurable before merge
+006,2026-12-05T01:00:00Z,ci-speed,ci_docs_pr_s,s,lower,926.5,52.0,-94.39,0.0,1,0,0,kept,d4ca980,iterations/ci-006-docs-only-skip.md,docs-only PRs skip the build and bench; the required checks report through a stub job

@@ -63,10 +63,8 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   change that makes the bench phase's spread smaller.
 - **Evaluate the dev shell once per bench job** — kept (iter 004).
   `nix develop -c` costs 9.7 s on the runner; wall time 725 s to 574 s.
-- **Skip build and bench on docs-only PRs** — proposed. A PR touching only
-  `docs/`, `research/` or markdown still takes a full run. Skip on
-  pull requests only: main must keep building, since peer images come from
-  main's artifacts. Needs a decision, since it changes what CI guarantees.
+- **Skip build and bench on docs-only PRs** — kept (iter 006). 52 s instead of
+  a full run; pushes to main still build.
 - **Cheaper per-test reset** — proposed. One-board tests take 3 to 4 s each,
   mostly the stick reset and GDS start before every test. A longer-lived
   fixture would save about 20 s per job but weakens test isolation.
