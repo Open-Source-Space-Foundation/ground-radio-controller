@@ -38,3 +38,4 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 010,2026-12-05T10:00:00Z,ci-speed,ci_one_board_s,s,lower,31.0,26.0,-16.13,1.0,6,0,0,kept,ec26943,iterations/ci-010-noop-wait.md,boot NO_OP wait 0.5 s not 2.0 s; the one-board suite step
 011,2026-12-05T12:00:00Z,ci-speed,ci_one_board_s,s,lower,26.0,21.0,-19.23,1.0,6,0,0,kept,3875030,iterations/ci-011-pycache.md,bytecode cache kept outside the checkout; first suite of a job
 012,2026-12-05T14:00:00Z,ci-speed,ci_one_board_s,s,lower,21.0,22.5,7.14,1.0,6,0,0,reverted_noise,ce389a9,iterations/ci-012-port-poll.md,poll for a stick's ports every 20 ms; no change at step level
+013,2026-12-05T16:00:00Z,ci-speed,ci_flash_s,s,lower,51.5,51.0,-0.97,0.5,6,0,0,kept,b5247c3,iterations/ci-013-flash-retry.md,recover the bench and flash again when a probe cannot be opened; a reliability change with no speed effect

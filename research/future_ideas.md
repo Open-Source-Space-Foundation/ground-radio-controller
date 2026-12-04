@@ -89,7 +89,8 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Run the long suite for one NEAR choice only** — proposed, needs a decision.
   Main spends about 7 min on it across both bench jobs, the largest main-only
   cost. It would halve that and halve the coverage the program asks for.
-- **Second probe fails to open right after the first flash** — proposed. Seen
+- **Second probe fails to open right after the first flash** — retry kept
+  (iter 013): a recover and one more flash. Original note: Seen
   once at 4 MHz (iter 008) and once after a cancelled run: `Failed to open the
   debug probe: Could not determine a suitable packet size`, both probes then
   not answering, fixed by a USB controller reset. Not reproduced in 12 flash
@@ -187,3 +188,8 @@ nightly, and changing what the exhaustion test sends.
   an NVMe disk would show nothing here. A faster core (Pi 5: A76 at 2.4 GHz)
   could roughly halve the start-up phases, about 25 s a job; a Pi 5's separate
   USB controllers might also avoid the shared-hub contention (untested).
+- **A stall of about 70 s inside the one-board tests** — observation. Seen in
+  the v2 job of the iteration 013 run (86 s for 11 tests against about 20 s)
+  and, per another agent, once in the v3 job of main run 47279794871. Not the
+  flash and not the new unit tests; cause unknown. Capture pytest's
+  `--durations` and the GDS log the next time it appears.
