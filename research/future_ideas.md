@@ -76,3 +76,13 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   opened for download.
 - **Flash at a 4 MHz SWD clock** — kept (iter 008). 51 s to 31.5 s per bench
   job with the verify kept; no gain above 4000 kHz.
+- **Reset both sticks in parallel before a two-board test** — examined, not
+  pursued. `probe-rs reset` takes about 1.1 s per stick; two at once took 0.3
+  to 2.3 s, so at best 1 s per test (about 15 s per job) with an outlier on the
+  shared hub. Not worth the contention risk.
+- **Drop `git clean` from the unpatch step** — examined, not pursued. No patch
+  adds a file today, so it is a 6 s step that could go, but a future patch
+  that adds a file would then fail the cached run.
+- **Run the long suite for one NEAR choice only** — proposed, needs a decision.
+  Main spends about 7 min on it across both bench jobs, the largest main-only
+  cost. It would halve that and halve the coverage the program asks for.
