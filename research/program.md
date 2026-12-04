@@ -136,6 +136,7 @@ clock, no lost frames in 29 runs; 750 kHz and above lost frames.
 | **3** | `cpu-and-ram` | CPU idle fraction under sustained stream; free RAM / frame-buffer headroom; flash size | higher / higher / lower | Busy-waits that should be interrupts or events, polling periods, buffer sizes versus the max frame, stack sizes, logging cost on the hot path. Frees time for tracks 1–2 and lowers power. |
 | **4** | `fault-recovery` | Frames delivered after an injected fault; time to resume | higher / lower | Unread data port, USB suspend/resume, buffer exhaustion, unframed garbage, mid-stream frequency changes, failed radio sends, radio chip errors/timeouts, watchdog and reset paths. Each fix gets a test that fails before it and passes after. |
 | **5** | `soak-stability` | Zero reboots, zero lost frames, flat free-RAM over hours | lower / lower / flat | The long suite on repeat, mixed traffic and commands, repeated suspend/resume, repeated frequency changes. Look for leaks, counter overflow, and slow drifts. |
+| **6** | `ci-speed` | Wall time of a passing `ci` run, on pull requests (`ci_pr_s`) and on main (`ci_main_s`) | lower | Job graph and `needs`, caching, per-step time (`gh run view <id> --json jobs`), the bench jobs one after the other on one runner. Measure with `research/ci_times.py`; each run takes minutes, so rerun a candidate's PR run to gather samples. |
 
 <!-- markdownlint-enable MD013 MD060 -->
 

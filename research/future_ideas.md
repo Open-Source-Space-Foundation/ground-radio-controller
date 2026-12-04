@@ -38,3 +38,19 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   back to back and no TX reconfiguration between them
   (`test_link_one_to_two_back_to_back_packets`, NEAR=v2, fails every run).
   Read the receive path to see whether the RX restart after RxDone is slow.
+
+## ci-speed
+
+- **Start `hil` after its own build** — proposed. Both `hil` jobs wait for all
+  four builds; v1 and v5e finish about 50 s after v3. Expected gain: 40 to 50 s
+  on every run.
+- **Cache the workspace setup** — proposed. `nix run .#setup` takes 2 min 10 s in
+  each of four parallel jobs (submodules plus west update). Cache keyed on the
+  submodule SHAs and `west.yml`.
+- **Run the long suite for one board only, or concurrently with the other job's
+  build** — proposed. Main spends 7 min on the long suite in two jobs.
+- **Rewrite the tests in Rust (issue 74)** — not pursued. Measured test time is
+  air time and flashing; the Python host is not the bottleneck. Revisit with
+  the spike.
+- **Flash both sticks at once** — do not repeat: it timed out on the shared hub
+  (see the `flash2` comment in the Makefile).
