@@ -111,7 +111,7 @@ zephyr_udc0: &usbotg_fs {
 		tx-enable-gpios = <&gpioa 2 (GPIO_PULL_DOWN | GPIO_ACTIVE_HIGH)>;
 		rx-enable-gpios = <&gpioa 3 (GPIO_PULL_DOWN | GPIO_ACTIVE_HIGH)>;
 		dio3-tcxo-voltage = <SX126X_DIO3_TCXO_1V8>;
-		tcxo-power-startup-delay-ms = <10>;
+		tcxo-power-startup-delay-ms = <4>;
 		rx-boosted;
 		label = "E22-400M30S";
 	};

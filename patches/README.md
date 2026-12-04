@@ -88,6 +88,37 @@ data buffer manager's bin is 256 bytes, which is the most the data UART can
 take. On the bench (SF7, 125 kHz) throughput reaches the radio's airtime limit,
 about 538 B/s, and latency 0.46 s, at 100, 50 and 25 Hz. See #53.
 
+## zephyr-sx126x-busy-spin.patch
+
+**Speeds up the LoRa link by about 5%.** The Zephyr SX126x driver waits for
+BUSY with `k_sleep(1 ms)`, so every command that holds BUSY for tens of
+microseconds costs a whole tick. Reconfiguring the radio around each packet
+(TX config, then RX re-arm) took 16 ms and 26 ms; with a 25 us spin for the
+first millisecond they take 7 ms and 16 ms, and a 252-byte packet's cycle
+drops from 458 ms to 436 ms (about 540 to 567 B/s). The sleeping loop still
+follows, so a slow BUSY behaves as before. Apply with `nix run .#setup`.
+Worth sending upstream.
+
+## zephyr-sx12xx-xosc-idle.patch
+
+**Speeds up the LoRa link by about 2.5% on SX126x boards.** The driver put the
+radio to sleep after every TX and RX, and each wake from sleep made the next
+SetTx or SetRx wait out the board's 10 ms TCXO start. This idles in
+`STDBY_XOSC` instead and sets the TX/RX fallback mode to `STDBY_XOSC`, which
+removes one of the two TCXO waits per frame (about 12 ms of a 436 ms cycle).
+One wait remains in the RX re-arm and is not yet explained. The TCXO now stays
+powered while idle, which raises idle current; measure it before a
+battery-powered use. SX127x builds are unchanged.
+
+## fprime-zephyr-lora-deferred-rx-rearm.patch
+
+**Speeds up a sustained LoRa send by about 1.5%.** After every send the LoRa
+component reconfigured the radio and re-armed receive (about 20 ms of a
+400 ms frame), even when the next queued frame arrived within a millisecond.
+Now the re-arm is a 5 ms delayed work item that the next send cancels, so only
+an idle gap pays for it. `enableTx` skips releasing RX when it was never
+re-armed. The radio does not listen during the 5 ms window after a send.
+
 ## zephyr-cdc-acm-resume-tx.patch
 
 **Required with `fprime-zephyr-zephyr-4.5.patch`.** `nix run .#setup` applies

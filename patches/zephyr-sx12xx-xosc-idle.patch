@@ -1,0 +1,59 @@
+diff --git a/drivers/lora/loramac-node/sx12xx_common.c b/drivers/lora/loramac-node/sx12xx_common.c
+index a1704e9e653..fae4366b34f 100644
+--- a/drivers/lora/loramac-node/sx12xx_common.c
++++ b/drivers/lora/loramac-node/sx12xx_common.c
+@@ -16,6 +16,16 @@
+
+ #include "sx12xx_common.h"
+
++#ifdef CONFIG_HAS_SEMTECH_SX126X
++#include <sx126x/sx126x.h>
++/* Idle with the crystal running: leaving sleep or STDBY_RC for TX or RX waits
++ * out the TCXO start (10 ms on the sticks) each time.
++ */
++#define sx12xx_idle() SX126xSetStandby(STDBY_XOSC)
++#else
++#define sx12xx_idle() Radio.Sleep()
++#endif
++
+ #define STATE_FREE      0
+ #define STATE_BUSY      1
+ #define STATE_CLEANUP   2
+@@ -115,7 +125,7 @@ static bool modem_release(struct sx12xx_data *data)
+ 		return false;
+ 	}
+ 	/* Put radio back into sleep mode */
+-	Radio.Sleep();
++	sx12xx_idle();
+ 	/* Completely release modem */
+ 	data->operation_done = NULL;
+ 	atomic_clear(&data->modem_usage);
+@@ -170,7 +180,7 @@ static void sx12xx_ev_rx_done(uint8_t *payload, uint16_t size, int16_t rssi,
+ 		*dev_data.rx_params.snr = snr;
+ 	}
+ 	/* Put radio back into sleep mode */
+-	Radio.Sleep();
++	sx12xx_idle();
+ 	/* Completely release modem */
+ 	dev_data.operation_done = NULL;
+ 	atomic_clear(&dev_data.modem_usage);
+@@ -609,6 +619,10 @@ int sx12xx_init(const struct device *dev)
+ 	/* TX timeout event raises at the end of the test CW transmission */
+ 	dev_data.events.TxTimeout = sx12xx_ev_tx_timed_out;
+ 	Radio.Init(&dev_data.events);
++#ifdef CONFIG_HAS_SEMTECH_SX126X
++	/* After TX or RX the chip falls back to STDBY_XOSC, not STDBY_RC */
++	SX126xSetRxTxFallbackMode(0x30);
++#endif
+
+ 	/*
+ 	 * Automatically place the radio into sleep mode upon boot.
+@@ -617,7 +631,7 @@ int sx12xx_init(const struct device *dev)
+ 	 * is automatically placed back into sleep mode upon TX or RX
+ 	 * completion.
+ 	 */
+-	Radio.Sleep();
++	sx12xx_idle();
+
+ 	return 0;
+ }
