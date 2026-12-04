@@ -2,12 +2,7 @@
 
 import time
 
-from common import (
-    MAX_FRAME_AIRTIME_S,
-    MAX_LORA_DATA_FRAME_SIZE,
-    assert_no_warnings,
-    max_size_tc_frame,
-)
+from common import MAX_LORA_DATA_FRAME_SIZE, assert_no_warnings, max_size_tc_frame
 
 LONG_FRAME_COUNT = 64
 PING_PONG_EXCHANGE_COUNT = 32
@@ -27,7 +22,9 @@ def test_link_one_to_two_64_max_tc_frames(
         for frame in frames:
             data_port_one.write(frame)
             received += data_port_two.read_all()
-            time.sleep(MAX_FRAME_AIRTIME_S)
+            # A 252-byte LoRa packet has about 902ms time-on-air according to
+            # Semtech calculator at SF8/125 kHz/CR 4/5
+            time.sleep(1.0)
         received += data_port_two.read(len(sent) - len(received))
 
         assert received == sent, (
@@ -51,7 +48,8 @@ def test_link_two_to_one_64_max_tc_frames(
         for frame in frames:
             data_port_two.write(frame)
             received += data_port_one.read_all()
-            time.sleep(MAX_FRAME_AIRTIME_S)
+            # See comment in one-to-two test
+            time.sleep(1.0)
 
         received += data_port_one.read(len(sent) - len(received))
 
