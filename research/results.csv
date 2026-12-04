@@ -27,3 +27,4 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 002,2026-12-04T18:00:00Z,ci-speed,ci_pr_s,s,lower,840.0,725.0,-13.69,15.9,10,0,0,kept,4c0b8b5,iterations/ci-002-ccache.md,cache the ccache directory per board; 21.7% under the original baseline
 002,2026-12-04T18:00:00Z,ci-speed,ci_build_s,s,lower,226.0,172.0,-23.89,10.9,10,0,0,kept,4c0b8b5,iterations/ci-002-ccache.md,build step falls from about 100 s to 20-30 s on a cache hit
 003,2026-12-04T21:00:00Z,ci-speed,ci_pr_s,s,lower,725.0,697.0,-3.86,27.8,10,0,0,reverted_noise,9650a6f,iterations/ci-003-peer-job.md,fetch the peer images in a hosted job; interval on the gain crosses zero
+004,2026-12-04T23:00:00Z,ci-speed,ci_pr_s,s,lower,725.0,574.0,-20.83,36.8,5,0,0,kept,0bd5908,iterations/ci-004-devshell-once.md,evaluate the dev shell once per bench job; all five runs beat all ten earlier ones but one

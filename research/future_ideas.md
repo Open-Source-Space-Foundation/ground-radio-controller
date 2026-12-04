@@ -61,3 +61,5 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Fetch the peer images beside the builds** — reverted (iter 003). Bench phase
   -28 s but the wall-time interval crosses zero. Retry only bundled with a
   change that makes the bench phase's spread smaller.
+- **Evaluate the dev shell once per bench job** — kept (iter 004).
+  `nix develop -c` costs 9.7 s on the runner; wall time 725 s to 574 s.
