@@ -174,3 +174,16 @@ nightly, and changing what the exhaustion test sends.
   every call, and recovery needed a USB power cycle, not just a controller
   reset. So the fault does not need CI contention or a cancelled flash. It
   raises the value of an automatic recover-and-retry in `bench.flash`.
+- **Is the bench host memory, disk or CPU bound?** — measured (no change
+  proposed). The runner is a Pi 4 (four Cortex-A72 at 1.8 GHz, 8 GB, an SD card,
+  no pressure counters), sampled with `vmstat` on the idle bench: dev-shell
+  start 9.8 s, venv rebuild 10.9 s, pytest start-up 17 s (with a 9.7 s dev
+  shell), one-board suite 38 s. In the start-up phases CPU was 26 to 28% busy
+  on four cores (one core at 100%) with 0% iowait, 0 MB read (page cache) and
+  at most 23 MB written; the lowest available memory was 6.9 GB of 8 GB (about
+  1.1 GB in use) and no swap moved. In the one-board suite CPU was 15% busy and
+  82% idle. So: single-thread CPU bound while starting things, hardware-wait
+  bound while testing, not memory or disk bound. A 1 GB board has no headroom;
+  an NVMe disk would show nothing here. A faster core (Pi 5: A76 at 2.4 GHz)
+  could roughly halve the start-up phases, about 25 s a job; a Pi 5's separate
+  USB controllers might also avoid the shared-hub contention (untested).
