@@ -55,9 +55,8 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   the spike.
 - **Flash both sticks at once** — do not repeat: it timed out on the shared hub
   (see the `flash2` comment in the Makefile).
-- **Build-only dev shell** — proposed. After the cache, `setup` still fetches
-  266 store paths (1 GiB) per build job, mostly lint and ansible tools the
-  build does not use. A smaller closure for `build` jobs.
+- **Build-only dev shell** — reverted (iter 007). A smaller closure (the
+  build job fetched 266 store paths, 1 GiB) gave no gain: 179 s against 168 s.
 - **Fetch the peer images beside the builds** — reverted (iter 003). Bench phase
   -28 s but the wall-time interval crosses zero. Retry only bundled with a
   change that makes the bench phase's spread smaller.
@@ -68,7 +67,6 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Cheaper per-test reset** — proposed. One-board tests take 3 to 4 s each,
   mostly the stick reset and GDS start before every test. A longer-lived
   fixture would save about 20 s per job but weakens test isolation.
-- **Build-only dev shell** — reverted (iter 007). No gain: 179 s against 168 s.
 - **Cancelling a run during `Flash` can wedge both probes** — proposed (seen
   during the ci-speed track). After a PR run was superseded mid-flash, the next
   job failed with "Failed to open the debug probe"; `make recover` found both
