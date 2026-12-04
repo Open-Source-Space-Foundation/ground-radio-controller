@@ -2,7 +2,7 @@
 
 - **Date (UTC):** 2026-12-05T08:00:00Z
 - **Track:** `ci-speed`
-- **Verdict:** **KEPT**
+- **Verdict:** **REVERTED (guardrail)**
 - **Commit:** `8fba566` | boards: both (tests only)
 
 ## What We Tried
@@ -33,10 +33,36 @@ step time: 64 s and 209 s. The long suite runs only on pushes to main, so CI
 cannot exercise it on a pull request; the bench run is the evidence, with older
 images than main's. No frame was lost in any round.
 
+## Outcome: reverted
+
+CI failed the change in all three attempts, on both boards: the two tests that
+sleep to let a queue drain (`test_link_recovers_after_unread_data_port` and
+`test_link_recovers_after_frame_buffer_exhaustion`) lost their last frame. The
+bench rounds above had passed because the bench checkout held older images.
+Rerun on the bench with that CI run's own images, by pace:
+
+<!-- markdownlint-disable MD013 MD060 -->
+
+| Pace (s) | Two drain tests | Long suite |
+|---|---|---|
+| 0.5 | both fail | 2 of 3 fail |
+| 0.55 | both fail | not run |
+| 0.6 | one fails (both rounds) | 2 of 3 fail |
+| 0.65 | both pass (both rounds) | not run |
+| 0.7, 1.0 | both pass | 1.0 was the original |
+
+<!-- markdownlint-enable MD013 MD060 -->
+
+A send cycle with idle gaps between frames takes about 0.62 s on these images,
+not the 0.41 s of a back-to-back stream, so a host paced faster than that
+overruns the stick and loses frames. A pace with real margin (0.8 or more)
+saves about 5 s a job, which is not worth a flaky test.
+
 ## Takeaways & Next Idea
 
-- Expect about 20 s a job on pull requests (two bench jobs, about 40 s a run)
-  and about 107 s a job on main (about 3.5 min a run).
-- The pace is 0.5 s against a 0.41 s frame cycle. A slower radio setting
-  (SF8 and up) would need the constant raised again.
+- The 1.0 s constant was right for paced sends; only its comment (SF8) was stale.
+- A mistake: the first bench validation used older images than CI, so it passed
+  while CI failed. Validate on the images of the run under test.
+- Paced single frames cost about 0.62 s each against 0.41 s back to back: a
+  link-throughput observation for the radio track.
 - Next: per-suite pytest start-up (7 to 12 s each, three a job).

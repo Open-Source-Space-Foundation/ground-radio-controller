@@ -96,6 +96,11 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   pairs on the idle bench. Try a short retry in `bench.flash` (re-open once
   after a wait) or `make recover` between the two flashes, with a regression
   test for the retry.
-- **Pace the tests at the SF7 airtime** — kept (iter 009). The constant said
-  1.0 s (SF8); the link is SF7. Two-board main suite 64 s to 43.7 s; long suite
-  about 209 s to 102 s. Raise `MAX_FRAME_AIRTIME_S` if the radio setting changes.
+- **Pace the tests at the SF7 airtime** — reverted (iter 009). 0.5 s pacing
+  loses frames on current images: paced frames cycle in about 0.62 s, not
+  0.41 s. A margin of 0.8 s saves only about 5 s a job.
+- **Paced single frames take about 0.62 s, back-to-back frames 0.41 s** — proposed
+  (link-throughput). Found in iter 009: below 0.62 s of pacing the stick loses
+  frames. The extra 0.2 s a frame when the link has idle gaps is the TX
+  reconfiguration and RX re-arm the back-to-back path skips; a single send after
+  an idle period could skip them too.
