@@ -799,13 +799,44 @@ def _http_answers(url: str) -> bool:
         return False  # server not up yet; the caller polls until its deadline
 
 
+# pytest's exit code when stick one stays unreachable after its resets (see
+# test/conftest.py). A USB controller reset can leave the GDS without a reader
+# for the stick's port, which only a new GDS fixes, so run_tests starts one and
+# runs the tests once more.
+GDS_LOST_EXIT = 75
+RUN_ATTEMPTS = 2
+
+
 def run_tests(
     sticks: dict[str, Stick],
     bench_path: Path,
     near: str | None,
     pytest_args: list[str],
 ) -> int:
-    """Run pytest against a GDS on stick one's control port; pytest's exit code."""
+    """Run pytest against a GDS on stick one's control port; pytest's exit code.
+
+    If pytest stops because stick one is unreachable, recover the bench and run
+    again once, against a new GDS.
+    """
+    for attempt in range(RUN_ATTEMPTS):
+        code = _run_tests_once(sticks, bench_path, near, pytest_args)
+        if code != GDS_LOST_EXIT or attempt + 1 == RUN_ATTEMPTS:
+            return code
+        print(
+            "bench: stick one answered no NO_OP; recovering the bench and "
+            "running the tests again against a new GDS",
+            flush=True,
+        )
+        recover(sticks, seen=("stick one answered no NO_OP",))
+    raise AssertionError("unreachable: the last attempt returns above")
+
+
+def _run_tests_once(
+    sticks: dict[str, Stick],
+    bench_path: Path,
+    near: str | None,
+    pytest_args: list[str],
+) -> int:
     one = sticks["one"]
     options = ["--gui", "none", "--output-unframed-data", "unframed-data.log"]
     started = time.time()

@@ -116,7 +116,12 @@ def _reset_until_booted(api, stick: bench.Stick) -> None:
             bench.wait_for_ports(stick)
         if _booted(api):
             return
-    pytest.fail(f"stick one answered no NO_OP after {BOOT_ATTEMPTS} resets")
+    # Every later test would fail the same way, 20 s at a time, so stop the
+    # session: bench.run_tests starts a new GDS and runs the tests again.
+    pytest.exit(
+        f"stick one answered no NO_OP after {BOOT_ATTEMPTS} resets",
+        returncode=bench.GDS_LOST_EXIT,
+    )
 
 
 def _uses(request, role: str) -> bool:
