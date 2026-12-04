@@ -193,3 +193,21 @@ nightly, and changing what the exhaustion test sends.
   and, per another agent, once in the v3 job of main run 47279794871. Not the
   flash and not the new unit tests; cause unknown. Capture pytest's
   `--durations` and the GDS log the next time it appears.
+- **A mid-suite probe fault can leave the GDS unable to reach stick one** —
+  proposed. From an RCA of run 47441388381, attempt 1 (v2 job, commit 630e00b,
+  4 MHz): five two-board tests passed, then stick one's USB serial device
+  vanished and the GDS's deframing thread died (`OSError: [Errno 5]` on port
+  open). The next reset could not open a probe, `bench.recover` reset the USB
+  controller and reported everything back, yet stick one answered no NO_OP
+  after two resets and the other five tests failed. The same commit passed on
+  attempt 3. Not explained: why stick one stayed unreachable. Candidates, none
+  tested: the GDS never reopens the port after its thread dies; the stick did
+  not boot; the port did not come back. The logs were lost (a later attempt
+  overwrote the artifact; fixed in the next push with one artifact per attempt
+  and the host's `dmesg`). The packet-size fault itself is not new or caused
+  by the clock: it appears in iteration 009's run too, between suites, where
+  `make recover` fixed it and the tests went on (that run's failed tests were
+  the 0.5 s pacing assertions, not this fault). Next: run the two-board suite
+  20 or more times on the idle bench and see whether a failure after the USB
+  reset always loses stick one; restart the GDS when its reader thread has
+  died after a recover; a stub-probe test for that path.
