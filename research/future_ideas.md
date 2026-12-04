@@ -131,10 +131,15 @@ nightly, and changing what the exhaustion test sends.
   rebuilt every job, so the first suite spends about 4.7 s compiling bytecode
   (9.2 s start-up against 4.5 s for later suites). Untested: that the cache
   stays valid with uv's install mode.
-- **Start pytest while the GDS binds** — proposed. About 2.2 of the 4.5 s
-  start-up is waiting for the bind; 6 to 12 s a run. Unchecked that the test
-  API tolerates an early connect; a GDS that never starts would show as test
-  timeouts, not a clear error.
+- **Start pytest while the GDS binds** — examined, not pursued. `run_tests` in
+  `test/bench.py` starts the GDS, polls until both sockets are bound, then
+  starts pytest. Overlapping them saves at most the bind wait, about 2 s a
+  suite (about 6 s a job), and needs the harness to watch the GDS while pytest
+  runs and kill it if the GDS exits early. About 1% of a run for new process
+  orchestration: below what a run can show. Original note: about 2.2 of the
+  4.5 s start-up is waiting for the bind; 6 to 12 s a run. Unchecked that the
+  test API tolerates an early connect; a GDS that never starts would show as
+  test timeouts, not a clear error.
 - **Small fixes** — mostly closed. `POLL_S` 0.2 to 0.02 in `wait_for_ports`
   was tried and reverted (iter 012): no step-level change. The 1 s sleep in
   `test_accepts_valid_tc_frames` and the full 2 s read timeout in
