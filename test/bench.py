@@ -58,9 +58,6 @@ GDS_START_S = 30.0
 PROBE_RS_S = 180.0
 REMOTE_FLASH_S = 240.0
 POLL_S = 0.2
-# Waiting for a stick's ports: on Linux each check is two path lookups, so a
-# short period costs nothing and cuts the lag after the ports appear.
-PORT_POLL_S = 0.02
 LIST_PORTS_ATTEMPTS = 3
 RESET_DROP_S = 3.0
 RESET_POLL_S = 0.02
@@ -326,7 +323,7 @@ def wait_for_ports(stick: Stick, timeout_s: float = ENUMERATE_S) -> Ports:
                 f"stick {stick.role} ({stick.usb_serial}) did not enumerate both "
                 f"serial ports within {timeout_s:g}s"
             )
-        time.sleep(PORT_POLL_S)
+        time.sleep(POLL_S)
 
 
 def missing(sticks: dict[str, Stick]) -> list[str]:
