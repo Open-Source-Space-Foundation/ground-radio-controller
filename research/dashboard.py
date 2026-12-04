@@ -11,6 +11,11 @@ from pathlib import Path
 HERE = Path(__file__).parent
 W, H, PAD = 560, 180, 36
 
+# Air-time ceiling for a 248-byte payload: a 252-byte LoRa packet at SF7, 125 kHz,
+# CR 4/5, CRC on, 8-symbol preamble is 394.5 ms on air, so 248 / 0.3945 s.
+MAX_BPS = 628.6
+BOUNDS = {"link_one_to_two_Bps": MAX_BPS, "link_two_to_one_Bps": MAX_BPS}
+
 CSS = """
 :root{--bg:#fff;--fg:#1a1a1a;--mute:#666;--line:#ddd;--keep:#1a7f37;--rev:#c0392b;--base:#888;--band:#1a7f3722}
 @media(prefers-color-scheme:dark){:root{--bg:#14171a;--fg:#e8e8e8;--mute:#9aa0a6;--line:#333;--keep:#4cc26b;--rev:#ff6b5e;--base:#999;--band:#4cc26b33}}
@@ -29,10 +34,11 @@ def load() -> list[dict]:
         return list(csv.DictReader(f))
 
 
-def chart(rows: list[dict]) -> str:
+def chart(rows: list[dict], bound: float | None = None) -> str:
     vals = [float(r["candidate_val"]) for r in rows]
     base = float(rows[0]["baseline_val"])
-    lo, hi = min(vals + [base]) * 0.99, max(vals + [base]) * 1.01
+    ends = vals + [base] + ([bound] if bound else [])
+    lo, hi = min(ends) * 0.99, max(ends) * 1.01
     n = max(len(rows) - 1, 1)
 
     def x(i: int) -> float:
@@ -50,6 +56,13 @@ def chart(rows: list[dict]) -> str:
     out.append(
         f'<text x="{W - PAD}" y="{y(base) - 4:.1f}" text-anchor="end" font-size="10" fill="var(--mute)">baseline {base:g}</text>'
     )
+    if bound:
+        out.append(
+            f'<line x1="{PAD}" x2="{W - PAD}" y1="{y(bound):.1f}" y2="{y(bound):.1f}" stroke="var(--fg)" stroke-dasharray="2 3"/>'
+        )
+        out.append(
+            f'<text x="{W - PAD}" y="{y(bound) - 4:.1f}" text-anchor="end" font-size="10" fill="var(--fg)">air-time max {bound:g}</text>'
+        )
     for i, r in enumerate(rows):
         v, iqr = float(r["candidate_val"]), float(r["iqr"])
         kept = r["verdict"] in ("kept", "baseline", "checkpoint")
@@ -81,14 +94,22 @@ def section(track: str, rows: list[dict]) -> str:
         kept = [float(r["candidate_val"]) for r in mr if r["verdict"] == "kept"]
         higher = mr[0]["direction"] == "higher"
         best = (max if higher else min)(kept) if kept else first
-        cur = float(mr[-1]["candidate_val"])
+        cur = float(
+            [r for r in mr if r["verdict"] in ("kept", "baseline", "checkpoint")][-1][
+                "candidate_val"
+            ]
+        )
+        bound = BOUNDS.get(metric)
+        bound_note = (
+            f" · {best / bound * 100:.1f}% of air-time max {bound:g}" if bound else ""
+        )
         parts.append(
             f'<h3>{html.escape(metric)} <span class="mute">({html.escape(mr[0]["unit"])}, {mr[0]["direction"]} is better)</span></h3>'
         )
         parts.append(
-            f'<p class="mute">first baseline {first:g} · best kept {best:g} · latest {cur:g} · vs first baseline {(cur - first) / first * 100:+.2f}%</p>'
+            f'<p class="mute">first baseline {first:g} · best kept {best:g}{bound_note} · latest {cur:g} · vs first baseline {(cur - first) / first * 100:+.2f}%</p>'
         )
-        parts.append(chart(mr))
+        parts.append(chart(mr, BOUNDS.get(metric)))
         parts.append(
             '<table><tr><th>iter</th><th>value</th><th>delta</th><th>IQR</th><th>runs</th><th>lost</th><th>reboots</th><th class="s">verdict</th><th class="s">write-up</th></tr>'
         )
