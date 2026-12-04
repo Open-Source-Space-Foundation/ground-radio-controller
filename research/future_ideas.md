@@ -161,3 +161,16 @@ nightly, and changing what the exhaustion test sends.
 - **A one-off 75 s stall before `test_command_round_trip_is_fast`** — observation.
   Seen once in the v3 job of main run 47279794871; the junit file has no output
   to explain it.
+- **`probe-rs download --preverify`** — examined, not pursued. Bench timings: a
+  byte-identical image 8.8 s (v3) and 8.6 s (v2) against 23.6 s and 25.2 s for
+  a full flash, but a near-identical image costs 32.4 s and 33.3 s, since it
+  verifies and then reflashes everything, not just the differing pages. Two
+  builds of the same sources differ by 7 bytes (an embedded git version
+  string, e.g. `413c454-dirty`), so an identical image never happens. It would
+  only pay off with reproducible builds and a page-level diff flash.
+- **The probe-open fault also appears on an idle bench** — observation. With CI
+  idle and only my `probe-rs download` calls running, the first calls of one
+  session failed with `Failed to open the debug probe`, a second session failed
+  every call, and recovery needed a USB power cycle, not just a controller
+  reset. So the fault does not need CI contention or a cancelled flash. It
+  raises the value of an automatic recover-and-retry in `bench.flash`.
