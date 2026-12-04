@@ -24,3 +24,5 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 000,2026-12-04T13:00:00Z,ci-speed,ci_main_s,s,lower,1399.0,1399.0,0.00,80.6,6,0,0,baseline,0c0b302-dirty,iterations/ci-000-baseline.md,median wall time of the six latest passing main runs of ci.yaml
 001,2026-12-04T15:30:00Z,ci-speed,ci_pr_s,s,lower,926.5,840.0,-9.34,31.0,10,0,0,kept,d64c292,iterations/ci-001-workspace-cache.md,cache the west workspace; wall CI interval straddles zero on the noisy history but the build phase drops 22%
 001,2026-12-04T15:30:00Z,ci-speed,ci_build_s,s,lower,291.0,226.0,-22.34,16.5,10,0,0,kept,d64c292,iterations/ci-001-workspace-cache.md,time until the last build finishes; interval wholly below zero
+002,2026-12-04T18:00:00Z,ci-speed,ci_pr_s,s,lower,840.0,725.0,-13.69,15.9,10,0,0,kept,4c0b8b5,iterations/ci-002-ccache.md,cache the ccache directory per board; 21.7% under the original baseline
+002,2026-12-04T18:00:00Z,ci-speed,ci_build_s,s,lower,226.0,172.0,-23.89,10.9,10,0,0,kept,4c0b8b5,iterations/ci-002-ccache.md,build step falls from about 100 s to 20-30 s on a cache hit

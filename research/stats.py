@@ -52,13 +52,20 @@ def main() -> None:
     )
     base, cand = read(base_path, metric), read(cand_path, metric)
     base_med, cand_med = statistics.median(base), statistics.median(cand)
-    delta_pct = (cand_med - base_med) / base_med * 100
-    lo, hi = median_diff_ci(base, cand)
+    # A metric whose name ends in _s is a duration: lower is better, so a
+    # gain is the baseline minus the candidate.
+    gain = base_med - cand_med if metric.endswith("_s") else cand_med - base_med
+    delta_pct = gain / base_med * 100
+    lo, hi = (
+        median_diff_ci(cand, base)
+        if metric.endswith("_s")
+        else median_diff_ci(base, cand)
+    )
     significant = lo > 0
     material = delta_pct > floor
     print(
-        f"{metric}: {base_med:g} -> {cand_med:g} ({delta_pct:+.2f}%), "
-        f"95% CI of difference [{lo:+.2f}, {hi:+.2f}] B/s, floor {floor:g}%, "
+        f"{metric}: {base_med:g} -> {cand_med:g} (gain {delta_pct:+.2f}%), "
+        f"95% CI of the gain [{lo:+.2f}, {hi:+.2f}], floor {floor:g}%, "
         f"runs {len(base)}/{len(cand)}: "
         + (
             "KEEP-eligible"
