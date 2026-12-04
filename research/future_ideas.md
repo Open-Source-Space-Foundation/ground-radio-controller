@@ -68,8 +68,7 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Cheaper per-test reset** — proposed. One-board tests take 3 to 4 s each,
   mostly the stick reset and GDS start before every test. A longer-lived
   fixture would save about 20 s per job but weakens test isolation.
-- **Build-only dev shell** — still proposed; the closure fetch (1 GiB) is part
-  of the 37 s setup step.
+- **Build-only dev shell** — reverted (iter 007). No gain: 179 s against 168 s.
 - **Cancelling a run during `Flash` can wedge both probes** — proposed (seen
   during the ci-speed track). After a PR run was superseded mid-flash, the next
   job failed with "Failed to open the debug probe"; `make recover` found both
