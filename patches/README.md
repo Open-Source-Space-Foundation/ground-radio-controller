@@ -88,6 +88,17 @@ data buffer manager's bin is 256 bytes, which is the most the data UART can
 take. On the bench (SF7, 125 kHz) throughput reaches the radio's airtime limit,
 about 538 B/s, and latency 0.46 s, at 100, 50 and 25 Hz. See #53.
 
+## zephyr-sx126x-busy-spin.patch
+
+**Speeds up the LoRa link by about 5%.** The Zephyr SX126x driver waits for
+BUSY with `k_sleep(1 ms)`, so every command that holds BUSY for tens of
+microseconds costs a whole tick. Reconfiguring the radio around each packet
+(TX config, then RX re-arm) took 16 ms and 26 ms; with a 25 us spin for the
+first millisecond they take 7 ms and 16 ms, and a 252-byte packet's cycle
+drops from 458 ms to 436 ms (about 540 to 567 B/s). The sleeping loop still
+follows, so a slow BUSY behaves as before. Apply with `nix run .#setup`.
+Worth sending upstream.
+
 ## zephyr-cdc-acm-resume-tx.patch
 
 **Required with `fprime-zephyr-zephyr-4.5.patch`.** `nix run .#setup` applies

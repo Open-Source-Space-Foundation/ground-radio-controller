@@ -1,0 +1,7 @@
+{
+  "track": "link-throughput",
+  "iter": "001",
+  "link_one_to_two_Bps": 566.85,
+  "link_two_to_one_Bps": 563.7,
+  "note": "median of 10 runs on a fresh flash; main plus patches/zephyr-sx126x-busy-spin.patch"
+}
