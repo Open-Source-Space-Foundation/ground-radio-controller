@@ -58,3 +58,6 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Build-only dev shell** — proposed. After the cache, `setup` still fetches
   266 store paths (1 GiB) per build job, mostly lint and ansible tools the
   build does not use. A smaller closure for `build` jobs.
+- **Fetch the peer images beside the builds** — reverted (iter 003). Bench phase
+  -28 s but the wall-time interval crosses zero. Retry only bundled with a
+  change that makes the bench phase's spread smaller.
