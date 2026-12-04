@@ -64,11 +64,14 @@ jobs:
           # A failed diff stops the job (it is not captured in a pipeline), so
           # an error never reads as "docs only".
           files="$(git diff --name-only "origin/$BASE...HEAD")"
-          if printf '%s\n' "$files" | grep -qvE '^(docs/|research/|.*\.md$|$)'; then
-            echo "code=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "code=false" >> "$GITHUB_OUTPUT"
-          fi
+          code=false
+          while IFS= read -r file; do
+            case "$file" in
+              docs/* | research/* | *.md | "") ;;
+              *) code=true ;;
+            esac
+          done <<< "$files"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
 
   build:
     name: build (${{ matrix.name }})
