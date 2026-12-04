@@ -110,6 +110,15 @@ One wait remains in the RX re-arm and is not yet explained. The TCXO now stays
 powered while idle, which raises idle current; measure it before a
 battery-powered use. SX127x builds are unchanged.
 
+## fprime-zephyr-lora-deferred-rx-rearm.patch
+
+**Speeds up a sustained LoRa send by about 1.5%.** After every send the LoRa
+component reconfigured the radio and re-armed receive (about 20 ms of a
+400 ms frame), even when the next queued frame arrived within a millisecond.
+Now the re-arm is a 5 ms delayed work item that the next send cancels, so only
+an idle gap pays for it. `enableTx` skips releasing RX when it was never
+re-armed. The radio does not listen during the 5 ms window after a send.
+
 ## zephyr-cdc-acm-resume-tx.patch
 
 **Required with `fprime-zephyr-zephyr-4.5.patch`.** `nix run .#setup` applies

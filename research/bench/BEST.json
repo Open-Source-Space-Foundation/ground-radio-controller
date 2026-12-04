@@ -1,7 +1,7 @@
 {
   "track": "link-throughput",
-  "iter": "005",
-  "link_one_to_two_Bps": 598.0,
-  "link_two_to_one_Bps": 594.9,
-  "note": "median of 10 runs on a fresh flash; busy-spin, xosc-idle and a 4 ms TCXO delay"
+  "iter": "007",
+  "link_one_to_two_Bps": 607.0,
+  "link_two_to_one_Bps": 604.35,
+  "note": "median of 10 runs on a fresh flash; busy-spin, xosc-idle, 4 ms TCXO delay and deferred RX re-arm"
 }
