@@ -31,5 +31,5 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 005,2026-12-05T00:00:00Z,ci-speed,ci_pr_s,s,lower,926.5,574.0,-38.04,36.8,5,0,0,checkpoint,7d9bf87,iterations/ci-005-checkpoint.md,three kept changes on the branch; ci_main_s not measurable before merge
 006,2026-12-05T01:00:00Z,ci-speed,ci_docs_pr_s,s,lower,926.5,52.0,-94.39,0.0,1,0,0,kept,d4ca980,iterations/ci-006-docs-only-skip.md,docs-only PRs skip the build and bench; the required checks report through a stub job
 007,2026-12-05T03:00:00Z,ci-speed,ci_build_s,s,lower,168.0,179.0,6.55,15.0,5,0,0,reverted_noise,8b9350e,iterations/ci-007-build-tools.md,build jobs get only the build tools; no gain and a slower setup step
-008,2026-12-05T05:00:00Z,ci-speed,ci_flash_s,s,lower,51.5,31.5,-38.83,0.5,6,0,0,kept,b872893,iterations/ci-008-swd-speed.md,flash both sticks at a 4 MHz SWD clock with verify kept
-008,2026-12-05T05:00:00Z,ci-speed,ci_pr_s,s,lower,579.0,546.0,-5.70,16.5,3,0,0,kept,b872893,iterations/ci-008-swd-speed.md,wall time follows the flash saving
+008,2026-12-05T05:00:00Z,ci-speed,ci_flash_s,s,lower,51.5,31.5,-38.83,0.5,6,0,0,reverted_guardrail,b872893,iterations/ci-008-swd-speed.md,flash both sticks at a 4 MHz SWD clock with verify kept
+008,2026-12-05T05:00:00Z,ci-speed,ci_pr_s,s,lower,579.0,546.0,-5.70,16.5,3,0,0,reverted_guardrail,b872893,iterations/ci-008-swd-speed.md,wall time follows the flash saving

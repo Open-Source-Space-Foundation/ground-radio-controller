@@ -74,8 +74,11 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   `Recover the bench's USB` step passed just before, so the check missed it.
   Look at making `Recover` fail on a probe that answers a read but cannot be
   opened for download.
-- **Flash at a 4 MHz SWD clock** — kept (iter 008). 51 s to 31.5 s per bench
-  job with the verify kept; no gain above 4000 kHz.
+- **Flash at a 4 MHz SWD clock** — reverted (iter 008). 51 s to 31.5 s per bench
+  job, but 1 of 8 flash pairs failed to open the second probe and needed
+  `make recover`; a 12-pair stress test did not reproduce it. Retry at 2000 kHz
+  (17 s per stick) only with a way to tell the probe-open fault from the clock,
+  for example after the open-failure fault below is understood.
 - **Reset both sticks in parallel before a two-board test** — examined, not
   pursued. `probe-rs reset` takes about 1.1 s per stick; two at once took 0.3
   to 2.3 s, so at best 1 s per test (about 15 s per job) with an outlier on the
@@ -86,3 +89,10 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Run the long suite for one NEAR choice only** — proposed, needs a decision.
   Main spends about 7 min on it across both bench jobs, the largest main-only
   cost. It would halve that and halve the coverage the program asks for.
+- **Second probe fails to open right after the first flash** — proposed. Seen
+  once at 4 MHz (iter 008) and once after a cancelled run: `Failed to open the
+  debug probe: Could not determine a suitable packet size`, both probes then
+  not answering, fixed by a USB controller reset. Not reproduced in 12 flash
+  pairs on the idle bench. Try a short retry in `bench.flash` (re-open once
+  after a wait) or `make recover` between the two flashes, with a regression
+  test for the retry.

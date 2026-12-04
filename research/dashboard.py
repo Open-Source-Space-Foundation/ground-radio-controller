@@ -108,11 +108,9 @@ def section(track: str, rows: list[dict]) -> str:
         kept = [float(r["candidate_val"]) for r in mr if r["verdict"] == "kept"]
         higher = mr[0]["direction"] == "higher"
         best = (max if higher else min)(kept) if kept else first
-        cur = float(
-            [r for r in mr if r["verdict"] in ("kept", "baseline", "checkpoint")][-1][
-                "candidate_val"
-            ]
-        )
+        # A metric whose every row was reverted still has its baseline.
+        accepted = [r for r in mr if r["verdict"] in ("kept", "baseline", "checkpoint")]
+        cur = float(accepted[-1]["candidate_val"]) if accepted else first
         bound = BOUNDS.get(metric)
         bound_note = (
             f" · {best / bound * 100:.1f}% of air-time max {bound:g}" if bound else ""

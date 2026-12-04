@@ -2,7 +2,7 @@
 
 - **Date (UTC):** 2026-12-05T05:00:00Z
 - **Track:** `ci-speed`
-- **Verdict:** **KEPT**
+- **Verdict:** **REVERTED (guardrail)**
 - **Commit:** `b872893` | boards: both (bench harness)
 
 ## What We Tried
@@ -29,8 +29,20 @@ Six flash steps (two jobs in each of three runs): 31 to 32 s, against 51 to 52 s
 before, with no overlap, so the step needs no more samples. Wall time is three
 runs (532, 546 and 565 s) against three of the previous commit (562, 579 and
 586 s). The verify read-back stayed on, and all three runs passed the whole
-bench suite. About a dozen flashes at 4000 kHz or more, by hand and in CI,
-verified clean.
+bench suite.
+
+## Outcome: reverted
+
+The final full run on this change failed: `hil v3` flashed stick one in 13 s, then
+opening stick two's probe failed 0.4 s later (`Failed to open the debug probe`,
+`Could not determine a suitable packet size`), and both probes needed
+`make recover`. That is 1 failed flash pair in 8 at 4 MHz, against none in the
+dozens at the default clock. A stress test on the idle bench (6 back-to-back
+pairs at 4000 kHz, 6 at 1000 kHz) failed neither, so the fault was not
+reproduced and not shown to be unrelated. The error comes at probe open, before
+the SWD clock is used, so the clock may not be the cause; but a failure costs a
+rerun (about 560 s), so even a 12% rate outweighs the 40 s saved. The program
+reverts a candidate that needs `make recover`, and so it is reverted.
 
 ## Takeaways & Next Idea
 
