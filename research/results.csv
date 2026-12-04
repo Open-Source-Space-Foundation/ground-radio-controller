@@ -35,3 +35,4 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 008,2026-12-05T05:00:00Z,ci-speed,ci_pr_s,s,lower,579.0,546.0,-5.70,16.5,3,0,0,reverted_guardrail,b872893,iterations/ci-008-swd-speed.md,wall time follows the flash saving
 009,2026-12-05T08:00:00Z,ci-speed,ci_two_board_s,s,lower,64.0,43.7,-31.72,0.2,3,1,0,reverted_guardrail,8fba566,iterations/ci-009-airtime-pacing.md,pace the two-board tests at the SF7 airtime (0.5 s not 1.0 s)
 009,2026-12-05T08:00:00Z,ci-speed,ci_long_s,s,lower,209.0,102.0,-51.20,0.3,3,1,0,reverted_guardrail,8fba566,iterations/ci-009-airtime-pacing.md,long suite step on main; the same constant now paces it
+010,2026-12-05T10:00:00Z,ci-speed,ci_one_board_s,s,lower,31.0,26.0,-16.13,1.0,6,0,0,kept,ec26943,iterations/ci-010-noop-wait.md,boot NO_OP wait 0.5 s not 2.0 s; the one-board suite step

@@ -121,7 +121,8 @@ nightly, and changing what the exhaustion test sends.
   (median 22) after the stick builds in 8 runs. `release` still needs every
   build; `hil` would run even if v1 or v5e failed. Measure `hil` start minus
   its build's end.
-- **Shorter boot NO_OP wait** — proposed. `NO_OP_TIMEOUT_S` 2.0 to about 0.5 in
+- **Shorter boot NO_OP wait** — kept (iter 010). About 5 s a job, not 13 s a
+  run. Original note: `NO_OP_TIMEOUT_S` 2.0 to about 0.5 in
   `test/conftest.py`, keeping the 10 s deadline. 7 to 11 NO_OPs a run wait out
   the full 2 s, all in the one-board suite; about 13 s saved. NO_OP is safe to
   send twice. Cause (a lost command before the GDS reopens its port) is inferred.
