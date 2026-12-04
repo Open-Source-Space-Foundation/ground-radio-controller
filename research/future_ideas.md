@@ -16,8 +16,8 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   against a computed 395 ms air time: look at TX-start and TX-done latency.
 - **SPI clock above 562.5 kHz** — reverted earlier (PR #69): frames lost at
   750 kHz and up. Do not repeat unless the cause of the loss changes.
-- **TCXO startup delay 10 to 2 ms** — reverted (iter 002). +3.7%, but 1 ms
-  corrupted a frame; needs a human decision on margin (2 or 3 ms).
+- **TCXO startup delay** — 4 ms kept (iter 005). 2 ms was +3.7% over the
+  old best, but 1 ms corrupted a frame; 2 or 3 ms needs a human decision.
 - **Stay in STDBY_XOSC** — kept (iter 004; first reverted in iter 003 under
   the old 3.5% bar). +2.4% / +2.7%. One 10.9 ms TCXO wait remains in the RX
   re-arm: find the command that drops the chip to STDBY_RC.
