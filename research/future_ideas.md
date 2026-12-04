@@ -21,6 +21,9 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
 - **Stay in STDBY_XOSC** — kept (iter 004; first reverted in iter 003 under
   the old 3.5% bar). +2.4% / +2.7%. One 10.9 ms TCXO wait remains in the RX
   re-arm: find the command that drops the chip to STDBY_RC.
+- **Skip the TX reconfig between queued sends** — reverted (iter 008): +1.4%
+  but a packet is lost at the v3 receiver when the gap falls under about 1 ms.
+  Retry with a bounded minimum gap.
 
 ## fault-recovery
 
@@ -28,3 +31,8 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   With `tcxo-power-startup-delay-ms = <1>` one of 20 runs (two to one) delivered
   a frame whose bytes differed from what was sent. Check why a corrupt packet
   passed the LoRa CRC and reached the host, since a bad packet should be dropped.
+- **v3 receiver drops a packet that follows another by under about 1 ms** —
+  proposed. Reproduced in iteration 008 with the v2 sending two small frames
+  back to back and no TX reconfiguration between them
+  (`test_link_one_to_two_back_to_back_packets`, NEAR=v2, fails every run).
+  Read the receive path to see whether the RX restart after RxDone is slow.
