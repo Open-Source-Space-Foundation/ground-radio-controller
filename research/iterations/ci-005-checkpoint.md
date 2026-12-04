@@ -37,3 +37,5 @@ buffer tests take 45 s of the 93 s of test time.
   touch only docs and research would save the full run, but is a policy
   choice, and main must still build (the peer images come from main).
 - Rust tests (issue 74) are not on the CI critical path.
+
+Throwaway edit to test the docs-only skip.
