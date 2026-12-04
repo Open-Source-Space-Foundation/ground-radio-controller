@@ -74,7 +74,9 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   `Recover the bench's USB` step passed just before, so the check missed it.
   Look at making `Recover` fail on a probe that answers a read but cannot be
   opened for download.
-- **Flash at a 4 MHz SWD clock** — reverted (iter 008). 51 s to 31.5 s per bench
+- **Flash at a 4 MHz SWD clock** — reverted twice (iter 008, iter 014: 3 of
+  10 jobs had a mid-suite probe fault, against 1 in 30 at the default clock).
+  First note: 51 s to 31.5 s per bench
   job, but 1 of 8 flash pairs failed to open the second probe and needed
   `make recover`; a 12-pair stress test did not reproduce it. Retry at 2000 kHz
   (17 s per stick) only with a way to tell the probe-open fault from the clock,
