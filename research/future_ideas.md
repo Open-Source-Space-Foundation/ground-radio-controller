@@ -96,3 +96,6 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   pairs on the idle bench. Try a short retry in `bench.flash` (re-open once
   after a wait) or `make recover` between the two flashes, with a regression
   test for the retry.
+- **Pace the tests at the SF7 airtime** — kept (iter 009). The constant said
+  1.0 s (SF8); the link is SF7. Two-board main suite 64 s to 43.7 s; long suite
+  about 209 s to 102 s. Raise `MAX_FRAME_AIRTIME_S` if the radio setting changes.
