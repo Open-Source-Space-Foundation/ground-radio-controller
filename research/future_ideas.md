@@ -126,7 +126,8 @@ nightly, and changing what the exhaustion test sends.
   `test/conftest.py`, keeping the 10 s deadline. 7 to 11 NO_OPs a run wait out
   the full 2 s, all in the one-board suite; about 13 s saved. NO_OP is safe to
   send twice. Cause (a lost command before the GDS reopens its port) is inferred.
-- **Keep the Python bytecode cache between jobs** — proposed. The venv is
+- **Keep the Python bytecode cache between jobs** — kept (iter 011). One-board
+  step 26 s to 21 s. Original note: The venv is
   rebuilt every job, so the first suite spends about 4.7 s compiling bytecode
   (9.2 s start-up against 4.5 s for later suites). Untested: that the cache
   stays valid with uv's install mode.
