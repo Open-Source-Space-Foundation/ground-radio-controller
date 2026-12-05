@@ -95,7 +95,41 @@ jobs:
       - name: Nothing to build or run
         run: echo "This pull request changes only docs, so there is nothing to build or run on the bench."
 
+  # Builds the boards the bench tests. `hil` waits only for these; the boards
+  # in `build-other` are not on the bench, so they must not delay it. Both jobs
+  # report as `build (<board>)`, the check names the ruleset on main requires.
   build:
+    name: build (${{ matrix.name }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      # One broken board must not hide the results of the others.
+      fail-fast: false
+      matrix:
+        include:
+          - name: proves_radio_stick_v2
+            board: proves_radio_stick_v2/rp2350a/m33
+          - name: proves_radio_stick_v3
+            board: proves_radio_stick_v3
+    env:
+      # Zephyr compiles through ccache; the directory is cached by the action.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 300M
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/build-board # zizmor: ignore[self-repository]
+        with:
+          name: ${{ matrix.name }}
+          board: ${{ matrix.board }}
+
+  # The boards the bench does not test. Keep the check names, matrix and steps
+  # in step with `build`.
+  build-other:
     name: build (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -109,12 +143,8 @@ jobs:
             board: ground_radio_controller/rp2350a/m33
           - name: proves_flight_control_board_v5e
             board: proves_flight_control_board_v5e/rp2350a/m33
-          - name: proves_radio_stick_v2
-            board: proves_radio_stick_v2/rp2350a/m33
-          - name: proves_radio_stick_v3
-            board: proves_radio_stick_v3
     env:
-      # Zephyr compiles through ccache; the directory is cached below.
+      # Zephyr compiles through ccache; the directory is cached by the action.
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       CCACHE_MAXSIZE: 300M
     steps:
@@ -123,64 +153,10 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Nix
-        uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+      - uses: ./.github/actions/build-board # zizmor: ignore[self-repository]
         with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-
-      # `setup` clones the submodules and the west modules, about 2 minutes.
-      # The key names every input that decides their content, and `setup`
-      # applies its patches idempotently, so a restored workspace is current.
-      - name: Key the workspace cache
-        id: workspace-key
-        run: echo "submodules=$(git ls-tree HEAD lib/ | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the workspace
-        id: workspace-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .git/modules
-            .west
-            lib/fprime
-            lib/fprime-zephyr
-            lib/zephyr-workspace
-          key: workspace-${{ hashFiles('west.yml', 'patches/**') }}-${{ steps.workspace-key.outputs.submodules }}
-
-      # `setup` cannot re-apply a stack of patches that touch the same file, so
-      # a restored workspace goes back to its unpatched state first.
-      - name: Unpatch the restored workspace
-        if: steps.workspace-cache.outputs.cache-hit == 'true'
-        run: |
-          for repo in lib/fprime lib/fprime-zephyr lib/zephyr-workspace/zephyr; do
-            git -C "$repo" checkout -- .
-            git -C "$repo" clean -fdq
-          done
-
-      - name: Restore the compiler cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: .ccache
-          key: ccache-${{ matrix.name }}-${{ github.sha }}
-          restore-keys: ccache-${{ matrix.name }}-
-
-      - name: Set up workspace
-        run: nix run .#setup
-
-      - name: Generate (${{ matrix.board }})
-        env:
-          BOARD: ${{ matrix.board }}
-        run: nix run .#generate
-
-      - name: Build (${{ matrix.board }})
-        run: nix run .#build
-
-      - name: Archive build artifacts
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: build-artifacts-${{ matrix.name }}
-          path: build-artifacts/
+          name: ${{ matrix.name }}
+          board: ${{ matrix.board }}
 
   # Tags the commit that `build` built and publishes a GitHub release for it,
   # with release notes generated from its conventional commits. Commits that
@@ -192,7 +168,7 @@ jobs:
   # only images that passed every hil job on the bench.
   release:
     name: release
-    needs: [build, hil]
+    needs: [build, build-other, hil]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
