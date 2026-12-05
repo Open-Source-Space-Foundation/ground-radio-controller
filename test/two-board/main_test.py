@@ -14,6 +14,9 @@ BASELINE_FREQUENCY_HZ = 437400000
 PASS_FREQUENCY_HZ = 437425000
 FAIL_FREQUENCY_HZ = 437435000
 ALTERNATE_FRAME_IDS = ((0x45, 3), (0x46, 4))
+# Reading a burst of max-size frames takes about 0.7 s a frame, and the data
+# ports' own 2 s read limit covers the whole read, so a drain gets longer.
+DRAIN_TIMEOUT_S = UPLINK_FRAME_BUFFERS * 2.0
 # More max-size frames than stick one's 2 KiB USB TX ring holds.
 UNREAD_FRAME_COUNT = 10
 
@@ -116,17 +119,19 @@ def test_link_delivers_burst_that_fills_uplink_buffers(data_port_one, data_port_
 
 
 def test_link_recovers_after_frame_buffer_exhaustion(data_port_one, data_port_two):
-    data_port_one.write(max_size_tc_frame(ord("x")) * (UPLINK_FRAME_BUFFERS + 1))
-    time.sleep(UPLINK_FRAME_BUFFERS * MAX_FRAME_AIRTIME_S)
+    frame = max_size_tc_frame(ord("x"))
+    data_port_one.write(frame * (UPLINK_FRAME_BUFFERS + 1))
+    # The stick relays UPLINK_FRAME_BUFFERS of them and drops the rest. Waiting
+    # for those to land lasts as long as the drain does, at any link speed.
+    data_port_two.timeout = DRAIN_TIMEOUT_S
+    assert data_port_two.read(UPLINK_FRAME_BUFFERS * len(frame)) == (
+        frame * UPLINK_FRAME_BUFFERS
+    )
 
     fresh = max_size_tc_frame(0xFF)
     data_port_one.write(fresh)
 
-    # Burst frames still on their way may arrive first.
-    received = data_port_two.read_until(
-        fresh, size=len(fresh) * (UPLINK_FRAME_BUFFERS + 2)
-    )
-    assert received.endswith(fresh)
+    assert data_port_two.read(len(fresh)) == fresh
 
 
 def test_link_drops_unframed_bytes(fprime_test_api, data_port_one, data_port_two):
