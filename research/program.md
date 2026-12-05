@@ -120,9 +120,12 @@ Existing anchors to build from:
   `test_link_one_to_two_back_to_back_packets` — queueing behaviour.
 
 [`metrics.md`](metrics.md) lists every metric, how to measure it and its
-baseline on `main` (`bench/baseline-main.json`). Throughput figures are only
-comparable at the same spreading factor: the firmware default is SF8 (about
-349 B/s), and the figures below were taken at SF7.
+baseline on `main` (`bench/baseline-main.json`), with the v3 or the v2 as stick
+one (`NEAR=<build>`). The `*_measure.py` scripts under `test/` print the
+`METRIC` lines; `research/summary.py` gives their median and IQR.
+Throughput figures are only comparable at the same spreading factor: the
+firmware default is SF8 (about 349 B/s), and the figures below were taken at
+SF7. The dashboard keeps one track for each.
 
 Prior measured results to treat as the starting baseline (re-measure at
 `000`): about **538 B/s** v2→v3 and **541 B/s** v3→v2 at a 562.5 kHz radio SPI
@@ -136,11 +139,11 @@ clock, no lost frames in 29 runs; 750 kHz and above lost frames.
 
 | Priority | Track slug | Primary metric(s) | Direction | Where to look |
 |---|---|---|---|---|
-| **1** | `link-throughput` | Sustained one-way B/s each direction, max-size frames | higher | Radio SPI clock and transaction count per frame, DIO/BUSY wait strategy, RX→TX turnaround, packet-gap pacing, USB data-port read/write batching, per-frame copies, frame-buffer pool depth. LoRa modulation parameters are a link-budget decision: ask before changing them. |
-| **2** | `command-latency` | Median and p95 command round trip over the control port | lower | Telemetry flush cadence, control-port TX chunking, queue hand-off between components, thread priorities and polling periods, USB CDC write flushing. |
-| **3** | `cpu-and-ram` | CPU idle fraction under sustained stream; free RAM / frame-buffer headroom; flash size | higher / higher / lower | Busy-waits that should be interrupts or events, polling periods, buffer sizes versus the max frame, stack sizes, logging cost on the hot path. Frees time for tracks 1–2 and lowers power. |
-| **4** | `fault-recovery` | Frames delivered after an injected fault; time to resume | higher / lower | Unread data port, USB suspend/resume, buffer exhaustion, unframed garbage, mid-stream frequency changes, failed radio sends, radio chip errors/timeouts, watchdog and reset paths. Each fix gets a test that fails before it and passes after. |
-| **5** | `soak-stability` | Zero reboots, zero lost frames, flat free-RAM over hours | lower / lower / flat | The long suite on repeat, mixed traffic and commands, repeated suspend/resume, repeated frequency changes. Look for leaks, counter overflow, and slow drifts. |
+| **1** | `link-throughput` (SF7), `link-throughput-sf8` | Sustained one-way B/s each direction, max-size frames (`link_*_Bps`); per-frame latency (`frame_latency_median_s`); burst delivery ratio (`delivery_ratio_burst*`) | higher / lower / higher | Radio SPI clock and transaction count per frame, DIO/BUSY wait strategy, RX→TX turnaround, packet-gap pacing, USB data-port read/write batching, per-frame copies, frame-buffer pool depth. LoRa modulation parameters are a link-budget decision: ask before changing them. Each spreading factor is its own track: rates are not comparable across them. |
+| **2** | `command-latency` | Median and p95 command round trip (`cmd_rtt_*_s`); boot to ready (`boot_ready_s`); telemetry loss (`tlm_lost_updates`) | lower | Telemetry flush cadence, control-port TX chunking, queue hand-off between components, thread priorities and polling periods, USB CDC write flushing. |
+| **3** | `cpu-and-ram` | CPU idle fraction streaming (`cpu_idle_*_streaming`, STM32 only); stack headroom (`stack_used_max_*_bytes`); peak buffer use (`uplink_queue_depth_peak`, `comms_buffers_peak`); rate-group time (`rg100_max_time_us`); flash and static RAM (`arm-none-eabi-size` on the CI ELF) | higher / lower / lower / lower / lower | Busy-waits that should be interrupts or events, polling periods, buffer sizes versus the max frame, stack sizes, logging cost on the hot path. Frees time for tracks 1–2 and lowers power. |
+| **4** | `fault-recovery` | Time to a fresh frame after each fault (`resume_unread_port_s`, `resume_buffer_exhaustion_s`, `resume_unframed_bytes_s`, `resume_usb_fresh_frame_s`); frames lost at a retune (`frames_lost_at_freq_change`) | lower | Unread data port, USB suspend/resume, buffer exhaustion, unframed garbage, mid-stream frequency changes, failed radio sends, radio chip errors/timeouts, watchdog and reset paths. Every baseline sits within 45 ms of `frame_latency_median_s`, so these are guardrails until a fault shows a slow path. Each fix gets a test that fails before and passes after. |
+| **5** | `soak-stability` | Zero reboots, zero lost frames over hours (`soak_reboots`) | lower | The long suite on repeat, mixed traffic and commands, repeated suspend/resume, repeated frequency changes. Look for leaks, counter overflow, and slow drifts. |
 | **6** | `ci-speed` | Wall time of a passing `ci` run, on pull requests (`ci_pr_s`) and on main (`ci_main_s`) | lower | Job graph and `needs`, caching, per-step time (`gh run view <id> --json jobs`), the bench jobs one after the other on one runner. Measure with `research/ci_times.py`; each run takes minutes, so rerun a candidate's PR run to gather samples. |
 
 <!-- markdownlint-enable MD013 MD060 -->

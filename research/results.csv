@@ -42,14 +42,14 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 014,2026-12-05T20:00:00Z,ci-speed,ci_flash_s,s,lower,51.0,31.5,-38.24,0.5,10,0,0,reverted_guardrail,630e00b,iterations/ci-014-swd-speed-retry.md,4 MHz flash again with the retry; 3 of 10 jobs had a mid-suite probe fault
 015,2026-12-05T22:00:00Z,ci-speed,ci_exhaustion_test_s,s,lower,19.1,14.2,-25.65,0.1,20,0,0,kept,0ab648b,iterations/ci-015-exhaustion-drain.md,wait for the 17 burst frames to land instead of sleeping 17 s
 016,2026-12-05T22:30:00Z,ci-speed,ci_long_stream_s,s,lower,64.1,45.6,-28.86,0.1,20,0,0,kept,b563036,iterations/ci-016-lockstep-streams.md,long-suite streams paced by delivery; two per main job
-011,2026-12-05T17:00:00Z,link-throughput,link_one_to_two_Bps,B/s,higher,348.90,348.90,0.00,0.05,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,main as CI builds it runs SF8 not SF7; 16 max-size frames back to back
-011,2026-12-05T17:00:00Z,link-throughput,link_two_to_one_Bps,B/s,higher,348.30,348.30,0.00,0.10,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,main as CI builds it runs SF8 not SF7; 16 max-size frames back to back
-011,2026-12-05T17:00:00Z,link-throughput,frame_latency_median_s,s,lower,0.7285,0.7285,0.00,0.003,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,one max-size frame write on one data port to last byte on the other
-011,2026-12-05T17:00:00Z,link-throughput,delivery_ratio_burst16,ratio,higher,1.000,1.000,0.00,0.0,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,16 frames back to back: all delivered; bursts of 4 and 8 also 1.000
+011,2026-12-05T17:00:00Z,link-throughput-sf8,link_one_to_two_Bps,B/s,higher,348.90,348.90,0.00,0.05,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,main as CI builds it runs SF8 not SF7; 16 max-size frames back to back
+011,2026-12-05T17:00:00Z,link-throughput-sf8,link_two_to_one_Bps,B/s,higher,348.30,348.30,0.00,0.10,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,main as CI builds it runs SF8 not SF7; 16 max-size frames back to back
+011,2026-12-05T17:00:00Z,link-throughput-sf8,frame_latency_median_s,s,lower,0.7285,0.7285,0.00,0.003,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,one max-size frame write on one data port to last byte on the other
+011,2026-12-05T17:00:00Z,link-throughput-sf8,delivery_ratio_burst16,ratio,higher,1.000,1.000,0.00,0.0,10,0,0,baseline,b7dba1e700ae,iterations/011-main-baseline.md,16 frames back to back: all delivered; bursts of 4 and 8 also 1.000
 000,2026-12-05T17:00:00Z,command-latency,cmd_rtt_median_s,s,lower,0.1230,0.1230,0.00,0.0003,10,0,0,baseline,b7dba1e700ae,iterations/000-command-baseline.md,100 NO_OPs per run over the control port
 000,2026-12-05T17:00:00Z,command-latency,cmd_rtt_p95_s,s,lower,0.1258,0.1258,0.00,0.0004,10,0,0,baseline,b7dba1e700ae,iterations/000-command-baseline.md,100 NO_OPs per run over the control port
-012,2026-12-05T19:00:00Z,link-throughput,rssi_dbm,dBm,higher,-13,-13,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,stick one RSSI for frames from stick two at the bench attenuation
-012,2026-12-05T19:00:00Z,link-throughput,snr_db,dB,higher,15,15,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,stick one SNR for frames from stick two
+012,2026-12-05T19:00:00Z,link-throughput-sf8,rssi_dbm,dBm,higher,-13,-13,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,stick one RSSI for frames from stick two at the bench attenuation
+012,2026-12-05T19:00:00Z,link-throughput-sf8,snr_db,dB,higher,15,15,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,stick one SNR for frames from stick two
 012,2026-12-05T19:00:00Z,command-latency,tlm_lost_updates,count,lower,0,0,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,CommandsDispatched final value short of the 50 commands sent
 012,2026-12-05T19:00:00Z,cpu-and-ram,cpu_idle_one_streaming,fraction,higher,0.923,0.923,0.00,0.012,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,v3 DWT PC samples in arch_cpu_idle while streaming
 012,2026-12-05T19:00:00Z,cpu-and-ram,cpu_idle_one_no_traffic,fraction,higher,0.950,0.950,0.00,0.028,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,v3 idle with no traffic; 40 samples a run
@@ -64,3 +64,35 @@ iter,date_utc,track,metric,unit,direction,baseline_val,candidate_val,delta_pct,i
 012,2026-12-05T19:00:00Z,fault-recovery,resume_usb_fresh_frame_s,s,lower,0.735,0.735,0.00,0.0074,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,fresh frame after USB resume; the kernel reports active 0.061 s after waking
 012,2026-12-05T19:00:00Z,fault-recovery,frames_lost_at_freq_change,frames,lower,0,0,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,8-frame burst while stick one retunes by 25 kHz
 000,2026-12-05T20:00:00Z,soak-stability,soak_reboots,count,lower,0,0,0.00,0,13,0,0,baseline,b7dba1e700ae,iterations/012-metric-baselines.md,13 rounds of test2-main and test2-long and test2-linux in 48.7 min; 0 failures and 0 re-enumerations
+013,2026-12-05T21:30:00Z,link-throughput,link_one_to_two_Bps,B/s,higher,606.8,606.8,0.00,0.26,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,main plus the SF_7 default built locally; reproduces BEST.json (607.0)
+013,2026-12-05T21:30:00Z,link-throughput,link_two_to_one_Bps,B/s,higher,604.3,604.3,0.00,0.25,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,main plus the SF_7 default built locally; reproduces BEST.json (604.35)
+013,2026-12-05T21:30:00Z,link-throughput,frame_latency_median_s,s,lower,0.422,0.422,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,one max-size frame write to last byte at SF7
+013,2026-12-05T21:30:00Z,link-throughput,delivery_ratio_burst16,ratio,higher,1.0,1.0,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,16 frames back to back at SF7
+013,2026-12-05T21:30:00Z,link-throughput,rssi_dbm,dBm,higher,-13,-13,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,stick one RSSI at SF7
+013,2026-12-05T21:30:00Z,link-throughput,snr_db,dB,higher,13,13,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,stick one SNR at SF7
+013,2026-12-05T21:30:00Z,link-throughput-sf8,link_one_to_two_Bps_nv2,B/s,higher,348.2,348.2,0.00,0.11,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one: v2 to v3
+013,2026-12-05T21:30:00Z,link-throughput-sf8,link_two_to_one_Bps_nv2,B/s,higher,348.8,348.8,0.00,0.063,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one: v3 to v2
+013,2026-12-05T21:30:00Z,link-throughput-sf8,frame_latency_median_s_nv2,s,lower,0.733,0.733,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one
+013,2026-12-05T21:30:00Z,link-throughput-sf8,rssi_dbm_nv2,dBm,higher,-12,-12,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one: RSSI of frames from the v3
+013,2026-12-05T21:30:00Z,link-throughput-sf8,snr_db_nv2,dB,higher,13,13,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one: SNR of frames from the v3
+013,2026-12-05T21:30:00Z,command-latency,cmd_rtt_median_s_nv2,s,lower,0.1229,0.1229,0.00,0.00025,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one
+013,2026-12-05T21:30:00Z,command-latency,cmd_rtt_p95_s_nv2,s,lower,0.1256,0.1256,0.00,0.00034,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one
+013,2026-12-05T21:30:00Z,command-latency,boot_ready_s_nv2,s,lower,0.509,0.509,0.00,0.25,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one: probe reset to answered NO_OP; v3 is 1.018 s
+013,2026-12-05T21:30:00Z,command-latency,tlm_lost_updates_nv2,count,lower,0,0,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one
+013,2026-12-05T21:30:00Z,fault-recovery,resume_unread_port_s_nv2,s,lower,0.731,0.731,0.00,0.0036,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one
+013,2026-12-05T21:30:00Z,fault-recovery,resume_buffer_exhaustion_s_nv2,s,lower,0.751,0.751,0.00,0.00037,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one
+013,2026-12-05T21:30:00Z,fault-recovery,resume_unframed_bytes_s_nv2,s,lower,0.7745,0.7745,0.00,0.0025,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one
+013,2026-12-05T21:30:00Z,fault-recovery,resume_usb_fresh_frame_s_nv2,s,lower,0.73,0.73,0.00,0.0073,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one so the v3 is suspended
+013,2026-12-05T21:30:00Z,fault-recovery,frames_lost_at_freq_change_nv2,frames,lower,0,0,0.00,0,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one retunes
+013,2026-12-05T21:30:00Z,cpu-and-ram,stack_used_max_one_bytes_nv2,B,lower,4576,4576,0.00,1,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one: deepest 8192 B thread stack
+013,2026-12-05T21:30:00Z,cpu-and-ram,stack_used_max_two_bytes,B,lower,5664,5664,0.00,3,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as the far stick; the far stick has no GDS and uses more
+013,2026-12-05T21:30:00Z,cpu-and-ram,cpu_idle_two_streaming_nv2,fraction,higher,0.926,0.926,0.00,0.011,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v3 as the far stick while streaming
+013,2026-12-05T21:30:00Z,cpu-and-ram,rg100_max_time_us_nv2,us,lower,4000,4000,0.00,500,10,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 as stick one: 100 Hz rate group max time
+013,2026-12-05T21:30:00Z,cpu-and-ram,flash_bytes_v2,B,lower,444504,444504,0.00,0,1,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,CI ELF text plus data of b7dba1e700ae
+013,2026-12-05T21:30:00Z,cpu-and-ram,ram_static_bytes_v2,B,lower,243002,243002,0.00,0,1,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,CI ELF data plus bss; 289478 B of 532480 B SRAM stay free
+013,2026-12-05T21:30:00Z,cpu-and-ram,flash_bytes_v3,B,lower,458752,458752,0.00,0,1,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,CI ELF text plus data
+013,2026-12-05T21:30:00Z,cpu-and-ram,ram_static_bytes_v3,B,lower,241503,241503,0.00,0,1,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,CI ELF data plus bss
+013,2026-12-05T21:30:00Z,cpu-and-ram,firmware_loc_project,lines,lower,2002,2002,0.00,0,1,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,FprimeZephyrReference 1741 plus v2 board 137 plus prj.conf 124; 584 more in patches
+018,2026-12-05T21:30:00Z,ci-speed,ci_build_v2_job_s,s,lower,153,153,0.00,8,11,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,v2 build job over the last 11 successful ci runs; 258 s on the cold push to main
+018,2026-12-05T21:30:00Z,ci-speed,local_build_v2_clean_s,s,lower,45,45,0.00,0,1,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,fprime-util generate 16 s plus build 29 s on a Mac; 36 s with ccache off
+018,2026-12-05T21:30:00Z,ci-speed,local_build_v2_incremental_s,s,lower,3,3,0.00,0,1,0,0,baseline,b7dba1e700ae,iterations/013-sf7-and-v2-near.md,rebuild after editing one component source file

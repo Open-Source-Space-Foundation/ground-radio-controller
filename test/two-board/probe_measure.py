@@ -13,13 +13,13 @@ No firmware change is needed:
   run of N samples has a standard error near 0.5 / sqrt(N).
 - Stack headroom: the build sets CONFIG_INIT_STACKS, which fills a thread's
   stack with 0xAA. Each F Prime thread stack is STACK_SIZE bytes, and its
-  untouched bottom is a run of 0xAA. The shortest such run is the least
-  headroom any thread has had since boot.
+  untouched bottom is a run of 0xAA. The shortest run of at least MIN_RUN_BYTES
+  is the least headroom any such thread has had since boot. A thread that used
+  more than STACK_SIZE - MIN_RUN_BYTES leaves no run, so none is counted.
 
-Only an STM32 stick with a probe is measured. The RP2350's PCSR reads
-0xFFFFFFFF whether the core sleeps or not, so its idle fraction cannot be told
-apart from asleep, and its stack layout is unchecked: that stick is
-unmeasured by this method.
+Any stick with a probe gets the stack scan. Only an STM32 stick gets the idle
+fraction: the RP2350's PCSR reads 0xFFFFFFFF whether the core sleeps or not,
+so its idle cannot be told apart from asleep.
 """
 
 import re
@@ -41,9 +41,7 @@ SCAN_BASE = 0x20000000
 SCAN_SIZE = 0x40000
 SCAN_CHUNK = 0x10000
 FILL = 0xAA
-MIN_RUN_BYTES = 1024
-# A thread stack's base sits at this offset in a 4 KiB page in these builds.
-STACK_STRIDE = 0x1000
+MIN_RUN_BYTES = 2048
 STACK_SIZE = 8192
 
 
@@ -107,7 +105,7 @@ def _stack_free_min(stick) -> int:
         j = i
         while j < len(ram) and ram[j] == FILL:
             j += 1
-        if j - i >= MIN_RUN_BYTES and (SCAN_BASE + i) % STACK_STRIDE >= 0x800:
+        if j - i >= MIN_RUN_BYTES:
             runs.append(j - i)
         i = j
     assert runs, "no untouched stack bottoms found"
@@ -115,16 +113,13 @@ def _stack_free_min(stick) -> int:
 
 
 def test_cpu_idle_and_stack_headroom(sticks, data_port_one, data_port_two):
-    probed = {
-        role: stick
-        for role, stick in sticks.items()
-        if stick.probe and stick.family == "stm32"
-    }
-    assert probed, "the bench has no STM32 stick with a probe"
+    probed = {role: stick for role, stick in sticks.items() if stick.probe}
+    assert probed, "the bench has no stick with a probe"
     with ThreadPoolExecutor() as pool:
+        stm32 = {role: s for role, s in probed.items() if s.family == "stm32"}
         idle = {
             role: pool.submit(_idle_fraction, stick, IDLE_SAMPLES, None)
-            for role, stick in probed.items()
+            for role, stick in stm32.items()
         }
         for role, future in idle.items():
             print(f"METRIC cpu_idle_{role}_no_traffic {future.result():.3f}")
@@ -133,7 +128,7 @@ def test_cpu_idle_and_stack_headroom(sticks, data_port_one, data_port_two):
         until = time.monotonic() + BURSTS * BURST_FRAMES * 0.7
         load = {
             role: pool.submit(_idle_fraction, stick, None, until)
-            for role, stick in probed.items()
+            for role, stick in stm32.items()
         }
         data_port_two.timeout = 30.0
         for _ in range(BURSTS):
