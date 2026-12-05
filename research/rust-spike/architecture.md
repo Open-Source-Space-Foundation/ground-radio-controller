@@ -723,3 +723,56 @@ From `tokio-rs/tokio`'s workflows and manifests:
     harnesses are more common and better documented. Recommended: separate,
     unless the duplication turns out large. Check that `bolero`'s Kani
     support is maintained before choosing it.
+
+## 16. Step 0 findings
+
+Recorded 2026-12-05 for step 0 of the implementation plan. Each fact names its
+source. Items marked **bench** need the stick and are checked in step 1 (P1 or
+P2), not here.
+
+### 16.1 Facts the design rests on
+
+<!-- markdownlint-disable MD013 MD060 -->
+
+| Fact | Finding | Source |
+| --- | --- | --- |
+| Baselines on `main` | Merged as #78 (`e04488a`). Whether `make bft1-main` and `make bft2-main` pass on `main` is a bench run, not recorded here | `git log origin/main` |
+| v5e MCU and radio | RP2350A (same `rp2350a_m33` target as the v2) with an SX1262 on SPI1: SCK GPIO10, MOSI GPIO11, **MISO GPIO12**, NSS GPIO9, RESET GPIO6, **BUSY GPIO13**, **DIO1 GPIO14**, TXEN GPIO21, **RXEN GPIO22**; DIO3 TCXO 1.8 V, 10 ms; rx-boosted; SPI at 125 kHz; no `rf_pwr_en` hog. Only pins and the TCXO delay differ from the v2 (bold = differs). `embassy-rp` supports the RP2350A and `lora-phy` supports the SX1262, so **the v5e does not force Zephyr** | `boards/proves/proves_flight_control_board_v5e/…_hardware.dtsi` |
+| SX126x sync word | Private, `0x1424` (`public_network = false` in `LoRa.cpp`; the native Zephyr driver writes `SX126X_LORA_SYNC_WORD_PRIVATE` to `0x0740`). `lora-phy` takes the sync word as a `u16` in `init_lora` and writes it to the same register, so pass `0x1424` | `LoRa.cpp:27`, `sx126x_regs.h:245`, `lora-phy/src/sx126x/mod.rs` |
+| Radio PHY values | 437.4 MHz, BW 125 kHz, SF7, CR 4/5, preamble 8, TX power 23 dBm (project `LoRaCfg.hpp`; the library default of 915 MHz and 14 dBm is overridden) | `FprimeZephyrReference/project/config/LoRaCfg.hpp` |
+| E22-400M30S band | The v2 module is an SX1268 (the devicetree comment says so; Zephyr has no SX1268 binding and uses the SX1262 one). The 410–493 MHz range is from the Ebyte datasheet as remembered: **confirm against the PDF before the range check is frozen** | `proves_radio_stick_v2_hardware.dtsi` |
+| USB serial string | Zephyr builds it from `CONFIG_HWINFO_RPI_PICO_CHIP_ID`: the boot ROM's `DEVICE_ID` and `WAFER_ID` words, 8 bytes, hex. This is **not** the flash unique ID. `embassy-rp` offers `otp::get_chipid()` (OTP rows 0–3, the 64-bit chip ID) and `Flash::blocking_unique_id`. The OTP chip ID is the likely match, since the boot ROM derives those words from it. Byte order and equality are **bench**, in P1: compare against `bench.toml` `usb_serial` | `hwinfo_rpi_pico.c`, `prj.conf:80`, `embassy-rp/src/otp.rs` |
+| `lora-phy` DIO3 TCXO | Yes: `TcxoCtrlVoltage` in the config. The wake-up time is a **fixed 10 ms** constant (`BRD_TCXO_WAKEUP_TIME`); the v2 uses 4 ms, so a gap or a fork is needed | `sx126x/mod.rs` |
+| `lora-phy` rx-boosted | Yes: `rx_boost: bool` writes `0x96` to the RX gain register | `sx126x/mod.rs` |
+| `lora-phy` BUSY wake-up | Partial: `ensure_ready` sends `GetStatus` to wake from sleep, then waits for BUSY low with an async `wait_for_low`. It has no busy-spin and no explicit wake-up delay, so the race behind `zephyr-sx126x-wakeup-busy-delay.patch` is not covered | `sx126x/mod.rs`, `iv.rs` |
+| `lora-phy` idle mode | **Gap.** `set_standby` always uses `STDBY_RC`; there is no `STDBY_XOSC` option. The v2 relies on XOSC idle for throughput (`zephyr-sx12xx-xosc-idle.patch`). | `sx126x/mod.rs` |
+| `lora-phy` release state | Latest release 3.0.1 (2024-07); `main` is 3.0.2-alpha and active (commits to 2026-12-04). Pin a git revision, not the release | crates.io, GitHub |
+| Fastest SPI clock | The SX126x allows 16 MHz. The v2 runs 562.5 kHz after #69. The wiring limit (trace length, series resistors) is not documented in the repo and is **bench** (P2). A faster clock is the main lever in §5.2 | datasheet; `77c9887` |
+| GDS time base (Q6) | Cannot be checked yet: `tm-from-stick.bin` and `tc-from-gds.bin` are not recorded. Recording them is the first task of step 4, before `grc-fprime` is written. **bench** | — |
+| `headroom_measure` and telemetry (Q7) | It reads the latest value of each channel after a settle delay, so on-change telemetry is enough for `LastRssi`, `LastSnr`, `SendFailures`, queue depth and `CommandsDispatched`. `test_telemetry_rate_and_drops` counts channel updates per second, and on-change sends fewer: it needs a rewrite or a definition change (record in the report) | `test/two-board/headroom_measure.py` |
+| `bolero` Kani support (Q15) | Maintained: `bolero` 0.13.7 (2026-10), `bolero-kani` touched 2026-09 | crates.io, GitHub |
+
+<!-- markdownlint-enable MD013 MD060 -->
+
+**Consequence for the plan.** Two `lora-phy` gaps (`STDBY_XOSC` idle and the
+TCXO delay) mean the SX126x adapter in `grc-radio` is either a fork or a thin
+driver of our own. Decide in P2, where the throughput gap is measured. If the
+adapter is our own, `lora-phy` is only a reference for the register sequences.
+
+### 16.2 Answers to the open questions
+
+These are the recommendations in §15 taken as the answers, pending sign-off on
+issue 74. Where a question needs a bench run, the check is named.
+
+<!-- markdownlint-disable MD013 MD060 -->
+
+| Q | Answer | Check |
+| --- | --- | --- |
+| Q1 | Small hand-written FPP model of the subset; F Prime tooling builds the dictionary JSON; `build.rs` generates the Rust enums from it | Step 4: IDs and names equal today's |
+| Q4 | The pool fails visibly first (`NoBufferAvailable` on the 18th frame), then the task stops reading the endpoint (USB NAK). It retries when a buffer frees | Step 5: `test_link_recovers_after_frame_buffer_exhaustion` |
+| Q12 | A pinned nightly for Miri and `cargo-fuzz` only; the firmware builds on stable | Step 2 CI |
+| Q13 | Host simulation tests first; a Quint model only if they find an ordering bug | — |
+| Q14 | Kani gets 5 minutes in total per PR; larger bounds run nightly. Revisit after the first CI run | Step 2 CI |
+| Q15 | Separate `proptest`, `cargo-fuzz` and Kani harnesses. `bolero` is maintained, so it stays the fallback if the duplication proves large | — |
+
+<!-- markdownlint-enable MD013 MD060 -->
