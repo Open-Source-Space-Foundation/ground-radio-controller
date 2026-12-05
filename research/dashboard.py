@@ -11,10 +11,16 @@ from pathlib import Path
 HERE = Path(__file__).parent
 W, H, PAD = 560, 180, 36
 
-# Air-time ceiling for a 248-byte payload: a 252-byte LoRa packet at SF7, 125 kHz,
-# CR 4/5, CRC on, 8-symbol preamble is 394.5 ms on air, so 248 / 0.3945 s.
-MAX_BPS = 628.6
-BOUNDS = {"link_one_to_two_Bps": MAX_BPS, "link_two_to_one_Bps": MAX_BPS}
+# Air-time ceiling for a 248-byte payload: a 252-byte LoRa packet at 125 kHz,
+# CR 4/5, CRC on, 8-symbol preamble. SF7 is 394.5 ms on air (248 / 0.3945 s);
+# SF8 is 696.8 ms (248 / 0.6968 s). Each spreading factor has its own track,
+# because a rate at one is not comparable with a rate at the other.
+MAX_BPS = {"link-throughput": 628.6, "link-throughput-sf8": 355.9}
+BOUNDS = {
+    (track, metric): bps
+    for track, bps in MAX_BPS.items()
+    for metric in ("link_one_to_two_Bps", "link_two_to_one_Bps")
+}
 
 CSS = """
 :root{--bg:#fff;--fg:#1a1a1a;--mute:#666;--line:#ddd;--keep:#1a7f37;--rev:#c0392b;--base:#888;--band:#1a7f3722}
@@ -111,17 +117,21 @@ def section(track: str, rows: list[dict]) -> str:
         # A metric whose every row was reverted still has its baseline.
         accepted = [r for r in mr if r["verdict"] in ("kept", "baseline", "checkpoint")]
         cur = float(accepted[-1]["candidate_val"]) if accepted else first
-        bound = BOUNDS.get(metric)
+        bound = BOUNDS.get((track, metric))
         bound_note = (
             f" · {best / bound * 100:.1f}% of air-time max {bound:g}" if bound else ""
+        )
+        # A baseline of zero (lost frames, drops) has no percentage change.
+        change = (
+            f"{(cur - first) / first * 100:+.2f}%" if first else f"{cur - first:+g}"
         )
         parts.append(
             f'<h3>{html.escape(metric)} <span class="mute">({html.escape(mr[0]["unit"])}, {mr[0]["direction"]} is better)</span></h3>'
         )
         parts.append(
-            f'<p class="mute">first baseline {first:g} · best kept {best:g}{bound_note} · latest {cur:g} · vs first baseline {(cur - first) / first * 100:+.2f}%</p>'
+            f'<p class="mute">first baseline {first:g} · best kept {best:g}{bound_note} · latest {cur:g} · vs first baseline {change}</p>'
         )
-        parts.append(chart(mr, BOUNDS.get(metric)))
+        parts.append(chart(mr, bound))
         parts.append(
             '<table><tr><th>iter</th><th>value</th><th>delta</th><th>IQR</th><th>runs</th><th>lost</th><th>reboots</th><th class="s">verdict</th><th class="s">write-up</th></tr>'
         )
