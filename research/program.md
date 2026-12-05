@@ -119,6 +119,11 @@ Existing anchors to build from:
   `test_link_delivers_burst_that_fills_uplink_buffers`,
   `test_link_one_to_two_back_to_back_packets` — queueing behaviour.
 
+[`metrics.md`](metrics.md) lists every metric, how to measure it and its
+baseline on `main` (`bench/baseline-main.json`). Throughput figures are only
+comparable at the same spreading factor: the firmware default is SF8 (about
+349 B/s), and the figures below were taken at SF7.
+
 Prior measured results to treat as the starting baseline (re-measure at
 `000`): about **538 B/s** v2→v3 and **541 B/s** v3→v2 at a 562.5 kHz radio SPI
 clock, no lost frames in 29 runs; 750 kHz and above lost frames.

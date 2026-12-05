@@ -1,0 +1,14 @@
+{
+  "commit": "b7dba1e700ae",
+  "images": "CI build of that commit, spreading factor SF8 (upstream fprime-zephyr default)",
+  "runs": 10,
+  "link_one_to_two_Bps": 348.9,
+  "link_two_to_one_Bps": 348.3,
+  "frame_latency_median_s": 0.7285,
+  "delivery_ratio_burst4": 1.0,
+  "delivery_ratio_burst8": 1.0,
+  "delivery_ratio_burst16": 1.0,
+  "cmd_rtt_median_s": 0.123,
+  "cmd_rtt_p95_s": 0.1258,
+  "note": "BEST.json holds the SF7 numbers from a local-only SF_7 edit; this file is main as built"
+}

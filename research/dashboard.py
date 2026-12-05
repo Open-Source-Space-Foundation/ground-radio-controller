@@ -115,11 +115,15 @@ def section(track: str, rows: list[dict]) -> str:
         bound_note = (
             f" · {best / bound * 100:.1f}% of air-time max {bound:g}" if bound else ""
         )
+        # A baseline of zero (lost frames, drops) has no percentage change.
+        change = (
+            f"{(cur - first) / first * 100:+.2f}%" if first else f"{cur - first:+g}"
+        )
         parts.append(
             f'<h3>{html.escape(metric)} <span class="mute">({html.escape(mr[0]["unit"])}, {mr[0]["direction"]} is better)</span></h3>'
         )
         parts.append(
-            f'<p class="mute">first baseline {first:g} · best kept {best:g}{bound_note} · latest {cur:g} · vs first baseline {(cur - first) / first * 100:+.2f}%</p>'
+            f'<p class="mute">first baseline {first:g} · best kept {best:g}{bound_note} · latest {cur:g} · vs first baseline {change}</p>'
         )
         parts.append(chart(mr, BOUNDS.get(metric)))
         parts.append(
