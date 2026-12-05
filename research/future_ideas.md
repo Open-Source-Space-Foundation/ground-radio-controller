@@ -216,3 +216,11 @@ nightly, and changing what the exhaustion test sends.
   20 or more times on the idle bench and see whether a failure after the USB
   reset always loses stick one; restart the GDS when its reader thread has
   died after a recover; a stub-probe test for that path.
+- **Stop and rerun against a new GDS when stick one is lost** — in place
+  (d996d82), unproven against the real fault. Unit tests with stubs pass, and
+  a USB controller reset 12, 28 and 45 s into the two-board suite on the idle
+  bench lost no stick: only the interrupted test failed and the rest passed,
+  so the GDS-lost state did not occur. The RCA's fault seems to need a timing
+  race (the GDS reopening the port while the device is half there). Capture
+  the next real occurrence with the per-attempt logs and the kernel log, and
+  check that the rerun starts and passes.
