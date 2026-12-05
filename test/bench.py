@@ -638,6 +638,34 @@ def flash(stick: Stick) -> None:
     wait_for_ports(stick)
 
 
+def flash_recovering(sticks: dict[str, Stick], stick: Stick) -> None:
+    """Flash the stick; if that fails while the bench has a fault, recover the
+    bench and flash once more.
+
+    A probe that cannot be opened is such a fault (see test/README.md), and
+    `make recover` fixes it, so it need not fail the job. A flash that fails
+    with the bench healthy is a real failure and is raised at once, as is a
+    second failure. Flashing twice is safe.
+    """
+    try:
+        flash(stick)
+    except (
+        subprocess.CalledProcessError,
+        subprocess.TimeoutExpired,
+        BenchError,
+    ) as error:
+        found = faults(sticks)
+        if not found:
+            raise
+        print(
+            f"bench: flashing stick {stick.role} failed ({error}); "
+            f"recovering the bench: {'; '.join(found)}",
+            flush=True,
+        )
+        recover(sticks, seen=tuple(found))
+        flash(stick)
+
+
 def _flash_over_usb(stick: Stick) -> None:
     """Flash an RP2350 stick that has no probe, through BOOTSEL.
 
@@ -764,13 +792,44 @@ def _http_answers(url: str) -> bool:
         return False  # server not up yet; the caller polls until its deadline
 
 
+# pytest's exit code when stick one stays unreachable after its resets (see
+# test/conftest.py). A USB controller reset can leave the GDS without a reader
+# for the stick's port, which only a new GDS fixes, so run_tests starts one and
+# runs the tests once more.
+GDS_LOST_EXIT = 75
+RUN_ATTEMPTS = 2
+
+
 def run_tests(
     sticks: dict[str, Stick],
     bench_path: Path,
     near: str | None,
     pytest_args: list[str],
 ) -> int:
-    """Run pytest against a GDS on stick one's control port; pytest's exit code."""
+    """Run pytest against a GDS on stick one's control port; pytest's exit code.
+
+    If pytest stops because stick one is unreachable, recover the bench and run
+    again once, against a new GDS.
+    """
+    for attempt in range(RUN_ATTEMPTS):
+        code = _run_tests_once(sticks, bench_path, near, pytest_args)
+        if code != GDS_LOST_EXIT or attempt + 1 == RUN_ATTEMPTS:
+            return code
+        print(
+            "bench: stick one answered no NO_OP; recovering the bench and "
+            "running the tests again against a new GDS",
+            flush=True,
+        )
+        recover(sticks, seen=("stick one answered no NO_OP",))
+    raise AssertionError("unreachable: the last attempt returns above")
+
+
+def _run_tests_once(
+    sticks: dict[str, Stick],
+    bench_path: Path,
+    near: str | None,
+    pytest_args: list[str],
+) -> int:
     one = sticks["one"]
     options = ["--gui", "none", "--output-unframed-data", "unframed-data.log"]
     started = time.time()
@@ -850,7 +909,7 @@ def main(argv: list[str]) -> int:
         case "recover":
             recover(sticks)
         case "flash":
-            flash(_stick_named(sticks, args.role))
+            flash_recovering(sticks, _stick_named(sticks, args.role))
         case "test":
             extra = (
                 args.pytest_args[1:]

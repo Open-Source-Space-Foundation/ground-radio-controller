@@ -9,6 +9,20 @@ PING_PONG_EXCHANGE_COUNT = 32
 PING_PONG_EXCHANGE_MAX_SECONDS = 60.0
 
 
+def _stream(frames, write_port, read_port) -> bytes:
+    """Send the frames one behind the link: write frame i, then read frame i-1.
+
+    Delivery, not a clock, sets the pace, so the stream runs as fast as the
+    link allows and never has more than two frames queued, at any link speed.
+    """
+    received = b""
+    for number, frame in enumerate(frames):
+        write_port.write(frame)
+        if number > 0:
+            received += read_port.read(len(frames[number - 1]))
+    return received + read_port.read(len(frames[-1]))
+
+
 def test_link_one_to_two_64_max_tc_frames(
     fprime_test_api, data_port_one, data_port_two
 ):
@@ -17,15 +31,7 @@ def test_link_one_to_two_64_max_tc_frames(
             max_size_tc_frame(frame_number) for frame_number in range(LONG_FRAME_COUNT)
         ]
         sent = b"".join(frames)
-        received = b""
-
-        for frame in frames:
-            data_port_one.write(frame)
-            received += data_port_two.read_all()
-            # A 252-byte LoRa packet has about 902ms time-on-air according to
-            # Semtech calculator at SF8/125 kHz/CR 4/5
-            time.sleep(1.0)
-        received += data_port_two.read(len(sent) - len(received))
+        received = _stream(frames, data_port_one, data_port_two)
 
         assert received == sent, (
             f"Expected {len(frames)} packets from board two, "
@@ -43,15 +49,7 @@ def test_link_two_to_one_64_max_tc_frames(
             max_size_tc_frame(frame_number) for frame_number in range(LONG_FRAME_COUNT)
         ]
         sent = b"".join(frames)
-        received = b""
-
-        for frame in frames:
-            data_port_two.write(frame)
-            received += data_port_one.read_all()
-            # See comment in one-to-two test
-            time.sleep(1.0)
-
-        received += data_port_one.read(len(sent) - len(received))
+        received = _stream(frames, data_port_two, data_port_one)
 
         assert received == sent, (
             f"Expected {len(frames)} packets from board one, "

@@ -70,7 +70,8 @@ flash2: ## Flash both sticks
 	$(MAKE) flash2only
 
 TEST_TARGETS := test1 test1-main test2 test2-main test2-long test2-linux
-test1: PYTEST_TESTS := test/one-board
+# The unit tests need no stick, so they ride along with the one-board run.
+test1: PYTEST_TESTS := test/one-board test/unit
 test1-main: PYTEST_TESTS := test/one-board/main_test.py
 test2: PYTEST_TESTS := test/two-board
 test2-main: PYTEST_TESTS := test/two-board/main_test.py
