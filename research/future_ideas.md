@@ -99,7 +99,10 @@ Status is `proposed`, `kept (iter NNN)` or `reverted (iter NNN)`.
   pairs on the idle bench. Try a short retry in `bench.flash` (re-open once
   after a wait) or `make recover` between the two flashes, with a regression
   test for the retry.
-- **Pace the tests at the SF7 airtime** — reverted (iter 009). 0.5 s pacing
+- **Pace the tests at the SF7 airtime** — reverted (iter 009), redone as
+  delivery waits (iter 015 exhaustion test, iter 016 long streams: about 5 s
+  and 37 s a job). Cause: late frames past a 2 s read limit, not lost frames.
+  First note: 0.5 s pacing
   loses frames on current images: paced frames cycle in about 0.62 s, not
   0.41 s. A margin of 0.8 s saves only about 5 s a job.
 - **Paced single frames take about 0.62 s, back-to-back frames 0.41 s** — proposed
