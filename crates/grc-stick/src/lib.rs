@@ -18,5 +18,8 @@
 pub mod bootloader;
 pub mod config;
 pub mod control;
+pub mod downlink;
 pub mod link;
+pub mod pool;
+pub mod radio;
 pub mod throttle;

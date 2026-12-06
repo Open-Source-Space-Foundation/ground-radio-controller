@@ -1,0 +1,308 @@
+//! The radio task's state machine (architecture section 6.1).
+//!
+//! It is a pure function of the state, an input and the time. The task awaits
+//! the real events, feeds them in, and carries out the action it gets back, so
+//! the policy is tested without a radio and without a clock.
+//!
+//! The behavior is today's, plus one change: a failed RX re-arm is retried
+//! every 5 ms, up to 10 times, and then the stick resets. Today a failed
+//! re-arm leaves the radio deaf until the next send or command.
+
+use crate::config::{RX_REARM_DELAY_MS, RX_REARM_RETRIES};
+
+/// Where the radio task is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum State {
+    /// Receiving, waiting for an uplink frame or a command.
+    Listening,
+    /// A send is in progress (one await in the task).
+    Sending,
+    /// A send finished; RX is re-armed at `deadline_ms` unless a frame or a
+    /// command comes first.
+    ReArmWait {
+        /// When to re-arm, in the task's milliseconds.
+        deadline_ms: u64,
+    },
+    /// The radio did not start at boot. Frames are dropped and `SET_FREQ`
+    /// fails, each reported when it happens.
+    Failed,
+}
+
+/// What happened.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Input {
+    /// An uplink frame is ready.
+    Uplink,
+    /// `SET_FREQ` with a range-checked frequency.
+    SetFreq(u32),
+    /// The radio received a packet.
+    Packet,
+    /// The send finished.
+    TxDone,
+    /// The send failed or timed out.
+    TxError,
+    /// The time passed; the task feeds this when a deadline is due.
+    Tick,
+    /// RX started.
+    RxStarted,
+    /// RX failed to start.
+    RxStartFailed,
+    /// The boot-time radio setup gave up.
+    InitFailed,
+}
+
+/// What the task does next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    /// Nothing.
+    None,
+    /// Stop RX, prepend the link header, send the frame.
+    Send,
+    /// Stop RX, set the frequency, start RX, reply to the command.
+    Retune(u32),
+    /// Handle the received packet: strip the header, hand it to the downlink.
+    Deliver,
+    /// A send finished: count the bytes and clear the event throttles.
+    SentOk,
+    /// A send failed: drop the frame, count it, report `SendFailed` (throttled).
+    SentFailed,
+    /// Configure and start RX.
+    StartRx,
+    /// RX did not start: report `ConfigurationFailed(Receive)` (throttled). The
+    /// state is ReArmWait with a new deadline.
+    RxRetry,
+    /// Too many RX start failures: log and reset.
+    Reset,
+    /// Drop the frame, count it and report `ConfigurationFailed` (throttled).
+    DropFrame,
+    /// Reply `EXECUTION_ERROR` to `SET_FREQ`.
+    RejectRetune,
+}
+
+/// The radio task's policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Machine {
+    state: State,
+    rx_failures: u8,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Machine {
+    /// A machine that has just started RX.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: State::Listening,
+            rx_failures: 0,
+        }
+    }
+
+    /// The current state.
+    #[must_use]
+    pub const fn state(&self) -> State {
+        self.state
+    }
+
+    /// Takes `input` at `now_ms` and returns what to do.
+    pub fn step(&mut self, input: Input, now_ms: u64) -> Action {
+        match (self.state, input) {
+            (_, Input::InitFailed) => {
+                self.state = State::Failed;
+                Action::None
+            }
+            (State::Failed, Input::Uplink) => Action::DropFrame,
+            (State::Failed, Input::SetFreq(_)) => Action::RejectRetune,
+            (State::Failed, _) => Action::None,
+
+            (State::Listening | State::ReArmWait { .. }, Input::Uplink) => {
+                self.state = State::Sending;
+                Action::Send
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::SetFreq(freq_hz)) => {
+                self.state = State::Listening;
+                Action::Retune(freq_hz)
+            }
+            (State::Listening, Input::Packet) => Action::Deliver,
+
+            (State::Sending, Input::TxDone) => {
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::SentOk
+            }
+            (State::Sending, Input::TxError) => {
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::SentFailed
+            }
+
+            (State::ReArmWait { deadline_ms }, Input::Tick) if now_ms >= deadline_ms => {
+                Action::StartRx
+            }
+            (State::ReArmWait { .. }, Input::RxStarted) => {
+                self.state = State::Listening;
+                self.rx_failures = 0;
+                Action::None
+            }
+            (State::ReArmWait { .. }, Input::RxStartFailed) => {
+                self.rx_failures = self.rx_failures.saturating_add(1);
+                if self.rx_failures >= RX_REARM_RETRIES {
+                    Action::Reset
+                } else {
+                    self.state = State::ReArmWait {
+                        deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                    };
+                    Action::RxRetry
+                }
+            }
+
+            // A send is one await, so nothing else arrives while Sending, and
+            // anything else in another state has nothing to do.
+            _ => Action::None,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::arithmetic_side_effects)] // tests may panic
+mod tests {
+    use super::*;
+
+    fn after_a_send(machine: &mut Machine, now_ms: u64) {
+        assert_eq!(machine.step(Input::Uplink, now_ms), Action::Send);
+        assert_eq!(machine.step(Input::TxDone, now_ms), Action::SentOk);
+    }
+
+    #[test]
+    fn an_uplink_frame_while_listening_starts_a_send() {
+        let mut machine = Machine::new();
+        assert_eq!(machine.step(Input::Uplink, 0), Action::Send);
+        assert_eq!(machine.state(), State::Sending);
+    }
+
+    #[test]
+    fn a_packet_while_listening_is_delivered() {
+        assert_eq!(Machine::new().step(Input::Packet, 0), Action::Deliver);
+    }
+
+    #[test]
+    fn a_finished_send_waits_five_ms_then_re_arms() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 100);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 105 });
+        assert_eq!(machine.step(Input::Tick, 104), Action::None);
+        assert_eq!(machine.step(Input::Tick, 105), Action::StartRx);
+        assert_eq!(machine.step(Input::RxStarted, 105), Action::None);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_send_is_dropped_and_still_re_arms() {
+        let mut machine = Machine::new();
+        machine.step(Input::Uplink, 0);
+        assert_eq!(machine.step(Input::TxError, 10), Action::SentFailed);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 15 });
+    }
+
+    #[test]
+    fn back_to_back_frames_skip_the_re_arm() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 0);
+        assert_eq!(machine.step(Input::Uplink, 1), Action::Send);
+    }
+
+    #[test]
+    fn set_freq_while_listening_or_waiting_retunes_and_listens() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::SetFreq(437_000_000), 0),
+            Action::Retune(437_000_000)
+        );
+        assert_eq!(machine.state(), State::Listening);
+        after_a_send(&mut machine, 0);
+        assert_eq!(
+            machine.step(Input::SetFreq(437_100_000), 1),
+            Action::Retune(437_100_000)
+        );
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_re_arm_is_retried_every_five_ms() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 0);
+        assert_eq!(machine.step(Input::Tick, 5), Action::StartRx);
+        assert_eq!(machine.step(Input::RxStartFailed, 5), Action::RxRetry);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 10 });
+        assert_eq!(machine.step(Input::Tick, 10), Action::StartRx);
+        assert_eq!(machine.step(Input::RxStarted, 10), Action::None);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn ten_failed_re_arms_in_a_row_reset_the_stick() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 0);
+        for attempt in 1..=9_u64 {
+            machine.step(Input::Tick, attempt * 5);
+            assert_eq!(
+                machine.step(Input::RxStartFailed, attempt * 5),
+                Action::RxRetry
+            );
+        }
+        machine.step(Input::Tick, 50);
+        assert_eq!(machine.step(Input::RxStartFailed, 50), Action::Reset);
+    }
+
+    #[test]
+    fn a_success_clears_the_failure_count() {
+        let mut machine = Machine::new();
+        for round in 0..3_u64 {
+            after_a_send(&mut machine, round * 100);
+            for attempt in 1..=9_u64 {
+                machine.step(Input::Tick, round * 100 + attempt * 5);
+                assert_eq!(
+                    machine.step(Input::RxStartFailed, round * 100 + attempt * 5),
+                    Action::RxRetry
+                );
+            }
+            machine.step(Input::Tick, round * 100 + 50);
+            machine.step(Input::RxStarted, round * 100 + 50);
+        }
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_radio_drops_frames_and_rejects_retunes() {
+        let mut machine = Machine::new();
+        assert_eq!(machine.step(Input::InitFailed, 0), Action::None);
+        assert_eq!(machine.step(Input::Uplink, 1), Action::DropFrame);
+        assert_eq!(
+            machine.step(Input::SetFreq(437_000_000), 2),
+            Action::RejectRetune
+        );
+        assert_eq!(machine.state(), State::Failed);
+    }
+
+    #[test]
+    fn every_retune_gets_exactly_one_answering_action() {
+        for start in [
+            State::Listening,
+            State::ReArmWait { deadline_ms: 9 },
+            State::Failed,
+        ] {
+            let mut machine = Machine {
+                state: start,
+                rx_failures: 0,
+            };
+            let action = machine.step(Input::SetFreq(437_000_000), 0);
+            assert!(matches!(action, Action::Retune(_) | Action::RejectRetune));
+        }
+    }
+}
