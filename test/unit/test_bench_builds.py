@@ -1,0 +1,33 @@
+"""The bench file's build names pick how an image is built."""
+
+import bench
+
+TWO_KINDS = """
+[one]
+usb_serial = "297879DC695E88EE"
+family = "rp2350"
+build = "rust-v2"
+board = "rust-v2"
+probe = "2e8a:000c:E664A836A33A8037"
+chip = "RP235x"
+
+[two]
+usb_serial = "2037345748455006003B0027"
+family = "stm32"
+build = "proves_radio_stick_v3"
+board = "proves_radio_stick_v3"
+probe = "2e8a:000c:E665D0C59B283A31"
+chip = "STM32U575VI"
+"""
+
+
+def test_a_rust_prefixed_build_is_the_rust_port():
+    sticks = bench.parse(TWO_KINDS)
+
+    assert bench.is_rust_build(sticks["one"])
+
+
+def test_an_f_prime_build_is_not_the_rust_port():
+    sticks = bench.parse(TWO_KINDS)
+
+    assert not bench.is_rust_build(sticks["two"])

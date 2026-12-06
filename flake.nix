@@ -88,13 +88,17 @@
             pname = "grc-board-v2";
             version = "0.0.0";
             cargoExtraArgs = "-p grc-board-v2 --target thumbv8m.main-none-eabihf";
-            nativeBuildInputs = [ pkgs.flip-link ];
+            nativeBuildInputs = [
+              pkgs.flip-link
+              pkgs.picotool
+            ];
             doCheck = false;
             GRC_VERSION = self.rev or self.dirtyRev;
           };
         in
         {
-          packages.grc-board-v2 = craneLib.buildPackage (
+          # The image the HIL bench flashes (`rust-v2` build kind, test/bench.py).
+          packages.firmware-v2 = craneLib.buildPackage (
             firmwareArgs
             // {
               # No dependency cache: crane's dummy sources drop memory.x, so
@@ -104,6 +108,7 @@
               installPhaseCommand = ''
                 mkdir -p $out
                 cp target/thumbv8m.main-none-eabihf/release/grc-board-v2 $out/grc-board-v2.elf
+                picotool uf2 convert $out/grc-board-v2.elf $out/grc-board-v2.uf2 --family rp2350-arm-s
               '';
             }
           );

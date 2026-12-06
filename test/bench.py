@@ -229,6 +229,30 @@ def _existing(path: Path) -> Path:
     return path
 
 
+RUST_BUILD_PREFIX = "rust-"  # a build name like rust-v2 is the Rust port, not F Prime
+
+
+def is_rust_build(stick: Stick) -> bool:
+    """Whether the stick's image is the Rust port (built with nix, not fprime-util)."""
+    return stick.build.startswith(RUST_BUILD_PREFIX)
+
+
+def _build_rust_image(stick: Stick) -> None:
+    """Build the Rust firmware with nix and copy it to today's file names, so
+    flashing, attach, gdb and the tests need no other change."""
+    command = ["nix", "build", ".#firmware-v2", "--no-link", "--print-out-paths"]
+    print("+", " ".join(command), flush=True)
+    out = subprocess.run(
+        command, check=True, capture_output=True, text=True, cwd=ROOT
+    ).stdout.strip()
+    target = image_dir(stick)
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    shutil.copy(Path(out) / "grc-board-v2.elf", target / "zephyr.elf")
+    shutil.copy(Path(out) / "grc-board-v2.uf2", target / "zephyr.uf2")
+
+
 def build_images(sticks: dict[str, Stick]) -> None:
     """Build each distinct image the bench needs and copy it into hil-images/.
 
@@ -238,6 +262,9 @@ def build_images(sticks: dict[str, Stick]) -> None:
     build-artifacts/ install directory, so they run in turn.
     """
     for stick in {stick.build: stick for stick in sticks.values()}.values():
+        if is_rust_build(stick):
+            _build_rust_image(stick)
+            continue
         cache = ROOT / f"build-hil-{stick.build}"
         stamp = cache / GENERATED_STAMP
         if not (stamp.is_file() and stamp.read_text(encoding="utf-8") == stick.board):

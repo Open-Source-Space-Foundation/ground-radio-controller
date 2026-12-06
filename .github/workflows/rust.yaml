@@ -109,7 +109,7 @@ jobs:
         run: nix flake check
       - name: firmware build and size
         run: |
-          nix build .#grc-board-v2 -L
+          nix build .#firmware-v2 -L
           nix develop -c cargo size --release -p grc-board-v2 \
             --target thumbv8m.main-none-eabihf -- -A
         env:

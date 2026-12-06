@@ -10,6 +10,8 @@
 #               the iSerial of the "F Prime Ground Radio Controller" device)
 #   family      rp2350 or stm32; picks the tests that apply to the stick
 #   build       CI build name; the image is hil-images/build-artifacts-<build>/
+#               (a name starting with rust-, such as rust-v2, is the Rust port:
+#               `make images` builds it with `nix build .#firmware-v2`)
 #   board       Zephyr BOARD, used by `make images` to build that image
 #   probe       probe-rs selector VID:PID:SERIAL (`probe-rs list`). Leave it
 #               out for an RP2350 stick without a probe: it is flashed over USB

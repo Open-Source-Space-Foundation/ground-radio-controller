@@ -40,7 +40,11 @@ embassy-rp = { version = "0.10", features = [
   "binary-info",
 ] }
 embassy-time = { version = "0.5", features = ["defmt"] }
-panic-probe = { version = "1", features = ["print-defmt"] }
+embassy-sync = "0.8"
+embassy-usb = { version = "0.6", features = ["defmt"] }
+static_cell = "2"
+tracing = { version = "0.1", default-features = false }
+tracing-core = { version = "0.1", default-features = false }
 
 [workspace.lints.rust]
 unused_must_use = "deny"
