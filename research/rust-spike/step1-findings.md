@@ -34,16 +34,22 @@ done events minus the air time. Power 22 dBm, explicit header, CRC on.
   back), PA config 04 07 00 01, power 22, frequency 437.4 MHz.
 - The v3 receives the frames, but **only at SF8**. See below.
 
-### The bench link runs at SF8, not SF7
+### The CI images run SF8, your local builds run SF7
 
-The v3 hears the Rust frames at SF8 and not at SF7. The Zephyr v2 to v3 link
-also delivers one frame per 0.7 s, which is SF8 air time (697 ms), not SF7
-(395 ms). The source default is `SF_7` (`LoRa.fpp` `DATA_RATE`), so this
-bench runs an F Prime parameter that was set earlier and saved. Erasing the
-v2 and reflashing did not change it, and the v3 could not be erased with
-probe-rs. This needs checking before any rate measurement, because the 607 B/s
-baseline and the 628.6 B/s ceiling in the plan are SF7 numbers. The overhead
-above does not depend on the SF (10.9 ms at SF7, 11.0 ms at SF8, at 16 MHz).
+The v3 hears the Rust frames at SF8 and not at SF7. The Rust receiver also
+decodes every v3 frame at SF8 and none at SF7, so both CI-built sticks
+transmit at SF8. SF7 itself is supported: the radio and `lora-phy` do it.
+
+The cause is in the `lib/fprime-zephyr` submodule. Its committed default is
+`DATA_RATE` default `SF_8` (and `.datarate = SF_8` in `LoRa.cpp`). A local,
+uncommitted edit in the working tree changes the `.fpp` default to `SF_7`. The
+local builds, the 607 B/s baseline and the 628.6 B/s ceiling in the plan are
+SF7. The CI images, which the bench tests use, are SF8. The parameters are not
+saved on the stick, so nothing on the bench is stale.
+
+Decide which PHY the spike targets before Step 8. At SF8 the air time is
+697 ms and the ceiling is about 356 B/s. The overhead above does not depend
+on the SF (10.9 ms at SF7, 11.0 ms at SF8, at 16 MHz).
 
 ### Another trap on the bench
 
@@ -75,5 +81,6 @@ count frames by the receiver's telemetry, before calling a link dead.
 Neither no-go finding applies. P2 meets the budget with a faster SPI clock,
 and P1 resumes after suspend. Two things to settle first:
 
-1. Find out why the bench runs SF8 and put both sticks back on SF7.
+1. Decide SF7 or SF8 for the spike, and commit the matching default in the
+   submodule.
 2. Choose the SPI clock after a longer soak test at 2 MHz and above.
