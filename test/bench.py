@@ -240,7 +240,9 @@ def is_rust_build(stick: Stick) -> bool:
 def _build_rust_image(stick: Stick) -> None:
     """Build the Rust firmware with nix and copy it to today's file names, so
     flashing, attach, gdb and the tests need no other change."""
-    command = ["nix", "build", ".#firmware-v2", "--no-link", "--print-out-paths"]
+    # rust-v2 builds .#firmware-v2, rust-v2-sf8 builds .#firmware-v2-sf8.
+    package = "firmware-" + stick.build.removeprefix(RUST_BUILD_PREFIX)
+    command = ["nix", "build", f".#{package}", "--no-link", "--print-out-paths"]
     print("+", " ".join(command), flush=True)
     out = subprocess.run(
         command, check=True, capture_output=True, text=True, cwd=ROOT
@@ -251,6 +253,9 @@ def _build_rust_image(stick: Stick) -> None:
     target.mkdir(parents=True)
     shutil.copy(Path(out) / "grc-board-v2.elf", target / "zephyr.elf")
     shutil.copy(Path(out) / "grc-board-v2.uf2", target / "zephyr.uf2")
+    dictionary_path = target / DICTIONARY
+    dictionary_path.parent.mkdir(parents=True)
+    shutil.copy(Path(out) / "dictionary.json", dictionary_path)
 
 
 def build_images(sticks: dict[str, Stick]) -> None:

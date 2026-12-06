@@ -95,23 +95,33 @@
             doCheck = false;
             GRC_VERSION = self.rev or self.dirtyRev;
           };
+          # The image the HIL bench flashes: the `rust-v2` and `rust-v2-sf8`
+          # build kinds in test/bench.py. The spreading factor is a build
+          # setting (ADR 0007); the CI images and the bench's v3 run SF8.
+          firmware =
+            spreadingFactor:
+            craneLib.buildPackage (
+              firmwareArgs
+              // {
+                GRC_SF = spreadingFactor;
+                # No dependency cache: crane's dummy sources drop memory.x, so
+                # the deps-only link step fails.
+                cargoArtifacts = null;
+                doInstallCargoArtifacts = false;
+                installPhaseCommand = ''
+                  mkdir -p $out
+                  cp target/thumbv8m.main-none-eabihf/release/grc-board-v2 $out/grc-board-v2.elf
+                  picotool uf2 convert $out/grc-board-v2.elf $out/grc-board-v2.uf2 --family rp2350-arm-s
+                  cp crates/grc-fprime/dictionary.json $out/dictionary.json
+                '';
+              }
+            );
         in
         {
-          # The image the HIL bench flashes (`rust-v2` build kind, test/bench.py).
-          packages.firmware-v2 = craneLib.buildPackage (
-            firmwareArgs
-            // {
-              # No dependency cache: crane's dummy sources drop memory.x, so
-              # the deps-only link step fails.
-              cargoArtifacts = null;
-              doInstallCargoArtifacts = false;
-              installPhaseCommand = ''
-                mkdir -p $out
-                cp target/thumbv8m.main-none-eabihf/release/grc-board-v2 $out/grc-board-v2.elf
-                picotool uf2 convert $out/grc-board-v2.elf $out/grc-board-v2.uf2 --family rp2350-arm-s
-              '';
-            }
-          );
+          packages = {
+            firmware-v2 = firmware "7";
+            firmware-v2-sf8 = firmware "8";
+          };
           checks = {
             rust-fmt = craneLib.cargoFmt { inherit src; };
             rust-taplo = craneLib.taploFmt { inherit src; };

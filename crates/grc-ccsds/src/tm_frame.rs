@@ -1,6 +1,7 @@
-//! TM frames: 1024 bytes with the CRC-16 at the end, filled with 0x44 after
-//! the last packet. The GDS discards the fill byte by byte (a 0x44 is not a
-//! version 0 packet header), so no idle packet is needed.
+//! TM frames: 1024 bytes with the CRC-16 at the end. What is left after the last
+//! packet is one idle space packet (APID 0x7FF) whose data is 0x44, as the
+//! Zephyr stick sends it: the GDS reassembles packets from the first header
+//! pointer and the packet lengths, so the fill must be a packet itself.
 
 use crate::{SCID, VCID, crc16};
 
@@ -10,6 +11,11 @@ pub const TM_FRAME_LEN: usize = 1024;
 const HEADER_LEN: usize = 6;
 const TRAILER_LEN: usize = 2;
 const FILL: u8 = 0x44;
+/// The APID of an idle packet.
+const IDLE_APID: u16 = 0x07FF;
+/// A space packet needs a header and at least one data byte.
+const MIN_PACKET: usize = HEADER_LEN_PACKET + 1;
+const HEADER_LEN_PACKET: usize = 6;
 /// First header pointer value for a frame with no packet at all.
 const FHP_IDLE: u16 = 0x07FE;
 
@@ -58,11 +64,14 @@ impl TmFrameBuilder {
     }
 
     /// Appends a packet. Returns false, and changes nothing, when it does not
-    /// fit in what is left of the frame.
+    /// fit in what is left of the frame, or would leave a gap of 1 to 6 bytes
+    /// that no idle packet can fill.
     pub fn push(&mut self, packet: &[u8]) -> bool {
         let start = HEADER_LEN.saturating_add(self.used);
         let end = start.saturating_add(packet.len());
-        if self.used.saturating_add(packet.len()) > Self::capacity() {
+        let used_after = self.used.saturating_add(packet.len());
+        let left = Self::capacity().saturating_sub(used_after);
+        if used_after > Self::capacity() || (left > 0 && left < MIN_PACKET) {
             return false;
         }
         let Some(dst) = self.frame.get_mut(start..end) else {
@@ -88,7 +97,17 @@ impl TmFrameBuilder {
         let fill_from = HEADER_LEN.saturating_add(self.used);
         let crc_at = TM_FRAME_LEN.saturating_sub(TRAILER_LEN);
         if let Some(fill) = self.frame.get_mut(fill_from..crc_at) {
+            // `push` keeps the gap at 0 or at least 7 bytes, so it always holds
+            // an idle packet: header, then 0x44 for the rest.
             fill.fill(FILL);
+            let data_len = fill.len().saturating_sub(HEADER_LEN_PACKET);
+            let token = u16::try_from(data_len.saturating_sub(1)).unwrap_or(0);
+            let [a, b] = IDLE_APID.to_be_bytes();
+            let [c, d] = 0xC000_u16.to_be_bytes();
+            let [e, f] = token.to_be_bytes();
+            if let Some(head) = fill.get_mut(..HEADER_LEN_PACKET) {
+                head.copy_from_slice(&[a, b, c, d, e, f]);
+            }
         }
         let crc = self.frame.get(..crc_at).map_or(0, crc16);
         if let Some(dst) = self.frame.get_mut(crc_at..) {
@@ -131,11 +150,25 @@ mod tests {
     }
 
     #[test]
-    fn the_rest_of_the_frame_is_0x44_fill() {
+    fn the_rest_of_the_frame_is_one_idle_packet_of_0x44() {
         let mut builder = TmFrameBuilder::new();
         assert!(builder.push(&[1, 2, 3]));
         let frame = *builder.finish();
-        assert!(frame[9..TM_FRAME_LEN - 2].iter().all(|b| *b == 0x44));
+        // Header: version 0, TM, APID 0x7FF, unsegmented, then the length.
+        let data_len = TM_FRAME_LEN - 2 - 9 - 6;
+        let token = u16::try_from(data_len - 1).unwrap().to_be_bytes();
+        assert_eq!(&frame[9..15], &[0x07, 0xFF, 0xC0, 0x00, token[0], token[1]]);
+        assert!(frame[15..TM_FRAME_LEN - 2].iter().all(|b| *b == 0x44));
+    }
+
+    #[test]
+    fn a_packet_that_would_leave_a_gap_too_small_for_an_idle_packet_is_refused() {
+        let mut builder = TmFrameBuilder::new();
+        assert!(builder.push(&[1; 1000]));
+        // 16 bytes are left: 10 leaves 6, which no idle packet fits in.
+        assert!(!builder.push(&[2; 10]));
+        assert!(builder.push(&[2; 9]));
+        assert!(builder.push(&[2; 7]));
     }
 
     #[test]

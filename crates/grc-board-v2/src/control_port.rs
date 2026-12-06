@@ -122,7 +122,7 @@ pub(crate) async fn transmit(mut port: Sender<'static, Driver<'static, USB>>) ->
                     let _retry = downlink.record_event(&event, now());
                 }
             }
-            Either3::First(Report::Telemetry(value)) => downlink.record_telemetry(value, now()),
+            Either3::First(Report::Telemetry(value)) => downlink.record_telemetry(value),
             Either3::Second(()) => {
                 if let Some(frame) = downlink.take_frame(now()) {
                     // The host is gone or not reading: the frame is dropped, never half-sent twice.

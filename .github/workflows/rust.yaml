@@ -110,6 +110,7 @@ jobs:
       - name: firmware build and size
         run: |
           nix build .#firmware-v2 -L
+          nix build .#firmware-v2-sf8 -L
           nix develop -c cargo size --release -p grc-board-v2 \
             --target thumbv8m.main-none-eabihf -- -A
         env:
