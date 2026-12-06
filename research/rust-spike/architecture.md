@@ -213,12 +213,16 @@ executor wakes it.
 
 ### 5.2 Timing budget
 
-The rate target leaves little room. One max-size frame (252 B payload, SF7,
+The rate target leaves little room. The spike targets SF7 and SF8, so the
+numbers below are for SF7. One max-size frame (252 B payload, SF7,
 BW 125 kHz, CR 4/5, preamble 8, explicit header, CRC on) is 385.25 symbols of
-1.024 ms, so **394.5 ms on air**. That gives the 628.6 B/s ceiling for 248 B
-of TC frame. Today's 607.1 B/s means about **14 ms per frame** goes to
-everything else: loading the frame over SPI, configuring the modem, switching
-TX and RX, and scheduling. The port must spend no more than that.
+1.024 ms, so **394.5 ms on air** (696.8 ms at SF8, a ceiling of about
+356 B/s). At SF7 that gives the 628.6 B/s ceiling for 248 B of TC frame.
+Today's 607.1 B/s means about **14 ms per frame** goes to everything else:
+loading the frame over SPI, configuring the modem, switching TX and RX, and
+scheduling. P2 measured the same overhead at SF7 and SF8, so the same 14 ms
+applies to both; the Zephyr baseline at SF8 is still to measure.
+The port must spend no more than that.
 
 Known costs inside the 14 ms:
 
@@ -330,7 +334,7 @@ overrides only the board group.
 
 | Group | Values | Crate |
 | --- | --- | --- |
-| Radio PHY (must match peers, §4 of the review) | 437.4 MHz at boot; SF7; BW 125 kHz TX and RX; CR 4/5; preamble 8; explicit header; payload CRC on; IQ not inverted; private sync word (read the exact register value Zephyr writes) | `grc-stick` |
+| Radio PHY (must match peers, §4 of the review) | 437.4 MHz at boot; SF7 and SF8 (a build or runtime setting, not a constant); BW 125 kHz TX and RX; CR 4/5; preamble 8; explicit header; payload CRC on; IQ not inverted; private sync word (read the exact register value Zephyr writes) | `grc-stick` |
 | Link framing | 4-byte all-zero header; max LoRa payload 252 B; max TC frame 248 B | `grc-stick` |
 | Radio timing | RX re-arm delay 5 ms; TX-done timeout | `grc-stick` |
 | Buffering (test-visible) | 16 queued + 1 in flight = 17 uplink frames; downlink depth 2 | `grc-stick` |
@@ -739,7 +743,7 @@ P2), not here.
 | Baselines on `main` | Merged as #78 (`e04488a`). `make bft1-main` (8 passed, 1 deselected, v2 as stick one) and `make bft2-main` (12 passed, v3 as peer) pass on `main` at `e04488a`, 2026-12-06, using the CI-built images. The Pi 4 cannot build them: the F Prime `fpp-depend` binary needs CPU features the Pi lacks, so the bench only flashes and tests | `git log origin/main` |
 | v5e MCU and radio | RP2350A (same `rp2350a_m33` target as the v2) with an SX1262 on SPI1: SCK GPIO10, MOSI GPIO11, **MISO GPIO12**, NSS GPIO9, RESET GPIO6, **BUSY GPIO13**, **DIO1 GPIO14**, TXEN GPIO21, **RXEN GPIO22**; DIO3 TCXO 1.8 V, 10 ms; rx-boosted; SPI at 125 kHz; no `rf_pwr_en` hog. Only pins and the TCXO delay differ from the v2 (bold = differs). `embassy-rp` supports the RP2350A and `lora-phy` supports the SX1262, so **the v5e does not force Zephyr** | `boards/proves/proves_flight_control_board_v5e/…_hardware.dtsi` |
 | SX126x sync word | Private, `0x1424` (`public_network = false` in `LoRa.cpp`; the native Zephyr driver writes `SX126X_LORA_SYNC_WORD_PRIVATE` to `0x0740`). `lora-phy` takes the sync word as a `u16` in `init_lora` and writes it to the same register, so pass `0x1424` | `LoRa.cpp:27`, `sx126x_regs.h:245`, `lora-phy/src/sx126x/mod.rs` |
-| Radio PHY values | 437.4 MHz, BW 125 kHz, SF7, CR 4/5, preamble 8, TX power 23 dBm (project `LoRaCfg.hpp`; the library default of 915 MHz and 14 dBm is overridden) | `FprimeZephyrReference/project/config/LoRaCfg.hpp` |
+| Radio PHY values | 437.4 MHz, BW 125 kHz, SF7 and SF8, CR 4/5, preamble 8, TX power 23 dBm (project `LoRaCfg.hpp`; the library default of 915 MHz and 14 dBm is overridden) | `FprimeZephyrReference/project/config/LoRaCfg.hpp` |
 | E22-400M30S band | The v2 module is an SX1268 (the devicetree comment says so; Zephyr has no SX1268 binding and uses the SX1262 one). The 410–493 MHz range is from the Ebyte datasheet as remembered: **confirm against the PDF before the range check is frozen** | `proves_radio_stick_v2_hardware.dtsi` |
 | USB serial string | Zephyr builds it from `CONFIG_HWINFO_RPI_PICO_CHIP_ID`: the boot ROM's `DEVICE_ID` and `WAFER_ID` words, 8 bytes, hex. This is **not** the flash unique ID. `embassy-rp` offers `otp::get_chipid()` (OTP rows 0–3, the 64-bit chip ID) and `Flash::blocking_unique_id`. The OTP chip ID is the likely match, since the boot ROM derives those words from it. Byte order and equality are **bench**, in P1: compare against `bench.toml` `usb_serial` | `hwinfo_rpi_pico.c`, `prj.conf:80`, `embassy-rp/src/otp.rs` |
 | `lora-phy` DIO3 TCXO | Yes: `TcxoCtrlVoltage` in the config. The wake-up time is a **fixed 10 ms** constant (`BRD_TCXO_WAKEUP_TIME`); the v2 uses 4 ms, so a gap or a fork is needed | `sx126x/mod.rs` |

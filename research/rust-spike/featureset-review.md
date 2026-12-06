@@ -244,7 +244,9 @@ port, so these are not up for redesign:
 
 - 437.4 MHz at boot (`LoRaConfig::DEFAULT_FREQ`); `SET_FREQ` retunes RX at once
   and every later TX.
-- SF7, BW 125 kHz TX and RX, CR 4/5, preamble 8, 23 dBm into the E22-400M30S.
+- SF7 or SF8 (the spike targets both; CI images run SF8, see
+  `step1-findings.md`), BW 125 kHz TX and RX, CR 4/5, preamble 8, 23 dBm into
+  the E22-400M30S.
 - Zephyr's `lora_modem_config` defaults: explicit header, payload CRC on, IQ
   not inverted, `public_network = false` (private sync word). Check the exact
   SX126x sync-word register value the Zephyr driver writes and use it.

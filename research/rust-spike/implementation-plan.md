@@ -148,7 +148,7 @@ issue asks for.
 | `make bft1` on the v2 as stick one | Passes, zero reboots |
 | `make bft2-main` with the v3 as the peer | Passes, zero reboots |
 | `test/two-board/long_test.py` | Passes |
-| `throughput_measure.py`, 10 fresh runs, 60 dB inline | Median ≥ 607.1 B/s one to two and ≥ 604.5 B/s two to one; no lost frames in 10 runs. Compare with `research/stats.py` |
+| `throughput_measure.py`, 10 fresh runs, 60 dB inline, once at SF7 and once at SF8 | At SF7: median ≥ 607.1 B/s one to two and ≥ 604.5 B/s two to one. At SF8: not worse than the Zephyr baseline measured the same way (Step 0 gap); no lost frames in 10 runs. Compare with `research/stats.py` |
 | If the rate falls short | Apply the levers in §5.2 (SPI clock, configure only on change), then §5.3 (interrupt executor), measuring each |
 
 <!-- markdownlint-enable MD013 MD060 -->

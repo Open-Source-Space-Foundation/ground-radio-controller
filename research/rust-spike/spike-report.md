@@ -27,8 +27,9 @@ name what failed: a missing driver, a protocol gap, a rate shortfall. -->
 | `make bft1`, v2 as stick one | Passes, zero reboots | | |
 | `make bft2-main`, v3 as the peer | Passes, zero reboots | | |
 | Featureset review written, and every feature in the port traces to a need it names | Yes | | |
-| Rate, one to two | ≥ 607.1 B/s median of 10 fresh runs | | |
-| Rate, two to one | ≥ 604.5 B/s median of 10 fresh runs | | |
+| Rate, one to two, SF7 | ≥ 607.1 B/s median of 10 fresh runs | | |
+| Rate, two to one, SF7 | ≥ 604.5 B/s median of 10 fresh runs | | |
+| Rate, both directions, SF8 | ≥ Zephyr baseline at SF8 (not yet measured) | | |
 | Lost frames | None in 10 runs | | |
 | Tests that need no change still pass; every changed test listed with its reason | §5 | | |
 | Flash, free RAM and lines of code reported against the v2 image | §4 | | |
@@ -42,7 +43,8 @@ name what failed: a missing driver, a protocol gap, a rate shortfall. -->
 ## 3. Rate
 
 Measured with `test/two-board/throughput_measure.py`, compared with
-`research/stats.py`. Air-time ceiling: 628.6 B/s (SF7, 125 kHz, CR 4/5).
+`research/stats.py`. Air-time ceiling: 628.6 B/s at SF7 and about 356 B/s at
+SF8 (125 kHz, CR 4/5). Repeat the table below for each SF.
 
 <!-- markdownlint-disable MD013 MD060 -->
 
@@ -57,7 +59,7 @@ Measured with `test/two-board/throughput_measure.py`, compared with
 
 | Per-frame time | Value |
 | --- | --- |
-| Air time, max-size frame | 394.5 ms |
+| Air time, max-size frame | 394.5 ms (SF7), 696.8 ms (SF8) |
 | Measured TX done to next TX start (cycle counter) | |
 | Of which: SPI load | |
 | Of which: modem configuration | |
