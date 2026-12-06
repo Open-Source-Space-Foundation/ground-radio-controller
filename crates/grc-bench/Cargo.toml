@@ -1,0 +1,23 @@
+[package]
+name = "grc-bench"
+description = "Microbenchmarks of the stick's hot paths, run on the host"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dev-dependencies]
+criterion.workspace = true
+grc-ccsds.workspace = true
+grc-fprime.workspace = true
+grc-stick.workspace = true
+
+[[bench]]
+name = "hot_paths"
+harness = false
+
+[lints]
+workspace = true
