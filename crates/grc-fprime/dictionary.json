@@ -1,0 +1,2579 @@
+{
+  "metadata": {
+    "deploymentName": "ReferenceDeployment.ReferenceDeployment",
+    "projectVersion": "v1.1.4-1-gf4431ed-dirty",
+    "frameworkVersion": "v4.4.2-2-gb99d83c39-dirty",
+    "libraryVersions": [
+      "fprime-zephyr@platform-guard-4.3-pin-4-g8d82da2-dirty"
+    ],
+    "dictionarySpecVersion": "1.0.0"
+  },
+  "typeDefinitions": [
+    {
+      "kind": "array",
+      "qualifiedName": "Svc.ComQueueDepth",
+      "size": 2,
+      "elementType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "default": [
+        0,
+        0
+      ],
+      "annotation": "Array of queue depths for Fw::Com types"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.QueueType",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "COM_QUEUE",
+          "value": 0
+        },
+        {
+          "name": "BUFFER_QUEUE",
+          "value": 1
+        }
+      ],
+      "default": "Svc.QueueType.COM_QUEUE",
+      "annotation": "An enumeration of queue data types"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwChanIdType",
+      "type": {
+        "name": "FwIdType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "annotation": "The type of a telemetry channel identifier"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwIdType",
+      "type": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "underlyingType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "annotation": "The id type."
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwIndexType",
+      "type": {
+        "name": "PlatformIndexType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "I16",
+        "kind": "integer",
+        "size": 16,
+        "signed": true
+      },
+      "annotation": "The type of smaller indices internal to the software, used\nfor array indices, e.g., port indices. Must be signed."
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.EventManager.Enabled",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "ENABLED",
+          "value": 0,
+          "annotation": "Enabled state"
+        },
+        {
+          "name": "DISABLED",
+          "value": 1,
+          "annotation": "Disabled state"
+        }
+      ],
+      "default": "Svc.EventManager.Enabled.ENABLED",
+      "annotation": "Enabled and disabled state"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "ComCfg.Pvn",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "SPACE_PACKET_PROTOCOL",
+          "value": 0,
+          "annotation": "Fully Featured CCSDS Space Packet Protocol"
+        },
+        {
+          "name": "ENCAPSULATION_PACKET_PROTOCOL",
+          "value": 7,
+          "annotation": "Bare-bones CCSDS Encapsulation Packet Protocol"
+        },
+        {
+          "name": "INVALID_UNINITIALIZED",
+          "value": 8,
+          "annotation": "Anything equal or higher value is invalid and should not be used"
+        }
+      ],
+      "default": "ComCfg.Pvn.INVALID_UNINITIALIZED",
+      "annotation": "Packet Version Numbers are 3 bits with only 2 currently valid values"
+    },
+    {
+      "kind": "struct",
+      "qualifiedName": "Fw.TimeIntervalValue",
+      "members": {
+        "seconds": {
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "index": 0,
+          "annotation": "seconds portion of TimeInterval"
+        },
+        "useconds": {
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "index": 1,
+          "annotation": "microseconds portion of TimeInterval"
+        }
+      },
+      "default": {
+        "seconds": 0,
+        "useconds": 0
+      },
+      "annotation": "Data structure for Time Interval"
+    },
+    {
+      "kind": "array",
+      "qualifiedName": "Svc.TlmPacketizer.GroupConfigs",
+      "size": 4,
+      "elementType": {
+        "name": "Svc.TlmPacketizer.GroupConfig",
+        "kind": "qualifiedIdentifier"
+      },
+      "default": [
+        {
+          "enabled": "Fw.Enabled.DISABLED",
+          "min": 0,
+          "max": 0,
+          "rateLogic": "Svc.RateLogic.SILENCED",
+          "forceEnabled": "Fw.Enabled.DISABLED"
+        },
+        {
+          "enabled": "Fw.Enabled.DISABLED",
+          "min": 0,
+          "max": 0,
+          "rateLogic": "Svc.RateLogic.SILENCED",
+          "forceEnabled": "Fw.Enabled.DISABLED"
+        },
+        {
+          "enabled": "Fw.Enabled.DISABLED",
+          "min": 0,
+          "max": 0,
+          "rateLogic": "Svc.RateLogic.SILENCED",
+          "forceEnabled": "Fw.Enabled.DISABLED"
+        },
+        {
+          "enabled": "Fw.Enabled.DISABLED",
+          "min": 0,
+          "max": 0,
+          "rateLogic": "Svc.RateLogic.SILENCED",
+          "forceEnabled": "Fw.Enabled.DISABLED"
+        }
+      ]
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.RateLogic",
+      "representationType": {
+        "name": "I32",
+        "kind": "integer",
+        "size": 32,
+        "signed": true
+      },
+      "enumeratedConstants": [
+        {
+          "name": "SILENCED",
+          "value": 0,
+          "annotation": "No logic applied. Does not send group and freezes counter."
+        },
+        {
+          "name": "EVERY_MAX",
+          "value": 1,
+          "annotation": "Send every MAX ticks between sends."
+        },
+        {
+          "name": "ON_CHANGE_MIN",
+          "value": 2,
+          "annotation": "Send on updates after MIN ticks since last send."
+        },
+        {
+          "name": "ON_CHANGE_MIN_OR_EVERY_MAX",
+          "value": 3,
+          "annotation": "Send on updates after MIN ticks since last send OR at MAX ticks between sends."
+        }
+      ],
+      "default": "Svc.RateLogic.SILENCED",
+      "annotation": "Enumeration for rate logic types for telemetry groups"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwPrmIdType",
+      "type": {
+        "name": "FwIdType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "annotation": "The type of a parameter identifier"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "ComCfg.Apid",
+      "representationType": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "FW_PACKET_COMMAND",
+          "value": 0,
+          "annotation": "Command packet type - incoming"
+        },
+        {
+          "name": "FW_PACKET_TELEM",
+          "value": 1,
+          "annotation": "Telemetry packet type - outgoing"
+        },
+        {
+          "name": "FW_PACKET_LOG",
+          "value": 2,
+          "annotation": "Log type - outgoing"
+        },
+        {
+          "name": "FW_PACKET_FILE",
+          "value": 3,
+          "annotation": "File type - incoming and outgoing"
+        },
+        {
+          "name": "FW_PACKET_PACKETIZED_TLM",
+          "value": 4,
+          "annotation": "Packetized telemetry packet type"
+        },
+        {
+          "name": "FW_PACKET_DP",
+          "value": 5,
+          "annotation": "Data Product packet type"
+        },
+        {
+          "name": "FW_PACKET_IDLE",
+          "value": 6,
+          "annotation": "F Prime idle"
+        },
+        {
+          "name": "FW_PACKET_PARAM",
+          "value": 7,
+          "annotation": "Parameter value type - outgoing"
+        },
+        {
+          "name": "FW_PACKET_HAND",
+          "value": 254,
+          "annotation": "F Prime handshake"
+        },
+        {
+          "name": "FW_PACKET_UNKNOWN",
+          "value": 255,
+          "annotation": "F Prime unknown packet"
+        },
+        {
+          "name": "SPP_IDLE_PACKET",
+          "value": 2047,
+          "annotation": "Per Space Packet Standard, all 1s (11bits) is reserved for Idle Packets"
+        },
+        {
+          "name": "INVALID_UNINITIALIZED",
+          "value": 2048,
+          "annotation": "Anything equal or higher value is invalid and should not be used"
+        }
+      ],
+      "default": "ComCfg.Apid.INVALID_UNINITIALIZED",
+      "annotation": "APIDs are 11 bits in the Space Packet protocol, so we use U16. Max value 7FF"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Fw.CmdResponse",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "OK",
+          "value": 0,
+          "annotation": "Command successfully executed"
+        },
+        {
+          "name": "INVALID_OPCODE",
+          "value": 1,
+          "annotation": "Invalid opcode dispatched"
+        },
+        {
+          "name": "VALIDATION_ERROR",
+          "value": 2,
+          "annotation": "Command failed validation"
+        },
+        {
+          "name": "FORMAT_ERROR",
+          "value": 3,
+          "annotation": "Command failed to deserialize"
+        },
+        {
+          "name": "EXECUTION_ERROR",
+          "value": 4,
+          "annotation": "Command had execution error"
+        },
+        {
+          "name": "BUSY",
+          "value": 5,
+          "annotation": "Component busy"
+        },
+        {
+          "name": "CLEARED",
+          "value": 6,
+          "annotation": "Command tracking was cleared before the command completed"
+        },
+        {
+          "name": "DISPATCHED_UNTRACKED",
+          "value": 7,
+          "annotation": "Command was dispatched but the response tracking failed, indicating unknown state"
+        }
+      ],
+      "default": "Fw.CmdResponse.OK",
+      "annotation": "Enum representing a command response"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.VersionType",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "PROJECT",
+          "value": 0,
+          "annotation": "project version"
+        },
+        {
+          "name": "FRAMEWORK",
+          "value": 1,
+          "annotation": "framework version"
+        },
+        {
+          "name": "LIBRARY",
+          "value": 2,
+          "annotation": "library version"
+        },
+        {
+          "name": "CUSTOM",
+          "value": 3,
+          "annotation": "custom version"
+        },
+        {
+          "name": "ALL",
+          "value": 4,
+          "annotation": "all above versions"
+        }
+      ],
+      "default": "Svc.VersionType.PROJECT",
+      "annotation": "An enumeration for Version Type"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.Ccsds.Tfvn",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "TM_TC",
+          "value": 0,
+          "annotation": "Telemetry and Telecommand SDLs"
+        },
+        {
+          "name": "AOS",
+          "value": 1,
+          "annotation": "Advanced Orbiting Systems SDL"
+        },
+        {
+          "name": "PROX_ONE",
+          "value": 2,
+          "annotation": "Proximity-1 SDL"
+        },
+        {
+          "name": "USLP",
+          "value": 3,
+          "annotation": "Unified Space Data Link Protocol"
+        },
+        {
+          "name": "INVALID_UNINITIALIZED",
+          "value": 4,
+          "annotation": "Anything equal or higher value is invalid and should not be used"
+        }
+      ],
+      "default": "Svc.Ccsds.Tfvn.INVALID_UNINITIALIZED",
+      "annotation": "Transfer Frame Version Numbers are 4 bits long\nCCSDS References add 1 to the binary value when counting versions in english (e.g. TM & TC are \"version 1\" but 0b00)\nUntil the release of USLP, TFVN were 2 bits long\nWith the addition of USLP two bits were added to the trailing end that serve as the 2 most significant bits\n(i.e. on the wire USLP sends 0b1100)\nSee section 3.2.2.2 of USLP Overview (CCSDS 700.1-G-1),\nsection 4.1.2.2.2 of AOS (CCSDS 732.0-B-5),\nsection 4.3.2 of Space Data Link Protocol Summary (CCSDS 130.2-G-3),\n& table 3-1 in Overview of Space Comms Protocols (CCSDS 130.0-G-4)"
+    },
+    {
+      "kind": "struct",
+      "qualifiedName": "Svc.CompressionMetadata",
+      "members": {
+        "algorithm": {
+          "type": {
+            "name": "Svc.CompressionAlgorithm",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 0
+        }
+      },
+      "default": {
+        "algorithm": "Svc.CompressionAlgorithm.UNCOMPRESSED"
+      }
+    },
+    {
+      "kind": "array",
+      "qualifiedName": "Svc.BuffQueueDepth",
+      "size": 1,
+      "elementType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "default": [
+        0
+      ],
+      "annotation": "Array of queue depths for Fw::Buffer types"
+    },
+    {
+      "kind": "struct",
+      "qualifiedName": "Svc.TlmPacketizer.GroupConfig",
+      "members": {
+        "enabled": {
+          "type": {
+            "name": "Fw.Enabled",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 0,
+          "annotation": "Enable / Disable Telemetry Output"
+        },
+        "min": {
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "index": 3,
+          "annotation": "Minimum Sched Ticks when in ON_CHANGE_MIN"
+        },
+        "max": {
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "index": 4,
+          "annotation": "Maximum Sched Ticks when in EVERY_MAX"
+        },
+        "rateLogic": {
+          "type": {
+            "name": "Svc.RateLogic",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 2,
+          "annotation": "Rate Logic Configuration"
+        },
+        "forceEnabled": {
+          "type": {
+            "name": "Fw.Enabled",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 1,
+          "annotation": "Force Enable / Disable Telemetry Output"
+        }
+      },
+      "default": {
+        "enabled": "Fw.Enabled.DISABLED",
+        "min": 0,
+        "max": 0,
+        "rateLogic": "Svc.RateLogic.SILENCED",
+        "forceEnabled": "Fw.Enabled.DISABLED"
+      }
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.PrmDb.PrmReadError",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "OPEN",
+          "value": 0
+        },
+        {
+          "name": "DELIMITER",
+          "value": 1
+        },
+        {
+          "name": "DELIMITER_SIZE",
+          "value": 2
+        },
+        {
+          "name": "DELIMITER_VALUE",
+          "value": 3
+        },
+        {
+          "name": "RECORD_SIZE",
+          "value": 4
+        },
+        {
+          "name": "RECORD_SIZE_SIZE",
+          "value": 5
+        },
+        {
+          "name": "RECORD_SIZE_VALUE",
+          "value": 6
+        },
+        {
+          "name": "PARAMETER_ID",
+          "value": 7
+        },
+        {
+          "name": "PARAMETER_ID_SIZE",
+          "value": 8
+        },
+        {
+          "name": "PARAMETER_VALUE",
+          "value": 9
+        },
+        {
+          "name": "PARAMETER_VALUE_SIZE",
+          "value": 10
+        },
+        {
+          "name": "CRC",
+          "value": 11
+        },
+        {
+          "name": "CRC_SIZE",
+          "value": 12
+        },
+        {
+          "name": "CRC_BUFFER",
+          "value": 13
+        },
+        {
+          "name": "SEEK_ZERO",
+          "value": 14
+        }
+      ],
+      "default": "Svc.PrmDb.PrmReadError.OPEN",
+      "annotation": "Parameter read error"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Fw.DpState",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "UNTRANSMITTED",
+          "value": 0,
+          "annotation": "The untransmitted state"
+        },
+        {
+          "name": "PARTIAL",
+          "value": 1,
+          "annotation": "The partially transmitted state\nA data product is in this state from the start of transmission\nuntil transmission is complete."
+        },
+        {
+          "name": "TRANSMITTED",
+          "value": 2,
+          "annotation": "The transmitted state"
+        }
+      ],
+      "default": "Fw.DpState.UNTRANSMITTED"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.Ccsds.EppLengthOfLength",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "Zero",
+          "value": 0,
+          "annotation": "0b00 - Single Byte Idle Packet"
+        },
+        {
+          "name": "One",
+          "value": 1,
+          "annotation": "0b01 - Two Byte Header"
+        },
+        {
+          "name": "Two",
+          "value": 2,
+          "annotation": "0b10 - Four Byte Header"
+        },
+        {
+          "name": "Four",
+          "value": 3,
+          "annotation": "0b11 - Eight Byte Header"
+        }
+      ],
+      "default": "Svc.Ccsds.EppLengthOfLength.Zero"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Zephyr.LoRaCodingRate",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "CR_4_5",
+          "value": 1
+        },
+        {
+          "name": "CR_4_6",
+          "value": 2
+        },
+        {
+          "name": "CR_4_7",
+          "value": 3
+        },
+        {
+          "name": "CR_4_8",
+          "value": 4
+        }
+      ],
+      "default": "Zephyr.LoRaCodingRate.CR_4_5"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwDpPriorityType",
+      "type": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "underlyingType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "annotation": "The type of a data product priority"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Zephyr.LoRaMode",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "Transmit",
+          "value": 0
+        },
+        {
+          "name": "Receive",
+          "value": 1
+        }
+      ],
+      "default": "Zephyr.LoRaMode.Transmit"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.PrmDb.PrmLoadAction",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "SET_PARAMETER",
+          "value": 0
+        },
+        {
+          "name": "SAVE_FILE_COMMAND",
+          "value": 1
+        },
+        {
+          "name": "LOAD_FILE_COMMAND",
+          "value": 2
+        },
+        {
+          "name": "COMMIT_STAGED_COMMAND",
+          "value": 3
+        }
+      ],
+      "default": "Svc.PrmDb.PrmLoadAction.SET_PARAMETER"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.Ccsds.EppProtocolId",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "Idle",
+          "value": 0,
+          "annotation": "0b000 - Encapsulation Idle Packet"
+        },
+        {
+          "name": "Extended",
+          "value": 6,
+          "annotation": "0b110 - Extended Protocol ID Field Driven"
+        },
+        {
+          "name": "MissionSpecific",
+          "value": 7,
+          "annotation": "Mission-specific"
+        }
+      ],
+      "default": "Svc.Ccsds.EppProtocolId.MissionSpecific",
+      "annotation": "Protocol IDs for EPP encapsulation packets per CCSDS 133.1-B-3 Section 4.1.2.3.3"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "PlatformSizeType",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "underlyingType": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "annotation": "The unsigned type of larger sizes internal to the software,\ne.g., memory buffer sizes, file sizes. Must be unsigned.\nSupplied by platform, overridable by project."
+    },
+    {
+      "kind": "array",
+      "qualifiedName": "Svc.TlmPacketizer.SectionConfigs",
+      "size": 2,
+      "elementType": {
+        "name": "Svc.TlmPacketizer.GroupConfigs",
+        "kind": "qualifiedIdentifier"
+      },
+      "default": [
+        [
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          },
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          },
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          },
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          }
+        ],
+        [
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          },
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          },
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          },
+          {
+            "enabled": "Fw.Enabled.ENABLED",
+            "min": 0,
+            "max": 0,
+            "rateLogic": "Svc.RateLogic.ON_CHANGE_MIN",
+            "forceEnabled": "Fw.Enabled.DISABLED"
+          }
+        ]
+      ]
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "PlatformIndexType",
+      "type": {
+        "name": "I16",
+        "kind": "integer",
+        "size": 16,
+        "signed": true
+      },
+      "underlyingType": {
+        "name": "I16",
+        "kind": "integer",
+        "size": 16,
+        "signed": true
+      },
+      "annotation": "The type of smaller indices internal to the software, used\nfor array indices, e.g., port indices. Must be signed."
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.EventManager.FilterSeverity",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "WARNING_HI",
+          "value": 0,
+          "annotation": "Filter WARNING_HI events"
+        },
+        {
+          "name": "WARNING_LO",
+          "value": 1,
+          "annotation": "Filter WARNING_LO events"
+        },
+        {
+          "name": "COMMAND",
+          "value": 2,
+          "annotation": "Filter COMMAND events"
+        },
+        {
+          "name": "ACTIVITY_HI",
+          "value": 3,
+          "annotation": "Filter ACTIVITY_HI events"
+        },
+        {
+          "name": "ACTIVITY_LO",
+          "value": 4,
+          "annotation": "Filter ACTIVITY_LO events"
+        },
+        {
+          "name": "DIAGNOSTIC",
+          "value": 5,
+          "annotation": "Filter DIAGNOSTIC events"
+        }
+      ],
+      "default": "Svc.EventManager.FilterSeverity.WARNING_HI",
+      "annotation": "Severity level for event filtering\nSimilar to Fw::LogSeverity, but no FATAL event"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.PrmDb.Merge",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "MERGE",
+          "value": 0
+        },
+        {
+          "name": "RESET",
+          "value": 1
+        }
+      ],
+      "default": "Svc.PrmDb.Merge.MERGE"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Zephyr.LoRaDataRate",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "SF_7",
+          "value": 7
+        },
+        {
+          "name": "SF_8",
+          "value": 8
+        },
+        {
+          "name": "SF_9",
+          "value": 9
+        },
+        {
+          "name": "SF_10",
+          "value": 10
+        }
+      ],
+      "default": "Zephyr.LoRaDataRate.SF_7"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Fw.DpCfg.ProcType",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "PROC_TYPE_NONE",
+          "value": 0,
+          "annotation": "No Processing"
+        },
+        {
+          "name": "PROC_TYPE_ZLIB_DEFLATE",
+          "value": 1,
+          "annotation": "Processing type 0"
+        },
+        {
+          "name": "PROC_TYPE_ONE",
+          "value": 2,
+          "annotation": "Processing type 1"
+        },
+        {
+          "name": "PROC_TYPE_TWO",
+          "value": 4,
+          "annotation": "Processing type 2"
+        }
+      ],
+      "default": "Fw.DpCfg.ProcType.PROC_TYPE_NONE",
+      "annotation": "A bit mask for selecting the type of processing to perform on\na container before writing it to disk."
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwTimeContextStoreType",
+      "type": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "underlyingType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "annotation": "The type used to serialize a time context value"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.VersionEnabled",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "DISABLED",
+          "value": 0,
+          "annotation": "verbosity disabled"
+        },
+        {
+          "name": "ENABLED",
+          "value": 1,
+          "annotation": "verbosity enabled"
+        }
+      ],
+      "default": "Svc.VersionEnabled.DISABLED",
+      "annotation": "Tracks versions for project, framework and user defined versions etc"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Fw.TimeComparison",
+      "representationType": {
+        "name": "I32",
+        "kind": "integer",
+        "size": 32,
+        "signed": true
+      },
+      "enumeratedConstants": [
+        {
+          "name": "LT",
+          "value": -1
+        },
+        {
+          "name": "EQ",
+          "value": 0
+        },
+        {
+          "name": "GT",
+          "value": 1
+        },
+        {
+          "name": "INCOMPARABLE",
+          "value": 2
+        }
+      ],
+      "default": "Fw.TimeComparison.LT"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.VersionCfg.VersionEnum",
+      "representationType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "PROJECT_VERSION_00",
+          "value": 0,
+          "annotation": "Entry 0"
+        },
+        {
+          "name": "PROJECT_VERSION_01",
+          "value": 1,
+          "annotation": "Entry 1"
+        },
+        {
+          "name": "PROJECT_VERSION_02",
+          "value": 2,
+          "annotation": "Entry 2"
+        },
+        {
+          "name": "PROJECT_VERSION_03",
+          "value": 3,
+          "annotation": "Entry 3"
+        },
+        {
+          "name": "PROJECT_VERSION_04",
+          "value": 4,
+          "annotation": "Entry 4"
+        },
+        {
+          "name": "PROJECT_VERSION_05",
+          "value": 5,
+          "annotation": "Entry 5"
+        },
+        {
+          "name": "PROJECT_VERSION_06",
+          "value": 6,
+          "annotation": "Entry 6"
+        },
+        {
+          "name": "PROJECT_VERSION_07",
+          "value": 7,
+          "annotation": "Entry 7"
+        },
+        {
+          "name": "PROJECT_VERSION_08",
+          "value": 8,
+          "annotation": "Entry 8"
+        },
+        {
+          "name": "PROJECT_VERSION_09",
+          "value": 9,
+          "annotation": "Entry 9"
+        }
+      ],
+      "default": "Svc.VersionCfg.VersionEnum.PROJECT_VERSION_00",
+      "annotation": "Define a set of Version entries on a project-specific\nbasis."
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwDpIdType",
+      "type": {
+        "name": "FwIdType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "annotation": "The type of a data product identifier"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.PrmDb.PrmWriteError",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "OPEN",
+          "value": 0
+        },
+        {
+          "name": "DELIMITER",
+          "value": 1
+        },
+        {
+          "name": "DELIMITER_SIZE",
+          "value": 2
+        },
+        {
+          "name": "RECORD_SIZE",
+          "value": 3
+        },
+        {
+          "name": "RECORD_SIZE_SIZE",
+          "value": 4
+        },
+        {
+          "name": "PARAMETER_ID",
+          "value": 5
+        },
+        {
+          "name": "PARAMETER_ID_SIZE",
+          "value": 6
+        },
+        {
+          "name": "PARAMETER_VALUE",
+          "value": 7
+        },
+        {
+          "name": "PARAMETER_VALUE_SIZE",
+          "value": 8
+        },
+        {
+          "name": "CRC_PLACE",
+          "value": 9
+        },
+        {
+          "name": "CRC_REAL",
+          "value": 10
+        },
+        {
+          "name": "CURR_POSITION",
+          "value": 11
+        },
+        {
+          "name": "SEEK_ZERO",
+          "value": 12
+        },
+        {
+          "name": "SEEK_POSITION",
+          "value": 13
+        }
+      ],
+      "default": "Svc.PrmDb.PrmWriteError.OPEN",
+      "annotation": "Parameter write error"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.CompressionAlgorithm",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "UNCOMPRESSED",
+          "value": 0
+        },
+        {
+          "name": "ZLIB_DEFLATE",
+          "value": 1
+        }
+      ],
+      "default": "Svc.CompressionAlgorithm.UNCOMPRESSED"
+    },
+    {
+      "kind": "array",
+      "qualifiedName": "Svc.TlmPacketizer.SectionEnabled",
+      "size": 2,
+      "elementType": {
+        "name": "Fw.Enabled",
+        "kind": "qualifiedIdentifier"
+      },
+      "default": [
+        "Fw.Enabled.ENABLED",
+        "Fw.Enabled.ENABLED"
+      ]
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwTlmPacketizeIdType",
+      "type": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "underlyingType": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "annotation": "The type of a telemetry packet identifier"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.TelemetrySection",
+      "representationType": {
+        "name": "I32",
+        "kind": "integer",
+        "size": 32,
+        "signed": true
+      },
+      "enumeratedConstants": [
+        {
+          "name": "REALTIME",
+          "value": 0,
+          "annotation": "OPTIONAL: realtime telemetry downlink through communication stack"
+        },
+        {
+          "name": "RECORDED",
+          "value": 1,
+          "annotation": "OPTIONAL: recorded telemetry stored on disk for later retrieval"
+        },
+        {
+          "name": "NUM_SECTIONS",
+          "value": 2,
+          "annotation": "REQUIRED: Counter, leave as last element."
+        }
+      ],
+      "default": "Svc.TelemetrySection.REALTIME",
+      "annotation": "Configurable enum supporting multiple resampled telemetry sections\nEach section creates output indices for each telemetry group"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.Fpy.SerialPortIndex",
+      "representationType": {
+        "name": "I16",
+        "kind": "integer",
+        "size": 16,
+        "signed": true
+      },
+      "enumeratedConstants": [
+        {
+          "name": "EXAMPLE_PORT_0",
+          "value": 0,
+          "annotation": "Example serial port 0 - rename to application-specific name (e.g., TIME_SYNC_PORT)"
+        },
+        {
+          "name": "EXAMPLE_PORT_1",
+          "value": 1,
+          "annotation": "Example serial port 1 - rename to application-specific name (e.g., SENSOR_DATA_PORT)"
+        },
+        {
+          "name": "EXAMPLE_PORT_2",
+          "value": 2,
+          "annotation": "Example serial port 2 - rename to application-specific name"
+        },
+        {
+          "name": "EXAMPLE_PORT_3",
+          "value": 3,
+          "annotation": "Example serial port 3 - rename to application-specific name"
+        },
+        {
+          "name": "EXAMPLE_PORT_4",
+          "value": 4,
+          "annotation": "Example serial port 4 - rename to application-specific name"
+        },
+        {
+          "name": "MAX_SERIAL_PORTS",
+          "value": 5,
+          "annotation": "REQUIRED: Maximum number of serial ports. This sentinel value MUST be named"
+        }
+      ],
+      "default": "Svc.Fpy.SerialPortIndex.EXAMPLE_PORT_0",
+      "annotation": "Serial port indices for FpySequencer serialOut port array.\nMAX_SERIAL_PORTS must be defined with this exact name for Fpy compiler bounds checking."
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Zephyr.LoRaBandwidth",
+      "representationType": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "BW_125_KHZ",
+          "value": 125
+        },
+        {
+          "name": "BW_250_KHZ",
+          "value": 250
+        },
+        {
+          "name": "BW_500_KHZ",
+          "value": 500
+        }
+      ],
+      "default": "Zephyr.LoRaBandwidth.BW_125_KHZ",
+      "annotation": "Values match zephyr's enum lora_signal_bandwidth (kHz), which LoRa.cpp casts directly into"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwOpcodeType",
+      "type": {
+        "name": "FwIdType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "annotation": "The type of a command opcode"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwSizeType",
+      "type": {
+        "name": "PlatformSizeType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "annotation": "The unsigned type of larger sizes internal to the software,\ne.g., memory buffer sizes, file sizes. Must be unsigned."
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "TimeBase",
+      "representationType": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "TB_NONE",
+          "value": 0,
+          "annotation": "No time base has been established (Required)"
+        },
+        {
+          "name": "TB_PROC_TIME",
+          "value": 1,
+          "annotation": "Indicates time is processor cycle time. Not tied to external time"
+        },
+        {
+          "name": "TB_WORKSTATION_TIME",
+          "value": 2,
+          "annotation": "Time as reported on workstation where software is running. For testing. (Required)"
+        },
+        {
+          "name": "TB_SC_TIME",
+          "value": 3,
+          "annotation": "Time as reported by the spacecraft clock."
+        },
+        {
+          "name": "TB_DONT_CARE",
+          "value": 65535,
+          "annotation": "Don't care value for sequences. If FwTimeBaseStoreType is changed, value should be changed (Required)"
+        }
+      ],
+      "default": "TimeBase.TB_NONE",
+      "annotation": "Define enumeration for Time base types"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.PrmDb.PrmDbFileLoadState",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "IDLE",
+          "value": 0
+        },
+        {
+          "name": "LOADING_FILE_UPDATES",
+          "value": 1
+        },
+        {
+          "name": "FILE_UPDATES_STAGED",
+          "value": 2
+        }
+      ],
+      "default": "Svc.PrmDb.PrmDbFileLoadState.IDLE",
+      "annotation": "State of parameter DB file load operations"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Svc.VersionStatus",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "OK",
+          "value": 0,
+          "annotation": "Version was good"
+        },
+        {
+          "name": "FAILURE",
+          "value": 1,
+          "annotation": "Failure to get version"
+        }
+      ],
+      "default": "Svc.VersionStatus.OK",
+      "annotation": "An enumeration for version status"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwSizeStoreType",
+      "type": {
+        "name": "FwSizeType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "annotation": "The type used to serialize a size value. WARNING: must be kept in sync with FwSizeType;\nframework components assume any in-memory size can be serialized without truncation."
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwPacketDescriptorType",
+      "type": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "underlyingType": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "annotation": "The width of packet descriptors when they are serialized by the framework"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Os.RawTimeStatus",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "OP_OK",
+          "value": 0,
+          "annotation": "Operation was successful"
+        },
+        {
+          "name": "OP_OVERFLOW",
+          "value": 1,
+          "annotation": "Operation result caused an overflow"
+        },
+        {
+          "name": "INVALID_PARAMS",
+          "value": 2,
+          "annotation": "Parameters invalid for current platform"
+        },
+        {
+          "name": "NOT_SUPPORTED",
+          "value": 3,
+          "annotation": "RawTime feature is not supported"
+        },
+        {
+          "name": "OTHER_ERROR",
+          "value": 4,
+          "annotation": "All other errors"
+        }
+      ],
+      "default": "Os.RawTimeStatus.OP_OK",
+      "annotation": "FPP shadow-enum representing Os::RawTime::Status"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Fw.DeserialStatus",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "OK",
+          "value": 0
+        },
+        {
+          "name": "BUFFER_EMPTY",
+          "value": 3,
+          "annotation": "Deserialization buffer was empty when trying to read data"
+        },
+        {
+          "name": "FORMAT_ERROR",
+          "value": 4,
+          "annotation": "Deserialization data had incorrect values (unexpected data types)"
+        },
+        {
+          "name": "SIZE_MISMATCH",
+          "value": 5,
+          "annotation": "Data was left in in the buffer, but not enough to deserialize"
+        },
+        {
+          "name": "TYPE_MISMATCH",
+          "value": 6,
+          "annotation": "Deserialized type ID didn't match"
+        }
+      ],
+      "default": "Fw.DeserialStatus.OK",
+      "annotation": "Deserialization status"
+    },
+    {
+      "kind": "struct",
+      "qualifiedName": "Fw.TimeValue",
+      "members": {
+        "timeBase": {
+          "type": {
+            "name": "TimeBase",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 0,
+          "annotation": "basis of time (defined by system)"
+        },
+        "timeContext": {
+          "type": {
+            "name": "FwTimeContextStoreType",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 1,
+          "annotation": "user settable value. Could be reboot count, node, etc"
+        },
+        "seconds": {
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "index": 2,
+          "annotation": "seconds portion of Time"
+        },
+        "useconds": {
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "index": 3,
+          "annotation": "microseconds portion of Time"
+        }
+      },
+      "default": {
+        "timeBase": "TimeBase.TB_NONE",
+        "timeContext": 0,
+        "seconds": 0,
+        "useconds": 0
+      },
+      "annotation": "Data structure for Time"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Fw.LogSeverity",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "FATAL",
+          "value": 1,
+          "annotation": "A fatal non-recoverable event"
+        },
+        {
+          "name": "WARNING_HI",
+          "value": 2,
+          "annotation": "A serious but recoverable event"
+        },
+        {
+          "name": "WARNING_LO",
+          "value": 3,
+          "annotation": "A less serious but recoverable event"
+        },
+        {
+          "name": "COMMAND",
+          "value": 4,
+          "annotation": "An activity related to commanding"
+        },
+        {
+          "name": "ACTIVITY_HI",
+          "value": 5,
+          "annotation": "Important informational events"
+        },
+        {
+          "name": "ACTIVITY_LO",
+          "value": 6,
+          "annotation": "Less important informational events"
+        },
+        {
+          "name": "DIAGNOSTIC",
+          "value": 7,
+          "annotation": "Software diagnostic events"
+        }
+      ],
+      "default": "Fw.LogSeverity.FATAL",
+      "annotation": "Enum representing event severity"
+    },
+    {
+      "kind": "struct",
+      "qualifiedName": "Svc.CustomVersionDb",
+      "members": {
+        "version_enum": {
+          "type": {
+            "name": "Svc.VersionCfg.VersionEnum",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 0,
+          "annotation": "enumeration/name of the custom version"
+        },
+        "version_value": {
+          "type": {
+            "name": "string",
+            "kind": "string",
+            "size": 80
+          },
+          "index": 1,
+          "annotation": "string containing custom version"
+        },
+        "version_status": {
+          "type": {
+            "name": "Svc.VersionStatus",
+            "kind": "qualifiedIdentifier"
+          },
+          "index": 2,
+          "annotation": "status of the custom version"
+        }
+      },
+      "default": {
+        "version_enum": "Svc.VersionCfg.VersionEnum.PROJECT_VERSION_00",
+        "version_value": "",
+        "version_status": "Svc.VersionStatus.OK"
+      },
+      "annotation": "Data Structure for custom version Tlm"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Fw.Enabled",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "DISABLED",
+          "value": 0,
+          "annotation": "Disabled state"
+        },
+        {
+          "name": "ENABLED",
+          "value": 1,
+          "annotation": "Enabled state"
+        }
+      ],
+      "default": "Fw.Enabled.DISABLED",
+      "annotation": "Enabled and disabled states"
+    },
+    {
+      "kind": "enum",
+      "qualifiedName": "Zephyr.TransmitState",
+      "representationType": {
+        "name": "U8",
+        "kind": "integer",
+        "size": 8,
+        "signed": false
+      },
+      "enumeratedConstants": [
+        {
+          "name": "ENABLED",
+          "value": 0
+        },
+        {
+          "name": "DISABLED",
+          "value": 1
+        },
+        {
+          "name": "DISABLING",
+          "value": 2
+        }
+      ],
+      "default": "Zephyr.TransmitState.ENABLED"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwTimeBaseStoreType",
+      "type": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "underlyingType": {
+        "name": "U16",
+        "kind": "integer",
+        "size": 16,
+        "signed": false
+      },
+      "annotation": "The type used to serialize a time base value"
+    },
+    {
+      "kind": "alias",
+      "qualifiedName": "FwEventIdType",
+      "type": {
+        "name": "FwIdType",
+        "kind": "qualifiedIdentifier"
+      },
+      "underlyingType": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "annotation": "The type of an event identifier"
+    }
+  ],
+  "constants": [
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Fpy.MAX_STACK_SIZE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 65535,
+      "annotation": "the maximum number of bytes in a stack"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Wasm.MAX_SERIAL_OUT_PORTS",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 5,
+      "annotation": "Maximum number of serialOut ports per WasmSequencer instance.\nEach index may specify a distinct purpose.\nThis contract is specified by the topology connection per-sequencer instance"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Fpy.DEFAULT_SEQ_BASE_DIR",
+      "type": {
+        "name": "string",
+        "kind": "string",
+        "size": 256
+      },
+      "value": "",
+      "annotation": "the default value of the SEQ_BASE_DIR parameter. suffixed to\nthe input sequence file path before resolution occurs following\nthe rules of Os::File::open. trailing slash optional"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "ComQueueComPorts",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 2,
+      "annotation": "Used for number of Fw::Com type ports supported by Svc::ComQueue"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Fpy.MAX_SEQUENCE_STATEMENT_COUNT",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 2048,
+      "annotation": "The maximum number of statements a sequence can have"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Fw.DpCfg.CONTAINER_USER_DATA_SIZE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 32,
+      "annotation": "The size in bytes of the user-configurable data in the container\npacket header"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "FW_SERIALIZE_FALSE_VALUE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 0,
+      "annotation": "Value encoded during serialization for boolean false"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Wasm.GUEST_EVENT_MESSAGE_SIZE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 128,
+      "annotation": "Maximum length (bytes) of a guest-emitted event message\n(fprime.event host function)"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.MAX_CONFIGURABLE_TLMPACKETIZER_GROUP",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 3,
+      "annotation": "Greatest packet group"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Wasm.DEFAULT_SEQ_BASE_DIR",
+      "type": {
+        "name": "string",
+        "kind": "string",
+        "size": 256
+      },
+      "value": "",
+      "annotation": "the default value of the SEQ_BASE_DIR parameter: a literal prefix\nprepended to each requested sequence file path"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "FileNameStringSize",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 240,
+      "annotation": "The size of a file name string"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "AssertFatalAdapterEventFileSize",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 240,
+      "annotation": "The size of a file name in an AssertFatalAdapter event (leading-truncation:\nthe tail of the path is kept)\nNote: Svc::AssertFatalAdapter truncates to the smaller of this constant and\nFW_LOG_STRING_MAX_SIZE (set in FpConstants.fpp), so raising this alone has no\neffect once it exceeds that bound. With the defaults (240 here, 200 there)\nFW_LOG_STRING_MAX_SIZE is what governs.\nFwAssertTextSize (in this file) is a separate bound on the console assert\ntext, which also carries the timestamp and assert arguments."
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "FW_SERIALIZE_TRUE_VALUE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 255,
+      "annotation": "Value encoded during serialization for boolean true"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Wasm.MODULE_NAME_STRING_SIZE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 16,
+      "annotation": "Buffer size (bytes) for a WebAssembly module name (LOAD/INVOKE and the\ncommands/events that reference a loaded module by name)"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.NUM_CONFIGURABLE_TLMPACKETIZER_GROUPS",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 4
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Fpy.MAX_DIRECTIVE_SIZE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 2048,
+      "annotation": "the maximum number of bytes in a directive"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "ComQueueBufferPorts",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 1,
+      "annotation": "Used for number of Fw::Buffer type ports supported by Svc::ComQueue"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Wasm.GLOBAL_NAME_STRING_SIZE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 16,
+      "annotation": "Buffer size (bytes) for a WebAssembly global export name\n(GLOBAL_SET_*/GLOBAL_GET and their events)"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Wasm.MAX_SERIAL_IN_PORTS",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 5,
+      "annotation": "Maximum number of serialIn ports per WasmSequencer instance.\nEach index may specify a distinct purpose.\nThis contract is specified by the topology connection per-sequencer instance\nEach serialIn port index will get it's own queue.\nWhen initializing each instance, each port index must be given a queue size."
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "ComCfg.TmFrameFixedSize",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 1024,
+      "annotation": "Fixed size of CCSDS TM frames. The data field (Svc.Ccsds.TmDataFieldSize: this minus the TM header and\ntrailer) is the aggregate size Svc.Ccsds.TmFramer expects; see ComCcsdsConfig.Aggregator.aggregationSize for\nthe sizing constraints. Without packet spanning, whole packets only: the data field must hold a full com\nbuffer or file buffer Space Packet next to a minimum idle packet\n(Svc.ComAggregator.MIN_NON_SPANNING_AGGREGATION_SIZE, asserted by configure()); with the defaults a single\nfile packet fits per frame. Enable packet spanning, or size the data field for N file packets (exactly, or\nwith at least a minimum idle packet to spare), if file downlink throughput matters."
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "FW_FIXED_LENGTH_STRING_SIZE",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 256,
+      "annotation": "Configuration for Fw::String\nNote: FPrimeBasicTypes.hpp needs to be updated to sync enum"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Wasm.DEFAULT_INSTRUCTION_FUEL",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 1000,
+      "annotation": "Default value of the INSTRUCTION_FUEL parameter: number of Wasm\ninstructions to execute per interpreter cycle"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "ComCfg.SpacecraftId",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 68,
+      "annotation": "Spacecraft ID (10 bits) for CCSDS Data Link layer"
+    },
+    {
+      "kind": "constant",
+      "qualifiedName": "Svc.Fpy.MAX_SEQUENCE_ARG_COUNT",
+      "type": {
+        "name": "U64",
+        "kind": "integer",
+        "size": 64,
+        "signed": false
+      },
+      "value": 16,
+      "annotation": "The maximum number of arguments a sequence can have"
+    }
+  ],
+  "commands": [
+    {
+      "name": "CdhCore.cmdDisp.CMD_NO_OP",
+      "commandKind": "async",
+      "opcode": 16777216,
+      "formalParams": [],
+      "queueFullBehavior": "assert",
+      "annotation": "No-op command"
+    },
+    {
+      "name": "ReferenceDeployment.uhf.SET_FREQ",
+      "commandKind": "sync",
+      "opcode": 268529673,
+      "formalParams": [
+        {
+          "name": "freq_hz",
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "ref": false
+        }
+      ],
+      "annotation": "Set the LoRa frequency in Hz"
+    },
+    {
+      "name": "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER",
+      "commandKind": "sync",
+      "opcode": 268558336,
+      "formalParams": [
+        {
+          "name": "key",
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "ref": false
+        }
+      ],
+      "annotation": "First step: opens the arm window"
+    },
+    {
+      "name": "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER",
+      "commandKind": "sync",
+      "opcode": 268558337,
+      "formalParams": [
+        {
+          "name": "key",
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "ref": false
+        }
+      ],
+      "annotation": "Second step: reboot into the ROM USB bootloader (BOOTSEL)"
+    }
+  ],
+  "parameters": [],
+  "events": [
+    {
+      "name": "CdhCore.cmdDisp.OpCodeDispatched",
+      "severity": "COMMAND",
+      "formalParams": [
+        {
+          "name": "Opcode",
+          "type": {
+            "name": "FwOpcodeType",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false,
+          "annotation": "The opcode dispatched"
+        },
+        {
+          "name": "port",
+          "type": {
+            "name": "I32",
+            "kind": "integer",
+            "size": 32,
+            "signed": true
+          },
+          "ref": false,
+          "annotation": "The port dispatched to"
+        }
+      ],
+      "id": 16777217,
+      "format": "Opcode 0x{x} dispatched to port {}",
+      "annotation": "Op code dispatched event"
+    },
+    {
+      "name": "CdhCore.cmdDisp.OpCodeCompleted",
+      "severity": "COMMAND",
+      "formalParams": [
+        {
+          "name": "Opcode",
+          "type": {
+            "name": "FwOpcodeType",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false,
+          "annotation": "The I32 command argument"
+        }
+      ],
+      "id": 16777218,
+      "format": "Opcode 0x{x} completed",
+      "annotation": "Op code completed event"
+    },
+    {
+      "name": "CdhCore.cmdDisp.OpCodeError",
+      "severity": "COMMAND",
+      "formalParams": [
+        {
+          "name": "Opcode",
+          "type": {
+            "name": "FwOpcodeType",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false,
+          "annotation": "The opcode with the error"
+        },
+        {
+          "name": "error",
+          "type": {
+            "name": "Fw.CmdResponse",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false,
+          "annotation": "The error value"
+        }
+      ],
+      "id": 16777219,
+      "format": "Opcode 0x{x} completed with error {}",
+      "annotation": "Op code completed with error event"
+    },
+    {
+      "name": "CdhCore.cmdDisp.MalformedCommand",
+      "severity": "WARNING_HI",
+      "formalParams": [
+        {
+          "name": "Status",
+          "type": {
+            "name": "Fw.DeserialStatus",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false,
+          "annotation": "The deserialization error"
+        }
+      ],
+      "id": 16777220,
+      "format": "Received malformed command packet. Status: {}",
+      "annotation": "Received a malformed command packet"
+    },
+    {
+      "name": "CdhCore.cmdDisp.InvalidCommand",
+      "severity": "WARNING_HI",
+      "formalParams": [
+        {
+          "name": "Opcode",
+          "type": {
+            "name": "FwOpcodeType",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false,
+          "annotation": "Invalid opcode"
+        }
+      ],
+      "id": 16777221,
+      "format": "Invalid opcode 0x{x} received",
+      "annotation": "Received an invalid opcode"
+    },
+    {
+      "name": "CdhCore.cmdDisp.NoOpReceived",
+      "severity": "ACTIVITY_HI",
+      "formalParams": [],
+      "id": 16777223,
+      "format": "Received a NO-OP command",
+      "annotation": "The command dispatcher has successfully received a NO-OP command"
+    },
+    {
+      "name": "ReferenceDeployment.uhf.ConfigurationFailed",
+      "severity": "WARNING_HI",
+      "formalParams": [
+        {
+          "name": "mode",
+          "type": {
+            "name": "Zephyr.LoRaMode",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false
+        }
+      ],
+      "id": 268529664,
+      "format": "Failed to configure LoRa into mode: {}",
+      "annotation": "Event to indicate configuration failure",
+      "throttle": {
+        "count": 2,
+        "every": null
+      }
+    },
+    {
+      "name": "ReferenceDeployment.uhf.SendFailed",
+      "severity": "WARNING_HI",
+      "formalParams": [
+        {
+          "name": "status",
+          "type": {
+            "name": "I32",
+            "kind": "integer",
+            "size": 32,
+            "signed": true
+          },
+          "ref": false
+        }
+      ],
+      "id": 268529665,
+      "format": "Failed to send LoRa message: {}",
+      "annotation": "Event to indicate configuration failure",
+      "throttle": {
+        "count": 2,
+        "every": null
+      }
+    },
+    {
+      "name": "ReferenceDeployment.uhf.AllocationFailed",
+      "severity": "WARNING_HI",
+      "formalParams": [
+        {
+          "name": "allocation_size",
+          "type": {
+            "name": "FwSizeType",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false
+        }
+      ],
+      "id": 268529666,
+      "format": "Failed to allocate buffer of: {} bytes",
+      "annotation": "Event to indicate allocation failure",
+      "throttle": {
+        "count": 2,
+        "every": null
+      }
+    },
+    {
+      "name": "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable",
+      "severity": "WARNING_HI",
+      "formalParams": [],
+      "id": 268541952,
+      "format": "Could not allocate a valid buffer to fit the detected frame",
+      "annotation": "An error occurred while deserializing a packet"
+    },
+    {
+      "name": "ReferenceDeployment.dataFrameAccumulator.FrameDetectionSizeError",
+      "severity": "WARNING_HI",
+      "formalParams": [
+        {
+          "name": "size_out",
+          "type": {
+            "name": "FwSizeType",
+            "kind": "qualifiedIdentifier"
+          },
+          "ref": false
+        }
+      ],
+      "id": 268541953,
+      "format": "Reported size_out={} exceeds accumulation buffer capacity",
+      "annotation": "A frame was detected whose size exceeds the internal accumulation buffer\ncapacity. No choice but to drop the frame."
+    },
+    {
+      "name": "ReferenceDeployment.bootloaderTrigger.BootloaderArmed",
+      "severity": "ACTIVITY_HI",
+      "formalParams": [
+        {
+          "name": "window_s",
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "ref": false
+        }
+      ],
+      "id": 268558336,
+      "format": "Bootloader entry armed for {} s; send TRIGGER_BOOTLOADER to reboot into BOOTSEL",
+      "annotation": "TRIGGER_BOOTLOADER is allowed for the next window_s seconds"
+    },
+    {
+      "name": "ReferenceDeployment.bootloaderTrigger.BootloaderKeyRejected",
+      "severity": "WARNING_LO",
+      "formalParams": [
+        {
+          "name": "key",
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "ref": false
+        },
+        {
+          "name": "expected",
+          "type": {
+            "name": "U32",
+            "kind": "integer",
+            "size": 32,
+            "signed": false
+          },
+          "ref": false
+        }
+      ],
+      "id": 268558337,
+      "format": "Bootloader command rejected: key 0x{x} is not this board's 0x{x}",
+      "annotation": "A bootloader command carried another board's key"
+    },
+    {
+      "name": "ReferenceDeployment.bootloaderTrigger.BootloaderNotArmed",
+      "severity": "WARNING_LO",
+      "formalParams": [],
+      "id": 268558338,
+      "format": "TRIGGER_BOOTLOADER rejected: send ARM_BOOTLOADER first",
+      "annotation": "TRIGGER_BOOTLOADER arrived without a live arm"
+    },
+    {
+      "name": "ReferenceDeployment.bootloaderTrigger.EnteringBootloader",
+      "severity": "ACTIVITY_HI",
+      "formalParams": [],
+      "id": 268558339,
+      "format": "Rebooting into the ROM USB bootloader",
+      "annotation": "Rebooting into the ROM bootloader now"
+    }
+  ],
+  "telemetryChannels": [
+    {
+      "name": "CdhCore.cmdDisp.CommandsDispatched",
+      "type": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "id": 16777216,
+      "telemetryUpdate": "on change",
+      "annotation": "Number of commands dispatched"
+    },
+    {
+      "name": "ReferenceDeployment.uplinkComQueue.buffQueueDepth",
+      "type": {
+        "name": "Svc.BuffQueueDepth",
+        "kind": "qualifiedIdentifier"
+      },
+      "id": 268451841,
+      "telemetryUpdate": "always",
+      "annotation": "Depth of queues of Fw::Buffer type"
+    },
+    {
+      "name": "ReferenceDeployment.uhf.BytesReceived",
+      "type": {
+        "name": "FwSizeType",
+        "kind": "qualifiedIdentifier"
+      },
+      "id": 268529664,
+      "telemetryUpdate": "on change",
+      "annotation": "Bytes received"
+    },
+    {
+      "name": "ReferenceDeployment.uhf.BytesSent",
+      "type": {
+        "name": "FwSizeType",
+        "kind": "qualifiedIdentifier"
+      },
+      "id": 268529665,
+      "telemetryUpdate": "on change",
+      "annotation": "Bytes received"
+    },
+    {
+      "name": "ReferenceDeployment.uhf.SendFailures",
+      "type": {
+        "name": "U32",
+        "kind": "integer",
+        "size": 32,
+        "signed": false
+      },
+      "id": 268529666,
+      "telemetryUpdate": "on change",
+      "annotation": "Sends the radio reported as failed, such as a TX-done timeout"
+    },
+    {
+      "name": "ReferenceDeployment.uhf.LastRssi",
+      "type": {
+        "name": "I16",
+        "kind": "integer",
+        "size": 16,
+        "signed": true
+      },
+      "id": 268529667,
+      "telemetryUpdate": "on change",
+      "annotation": "Last received RSSI"
+    },
+    {
+      "name": "ReferenceDeployment.uhf.LastSnr",
+      "type": {
+        "name": "I8",
+        "kind": "integer",
+        "size": 8,
+        "signed": true
+      },
+      "id": 268529668,
+      "telemetryUpdate": "on change",
+      "annotation": "Last received SNR"
+    }
+  ],
+  "records": [],
+  "containers": [],
+  "telemetryPacketSets": []
+}

@@ -22,6 +22,9 @@ grc-fprime = { path = "crates/grc-fprime" }
 grc-stick = { path = "crates/grc-stick" }
 grc-radio = { path = "crates/grc-radio" }
 
+# Build scripts.
+serde_json = "1"
+
 # Firmware. Versions are the ones the step 1 prototypes ran on the v2.
 cortex-m = { version = "0.7", features = ["inline-asm"] }
 cortex-m-rt = "0.7"

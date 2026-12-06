@@ -1,0 +1,314 @@
+//! Encoding events and telemetry as F Prime packets.
+//!
+//! An event packet is a 2-byte descriptor (2), the event id, an 11-byte time
+//! tag and the arguments. A telemetry packet is the same with descriptor 1 and
+//! the channel value. Everything is big-endian.
+
+use crate::wire::Writer;
+use crate::{APID_EVENT, APID_TELEMETRY};
+use crate::{CmdResponse, DeserialStatus, EventInfo, channel, event};
+
+/// The time tag of a report: the uptime, with time base 0 and context 0.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Time {
+    /// Whole seconds since boot.
+    pub seconds: u32,
+    /// Microseconds into the second.
+    pub useconds: u32,
+}
+
+/// The radio mode in `ConfigurationFailed` (`Zephyr.LoRaMode`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LoRaMode {
+    /// Setting up to transmit.
+    Transmit = 0,
+    /// Setting up to receive.
+    Receive = 1,
+}
+
+/// The events the stick raises.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Event {
+    /// A command went to its handler.
+    OpCodeDispatched {
+        /// The command's opcode.
+        opcode: u32,
+        /// The dispatcher port that took it.
+        port: i32,
+    },
+    /// A command finished with `OK`.
+    OpCodeCompleted {
+        /// The command's opcode.
+        opcode: u32,
+    },
+    /// A command finished with an error.
+    OpCodeError {
+        /// The command's opcode.
+        opcode: u32,
+        /// How it failed.
+        response: CmdResponse,
+    },
+    /// A command packet did not decode.
+    MalformedCommand {
+        /// Why.
+        status: DeserialStatus,
+    },
+    /// A command had an opcode the stick does not know.
+    InvalidCommand {
+        /// The opcode.
+        opcode: u32,
+    },
+    /// `CMD_NO_OP` ran.
+    NoOpReceived,
+    /// The radio could not be set up.
+    ConfigurationFailed {
+        /// What it was being set up for.
+        mode: LoRaMode,
+    },
+    /// A send failed.
+    SendFailed {
+        /// The error code.
+        status: i32,
+    },
+    /// The downlink had no buffer for a received packet.
+    AllocationFailed {
+        /// The size wanted.
+        size: u64,
+    },
+    /// The uplink had no frame buffer.
+    NoBufferAvailable,
+    /// A header claimed a frame larger than the stick relays.
+    FrameDetectionSizeError {
+        /// The claimed size.
+        size: u64,
+    },
+    /// The bootloader was armed.
+    BootloaderArmed {
+        /// How long it stays armed, in seconds.
+        window_s: u32,
+    },
+    /// A bootloader command had the wrong key.
+    BootloaderKeyRejected {
+        /// The key given.
+        key: u32,
+        /// The key expected.
+        expected: u32,
+    },
+    /// `TRIGGER_BOOTLOADER` came while disarmed.
+    BootloaderNotArmed,
+    /// The stick is about to reboot into BOOTSEL.
+    EnteringBootloader,
+}
+
+impl Event {
+    /// The dictionary entry of this event.
+    #[must_use]
+    pub const fn info(&self) -> EventInfo {
+        match self {
+            Self::OpCodeDispatched { .. } => event::OP_CODE_DISPATCHED,
+            Self::OpCodeCompleted { .. } => event::OP_CODE_COMPLETED,
+            Self::OpCodeError { .. } => event::OP_CODE_ERROR,
+            Self::MalformedCommand { .. } => event::MALFORMED_COMMAND,
+            Self::InvalidCommand { .. } => event::INVALID_COMMAND,
+            Self::NoOpReceived => event::NO_OP_RECEIVED,
+            Self::ConfigurationFailed { .. } => event::CONFIGURATION_FAILED,
+            Self::SendFailed { .. } => event::SEND_FAILED,
+            Self::AllocationFailed { .. } => event::ALLOCATION_FAILED,
+            Self::NoBufferAvailable => event::NO_BUFFER_AVAILABLE,
+            Self::FrameDetectionSizeError { .. } => event::FRAME_DETECTION_SIZE_ERROR,
+            Self::BootloaderArmed { .. } => event::BOOTLOADER_ARMED,
+            Self::BootloaderKeyRejected { .. } => event::BOOTLOADER_KEY_REJECTED,
+            Self::BootloaderNotArmed => event::BOOTLOADER_NOT_ARMED,
+            Self::EnteringBootloader => event::ENTERING_BOOTLOADER,
+        }
+    }
+}
+
+/// The telemetry channels the stick keeps, with their values.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Telemetry {
+    /// Commands dispatched since boot.
+    CommandsDispatched(u32),
+    /// Frames waiting in the uplink queue.
+    UplinkQueueDepth(u32),
+    /// Bytes received over the radio.
+    BytesReceived(u64),
+    /// Bytes sent over the radio.
+    BytesSent(u64),
+    /// Sends the radio reported as failed.
+    SendFailures(u32),
+    /// RSSI of the last packet, in dBm.
+    LastRssi(i16),
+    /// SNR of the last packet, in dB.
+    LastSnr(i8),
+}
+
+fn tag(w: &mut Writer<'_>, descriptor: u16, id: u32, time: Time) {
+    w.u16(descriptor);
+    w.u32(id);
+    w.u16(0); // time base
+    w.u8(0); // time context
+    w.u32(time.seconds);
+    w.u32(time.useconds);
+}
+
+/// Writes the event as an F Prime packet into `out` and returns its length,
+/// or `None` if `out` is too small.
+pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> {
+    let mut w = Writer::new(out);
+    tag(&mut w, APID_EVENT, event.info().id, time);
+    match *event {
+        Event::OpCodeDispatched { opcode, port } => {
+            w.u32(opcode);
+            w.i32(port);
+        }
+        Event::OpCodeCompleted { opcode } | Event::InvalidCommand { opcode } => w.u32(opcode),
+        Event::OpCodeError { opcode, response } => {
+            w.u32(opcode);
+            w.u8(response as u8);
+        }
+        Event::MalformedCommand { status } => w.u8(status as u8),
+        Event::ConfigurationFailed { mode } => w.u8(mode as u8),
+        Event::SendFailed { status } => w.i32(status),
+        Event::AllocationFailed { size } | Event::FrameDetectionSizeError { size } => w.u64(size),
+        Event::BootloaderArmed { window_s } => w.u32(window_s),
+        Event::BootloaderKeyRejected { key, expected } => {
+            w.u32(key);
+            w.u32(expected);
+        }
+        Event::NoOpReceived
+        | Event::NoBufferAvailable
+        | Event::BootloaderNotArmed
+        | Event::EnteringBootloader => {}
+    }
+    w.finish()
+}
+
+/// Writes the channel value as an F Prime packet into `out` and returns its
+/// length, or `None` if `out` is too small.
+pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option<usize> {
+    let mut w = Writer::new(out);
+    let info = match *value {
+        Telemetry::CommandsDispatched(_) => channel::COMMANDS_DISPATCHED,
+        Telemetry::UplinkQueueDepth(_) => channel::BUFF_QUEUE_DEPTH,
+        Telemetry::BytesReceived(_) => channel::BYTES_RECEIVED,
+        Telemetry::BytesSent(_) => channel::BYTES_SENT,
+        Telemetry::SendFailures(_) => channel::SEND_FAILURES,
+        Telemetry::LastRssi(_) => channel::LAST_RSSI,
+        Telemetry::LastSnr(_) => channel::LAST_SNR,
+    };
+    tag(&mut w, APID_TELEMETRY, info.id, time);
+    match *value {
+        Telemetry::CommandsDispatched(v)
+        | Telemetry::UplinkQueueDepth(v)
+        | Telemetry::SendFailures(v) => {
+            w.u32(v);
+        }
+        Telemetry::BytesReceived(v) | Telemetry::BytesSent(v) => w.u64(v),
+        Telemetry::LastRssi(v) => w.i16(v),
+        Telemetry::LastSnr(v) => w.i8(v),
+    }
+    w.finish()
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)] // tests may panic
+mod tests {
+    use super::*;
+    use crate::Severity;
+
+    fn encoded(event: &Event) -> Vec<u8> {
+        let mut out = [0_u8; 64];
+        let len = encode_event(
+            event,
+            Time {
+                seconds: 3,
+                useconds: 7,
+            },
+            &mut out,
+        )
+        .unwrap();
+        out[..len].to_vec()
+    }
+
+    #[test]
+    fn an_event_packet_has_descriptor_id_time_and_arguments() {
+        assert_eq!(
+            encoded(&Event::OpCodeCompleted { opcode: 0x100_0000 }),
+            [
+                0, 2, // descriptor: log
+                1, 0, 0, 2, // id 0x1000002
+                0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 7, // time: base 0, context 0, 3 s, 7 us
+                1, 0, 0, 0, // opcode
+            ]
+        );
+    }
+
+    #[test]
+    fn a_response_code_is_one_byte() {
+        let bytes = encoded(&Event::OpCodeError {
+            opcode: 1,
+            response: CmdResponse::ValidationError,
+        });
+        assert_eq!(&bytes[17..], &[0, 0, 0, 1, 2]);
+    }
+
+    #[test]
+    fn a_size_argument_is_64_bits_as_the_dictionary_says() {
+        let bytes = encoded(&Event::FrameDetectionSizeError { size: 300 });
+        assert_eq!(&bytes[17..], &300_u64.to_be_bytes());
+    }
+
+    #[test]
+    fn a_telemetry_packet_has_descriptor_one_and_the_value() {
+        let mut out = [0_u8; 32];
+        let len = encode_telemetry(&Telemetry::LastRssi(-60), Time::default(), &mut out).unwrap();
+        assert_eq!(&out[..2], &[0, 1]);
+        assert_eq!(&out[2..6], &channel::LAST_RSSI.id.to_be_bytes());
+        assert_eq!(&out[len - 2..len], &(-60_i16).to_be_bytes());
+    }
+
+    #[test]
+    fn a_buffer_that_is_too_small_gives_none() {
+        let mut out = [0_u8; 10];
+        assert!(encode_event(&Event::NoOpReceived, Time::default(), &mut out).is_none());
+    }
+
+    #[test]
+    fn severities_match_the_dictionary() {
+        assert_eq!(event::OP_CODE_COMPLETED.severity, Severity::Command);
+        assert_eq!(
+            event::FRAME_DETECTION_SIZE_ERROR.severity,
+            Severity::WarningHi
+        );
+        assert_eq!(event::BOOTLOADER_KEY_REJECTED.severity, Severity::WarningLo);
+        assert_eq!(event::ENTERING_BOOTLOADER.severity, Severity::ActivityHi);
+    }
+
+    #[test]
+    fn ids_and_names_equal_the_ones_in_the_f_prime_dictionary() {
+        assert_eq!(
+            opcode_of("CdhCore.cmdDisp.CMD_NO_OP"),
+            crate::opcode::CMD_NO_OP
+        );
+        assert_eq!(event::OP_CODE_ERROR.name, "CdhCore.cmdDisp.OpCodeError");
+        assert_eq!(event::OP_CODE_ERROR.id, 0x100_0003);
+        assert_eq!(channel::LAST_SNR.name, "ReferenceDeployment.uhf.LastSnr");
+        assert_eq!(
+            channel::BUFF_QUEUE_DEPTH.name,
+            "ReferenceDeployment.uplinkComQueue.buffQueueDepth"
+        );
+    }
+
+    fn opcode_of(name: &str) -> u32 {
+        let json: serde_json::Value =
+            serde_json::from_str(include_str!("../dictionary.json")).unwrap();
+        let command = json["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap();
+        u32::try_from(command["opcode"].as_u64().unwrap()).unwrap()
+    }
+}
