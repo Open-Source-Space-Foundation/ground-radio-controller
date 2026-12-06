@@ -785,6 +785,10 @@ version = "0.0.0"
 [[package]]
 name = "grc-stick"
 version = "0.0.0"
+dependencies = [
+ "grc-ccsds",
+ "grc-fprime",
+]
 
 [[package]]
 name = "half"
