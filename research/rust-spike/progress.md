@@ -4,34 +4,57 @@ Where each step of `implementation-plan.md` stands, what was checked and how,
 and what is waiting on the bench. Updated as work lands; the numbers for the
 report are in `spike-report.md`.
 
-**State of the bench:** the Pi at `factory-2` asked for a Tailscale re-check
-partway through step 3, and no run on the sticks was possible after that. Every
-exit criterion that needs a stick is therefore **not yet checked**, and is
-listed below as pending. Everything that runs on the host is checked.
+**State of the bench:** reachable again. Steps 3 to 9 have been run on the v2
+with the v3 as peer; the numbers are below and in `spike-report.md`. Not yet
+done: the formal-verification and fuzzing items (Kani and `cargo-fuzz` are not
+installed here), the `no-panic` link check, and a CI run (nothing is pushed).
 
 ## Step status
 
 <!-- markdownlint-disable MD013 MD060 -->
 
-| Step | Host-side work | On the bench |
-| --- | --- | --- |
-| 0. Before any code | Done, see `architecture.md` section 16 | Baselines pass on `main` (done) |
-| 1. Prototypes | Done: `step1-findings.md` | P1 and P2 ran on the v2 (done) |
-| 2. Workspace and tooling | Done; `nix flake check` passes on aarch64-darwin | Linux CI not run yet (nothing pushed) |
-| 3. Board bring-up | Code written, clippy clean, image builds (86 KB flash) | **Pending**: version over RTT, panic and stack overflow reset, ports found by serial, `make flash1` of the Rust image |
-| 4. Control port core | Done: CRC, space packets, TM frames, commands, events, telemetry, dispatcher, 10 ms flush; the GDS's own decoders accept the packet layouts | **Pending**: conftest boot check, `test_command_round_trip_is_fast`, `test_downlinks_telemetry` |
-| 5. Data relay | Done: detector, frame pool, radio state machine, link framing, `Radio` trait, SX126x driver, fake | **Pending**: the data-link tests with the v3 as peer |
-| 6. Frequency change | Done: range check, reply ceiling, new one-board test written | **Pending** |
-| 7. Bootloader | Done: state machine, key derivation, reset ordering in `control_port.rs` | **Pending** |
-| 8. Full suite and rate | Nothing to do on the host | **Pending** |
-| 9. Measurements | `criterion` benches run; stack scan and session test updated | **Pending**: cycle counts (`bench-cycles`), stack headroom, `tracing` cost |
-| 10. Report | `spike-report.md` partly filled (size) | **Pending** |
+| Step | Result |
+| --- | --- |
+| 0. Before any code | Done, see `architecture.md` section 16 |
+| 1. Prototypes | Done: `step1-findings.md` |
+| 2. Workspace and tooling | Done; `nix flake check` passes on aarch64-darwin. CI not run (nothing pushed) |
+| 3. Board bring-up | **Passes on the bench**: version and a typed `tracing` event over RTT; both ports found by serial; a forced panic and a forced stack overflow each reset the chip and the host sees it re-enumerate; `make flash1` flashes the Rust image |
+| 4. Control port core | **Passes**: `test1` (17 tests) including `test_command_round_trip_is_fast` and `test_downlinks_telemetry` |
+| 5. Data relay | **Passes**: `test2-main` 12 of 12 with the v3 as peer, zero reboots |
+| 6. Frequency change | **Passes**: both frequency tests, and the new out-of-range `SET_FREQ` test |
+| 7. Bootloader | **Passes**: the bootloader tests in `test1`, including the reboot into BOOTSEL |
+| 8. Full suite and rate | **Passes**: `test2` 15 of 15 (the 3 long tests included), USB suspend test passes. Rate: SF7 613.2 and 607.4 B/s against Zephyr's 604.2 and 607.1; SF8 350.9 and 348.8 against 348.3 and 348.7 |
+| 9. Measurements | Cycle counts, stack headroom, flash and RAM, `tracing` cost and mutation results are in the report. Not done: the `bench-cycles` TX-to-TX gap, and `cargo-mutants` on the radio task beyond the state machine |
+| 10. Report | `spike-report.md` filled except the decision |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
+## Found on the bench
+
+1. **`SYSRESETREQ` does not re-enumerate USB on the RP2350.** It resets the
+   cores and leaves the USB pull-up on, so the host never sees the stick go. A
+   fault now triggers the watchdog, which resets the whole chip.
+2. **A stack overflow locks the core up** if the fault handler pushes onto the
+   overflowed stack. The hard fault entry is assembly: it clears `MSPLIM`,
+   moves SP to the top of the stack and only then calls Rust.
+3. **The GDS needs an idle packet, not 0x44 fill.** Its reassembler reads
+   the bytes after the last packet as a packet header. Frames end in an idle
+   space packet (APID 0x7FF), as the Zephyr stick's do, and packets that would
+   leave a 1 to 6 byte gap are refused.
+4. **Telemetry must arrive after the command.** The test API only counts
+   channels that arrive after a search starts, so changed channels go out at
+   most once a second, as today. The "on change, same frame" design (section 4.2
+   of the architecture) was wrong for this suite.
+5. **A frame with no free buffer is dropped**, as Zephyr does. The Q4 idea of
+   stopping the USB read and retrying breaks
+   `test_link_recovers_after_frame_buffer_exhaustion`.
+6. **The bench's v3 was on SF7 after my comparison run**, which made every link
+   test fail until I flashed the CI image back. Not a port bug, but a trap: the
+   spreading factor of both sticks must match.
+
 ## What is verified on the host
 
-- `cargo test`: 119 tests across the crates, all passing. `cargo clippy`
+- `cargo test`: 120 tests across the crates, all passing. `cargo clippy`
   with `-Dwarnings` passes on every crate, including the lints that forbid
   `unwrap`, indexing and unchecked arithmetic in the portable crates.
 - `cargo-mutants` on the four portable and driver crates: 325 mutants, 241
@@ -70,17 +93,14 @@ Each is a decision made while writing the code. Say if one should go back.
 4. **The stack limit is set in `main`, not before RAM init.** `embassy-rp`
    already owns cortex-m-rt's `__pre_init` hook, so `MSPLIM` is written first
    thing in `main`.
-5. **TM frames carry no idle packet.** The GDS discards the 0x44 fill byte by
-   byte (it is not a version 0 header), as it does today, so a frame is its
-   packets, fill and CRC.
+5. **TM frames end in an idle space packet**, as the Zephyr stick's do (found
+   on the bench, see above).
 6. **Uplink buffer accounting.** A frame holds its pool buffer until its send
    finishes, so the 17 buffers are 16 queued and one in flight, as the tests
    expect.
-7. **Spreading factor is a build setting** (`GRC_SF=7` or `8`), per ADR 0007.
-   The bench's v3 and the CI images run SF8, so bench runs need `GRC_SF=8`.
-
-## Needed from you
-
-Re-authenticate the Tailscale SSH check for `ngay@factory-2` (the link in the
-last SSH error). With the bench back, the order is: flash the fault-test images
-(step 3), the plain image (steps 3 and 4), then `make bft1`.
+7. **Spreading factor is a build setting** (`GRC_SF=7` or `8`), per ADR 0007,
+   with the flake packages `firmware-v2` (SF7) and `firmware-v2-sf8`. The CI
+   images and the bench's v3 run SF8; the local builds run SF7.
+8. **Telemetry goes out once a second, a frame with no buffer is dropped.** Both
+   differ from the architecture (sections 4.2 and Q4) and match today's
+   firmware, which the tests pin.

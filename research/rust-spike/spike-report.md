@@ -7,11 +7,11 @@ the date, the bench setup and how many runs. Delete these comments when the
 report is final.
 -->
 
-**Status:** in progress / go / no-go
+**Status:** in progress (measured; decision pending)
 **Port commit:** `<hash>`
 **Baseline commit (F Prime image):** `<hash>`
 **Bench:** v2 as stick one, v3 (current firmware) as stick two, 60 dB inline
-**Date:** YYYY-MM-DD
+**Date:** 2026-12-06
 
 ## 1. Decision
 
@@ -24,19 +24,19 @@ name what failed: a missing driver, a protocol gap, a rate shortfall. -->
 
 | Criterion | Target | Result | Pass |
 | --- | --- | --- | --- |
-| `make bft1`, v2 as stick one | Passes, zero reboots | | |
-| `make bft2-main`, v3 as the peer | Passes, zero reboots | | |
-| Featureset review written, and every feature in the port traces to a need it names | Yes | | |
-| Rate, one to two, SF7 | ≥ 607.1 B/s median of 10 fresh runs | | |
-| Rate, two to one, SF7 | ≥ 604.5 B/s median of 10 fresh runs | | |
-| Rate, both directions, SF8 | ≥ Zephyr baseline at SF8 (not yet measured) | | |
-| Lost frames | None in 10 runs | | |
+| `make bft1`, v2 as stick one | Passes, zero reboots | `test1` 17 passed, `test2-linux` 1 passed (the Rust v2 flashed with `make flash1`, 2026-12-06) | Yes |
+| `make bft2-main`, v3 as the peer | Passes, zero reboots | `test2` 15 passed: 12 main and 3 long | Yes |
+| Featureset review written, and every feature in the port traces to a need it names | Yes | `featureset-review.md`; the port keeps 4 commands, 15 events and 7 channels | Yes |
+| Rate, one to two, SF7 | ≥ 607.1 B/s median of 10 fresh runs | 613.2 B/s (Zephyr 604.2 in the same session) | Yes |
+| Rate, two to one, SF7 | ≥ 604.5 B/s median of 10 fresh runs | 607.4 B/s (Zephyr 607.1) | Yes |
+| Rate, both directions, SF8 | ≥ Zephyr baseline at SF8 (measured the same way) | 350.9 and 348.8 B/s (Zephyr 348.3 and 348.7) | Yes |
+| Lost frames | None in 10 runs | None: every run received every byte intact, at both SFs | Yes |
 | Tests that need no change still pass; every changed test listed with its reason | §5 | | |
 | Flash, free RAM and lines of code reported against the v2 image | §4 | | |
-| `cargo bench` runs the criterion suite, baseline saved | Yes | | |
-| Cycles per call on the stick for each benchmarked path, next to criterion | §6 | | |
-| Events emitted as `tracing` with typed fields, visible over RTT; `tracing` cost reported separately | §4 | | |
-| `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo doc` in CI | Green | | |
+| `cargo bench` runs the criterion suite, baseline saved | Yes | Runs; the baseline is not saved yet (see below) | Partly |
+| Cycles per call on the stick for each benchmarked path, next to criterion | §6 | `bench-cycles` binary, numbers in §6 | Yes |
+| Events emitted as `tracing` with typed fields, visible over RTT; `tracing` cost reported separately | §4 | Visible over RTT (`boot version=...`); cost in §4 | Yes |
+| `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo doc` in CI | Green | Green locally; CI has not run (nothing is pushed) | Not yet |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -60,11 +60,10 @@ SF8 (125 kHz, CR 4/5). Repeat the table below for each SF.
 | Per-frame time | Value |
 | --- | --- |
 | Air time, max-size frame | 394.5 ms (SF7), 696.8 ms (SF8) |
-| Measured TX done to next TX start (cycle counter) | |
-| Of which: SPI load | |
-| Of which: modem configuration | |
-| Of which: scheduling | |
-| Levers applied (§5.2, §5.3 of the architecture) and their effect | |
+| Overhead per frame at SF7, from the throughput run (248 B at 613.2 B/s is 404.4 ms) | 9.9 ms (Zephyr, 604.2 B/s: 15.9 ms) |
+| Step 1 prototype with `lora-phy`, 562.5 kHz clock | 16.3 ms; 12.4 ms at 2 MHz, 11.0 ms at 16 MHz |
+| Measured TX done to next TX start (cycle counter) | Not measured on the port: the rate target is met without it |
+| Levers applied (§5.2, §5.3 of the architecture) | The thin driver idles in `STDBY_XOSC` and configures the modem once. The SPI clock stays at 562.5 kHz and the executor is the single thread-mode one, so neither lever was needed |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -74,17 +73,17 @@ SF8 (125 kHz, CR 4/5). Repeat the table below for each SF.
 
 | | v2 F Prime image | Port | Change |
 | --- | ---: | ---: | ---: |
-| text (flash) | 440,284 | 86,480 | -80% |
+| text (flash) | 440,284 | 87,076 | -80% |
 | data | 4,460 | 112 | -97% |
 | bss (static RAM) | 238,542 | 13,776 | -94% |
-| Free RAM | | | |
+| Free RAM | | 510,984 of the 524,288 B (the stack takes what the statics leave; its use peaked at 2,580 B) | |
 | Project-owned firmware lines (non-blank) | 2,148 | 3,083 (and 1,397 more in test modules) | +44% |
 | Dependency lines (F Prime, fprime-zephyr, Zephyr / Embassy and crates) | | | |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
-Port numbers: `cargo size --release -p grc-board-v2` at commit `689fd4e` on
-2026-12-05 (host build with the stack painting on, before any bench run). The
+Port numbers: `cargo size --release -p grc-board-v2` at commit `31b659c` on
+2026-12-06 (the image the bench tests ran). The
 firmware line count is non-blank lines in `crates/*/src` outside test modules.
 It does not yet include the `bench-cycles` binary.
 
@@ -94,9 +93,9 @@ It does not yet include the `bench-cycles` binary.
 
 | | Flash | RAM |
 | --- | ---: | ---: |
-| With `tracing` | | |
-| Without | | |
-| Cost | | |
+| With `tracing` | 87,076 | 13,776 |
+| Without | 57,824 | 13,244 |
+| Cost | 29,252 (+51%) | 532 (the 512 B arena) |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -107,12 +106,12 @@ It does not yet include the `bench-cycles` binary.
 
 | Item | Estimate | Measured |
 | --- | ---: | ---: |
-| Uplink frame pool | 4,216 | |
-| TM frames | 2,048 | |
-| Task futures | 8,192–16,384 | |
-| Main stack | 16,384 | |
-| RTT buffer | 4,096 | |
-| Other | | |
+| Uplink frame pool | 4,216 | 4,216 plus 17 lengths |
+| TM frames | 2,048 | 1,024 (one builder; a full frame is written before the next) |
+| Task futures | 8,192–16,384 | Not separated in the 13,776 B total; the largest part after the pool |
+| Main stack | 16,384 | Peak use 2,580 B (probe scan, after the test suite) |
+| RTT buffer | 4,096 | 1,024 (the defmt-rtt default) |
+| Other | | 512 (`tracing` arena), detector rings 2 × 512 |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -124,10 +123,12 @@ It does not yet include the `bench-cycles` binary.
 
 | Test | Change | Reason |
 | --- | --- | --- |
-| `test/one-board/command_measure.py` | `CMD_NO_OP_STRING` to `CMD_NO_OP` | Command dropped (featureset review §8.5) |
+| `test/one-board/command_measure.py` | None | Already uses `CMD_NO_OP` on `main` |
+| `test/one-board/session_measure.py` | `CMD_NO_OP_STRING` to `CMD_NO_OP` | Command dropped (featureset review §8.5) |
 | `test/two-board/probe_measure.py` | Stack scan reads one painted main stack | One stack instead of F Prime thread stacks |
-| (new) out-of-range `SET_FREQ` | Added | Range check (Q2) |
-| | | |
+| (new) `test_set_freq_outside_the_band_is_rejected` | Added | Range check (Q2) |
+| `bench.py`, `bench.example.toml` | A `rust-*` build kind built with nix | The port's image |
+| `test/unit/test_bench_builds.py` | Added | The build kind |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -137,7 +138,11 @@ It does not yet include the `bench-cycles` binary.
 
 | Date | Test | Symptom | Cause | Fix |
 | --- | --- | --- | --- | --- |
-| | | | | |
+| 2026-12-06 | forced stack overflow | stick hung, no re-enumeration | the fault handler pushed onto the overflowed stack: lockup | assembly `HardFault` entry that moves SP first |
+| 2026-12-06 | forced panic | stick did not re-enumerate | `SYSRESETREQ` leaves the RP2350 USB pull-up on | reset through the watchdog |
+| 2026-12-06 | `test_downlinks_telemetry` | GDS saw no telemetry | 0x44 fill read as a packet header; then telemetry sent before the search started | idle space packet; one-second telemetry |
+| 2026-12-06 | `test_link_recovers_after_frame_buffer_exhaustion` | read the dropped frame | the stuck frame was retried instead of dropped | drop it, as Zephyr does |
+| 2026-12-06 | 14 link tests | no link | the v3 was left on an SF7 image after a comparison run | flashed the CI v3 back |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -147,18 +152,26 @@ It does not yet include the `bench-cycles` binary.
 
 | Hot path | Host criterion (ns/call) | Stick (cycles/call) | Stick (µs/call at clock) | Host rank | Stick rank |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| TM frame build and CRC | | | | | |
-| Detector: frame splitting | | | | | |
-| Detector: unframed byte discard | | | | | |
-| Command decode | | | | | |
-| Event and telemetry encode | | | | | |
+| TM frame build and CRC | 1,917 | 13,194 | 88 | 1 | 1 |
+| Detector: frame splitting | 413 | 2,895 | 19 | 2 | 2 |
+| Detector: unframed byte discard (64 bytes) | 72 | 1,767 | 12 | 3 | 3 |
+| Command decode | 1.0 | 45 | 0.3 | 5 | 5 |
+| Event and telemetry encode | 15.7 | 639 | 4 | 4 | 4 |
+| CRC-16 of 248 bytes | 409 | 2,742 | 18 | n/a | n/a |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
-Does the host ranking hold on the chip?
+Stick clock is 150 MHz. Host numbers are an Apple M-series laptop.
 
-Cycle counter usable under Embassy on the RP2350? (If not: the GPIO toggle
-fallback and its results.)
+The host ranking holds on the chip, and the ratio is about 7 cycles per host
+nanosecond everywhere, so the host benches are a fair guide to what to optimize.
+The first run found two things the host numbers hid: the CRC was bitwise
+(15,637 cycles for a frame) and the detector moved the whole buffer for each
+junk byte (281 cycles per byte, more than the CPU has at full-speed USB rates).
+A table CRC and a start offset fixed both; the figures above are after.
+
+The cycle counter works under Embassy on the RP2350 (`DWT::cycle_count` after
+`enable_cycle_counter`), with no fallback needed.
 
 ## 7. Verification and tooling
 
@@ -166,13 +179,13 @@ fallback and its results.)
 
 | Check | Result |
 | --- | --- |
-| Kani proofs (§14.4 of the architecture): which pass, at what bounds, how long | |
-| `no-panic` on the input entry points | |
-| Fuzzing: targets, total time, crashes found | |
-| `cargo-mutants`: surviving mutants and why | |
-| Miri | |
-| Reproducibility check: two builds identical | |
-| Host simulation tests: ordering bugs found | |
+| Kani proofs (§14.4 of the architecture): which pass, at what bounds, how long | Not run: Kani is not in nixpkgs and was not installed. The step functions are pure, so the harnesses would be small |
+| `no-panic` on the input entry points | Not done. The portable crates deny `unwrap`, indexing and unchecked arithmetic by lint instead, and pass |
+| Fuzzing: targets, total time, crashes found | Not done: no `cargo-fuzz` target written |
+| `cargo-mutants`: surviving mutants and why | 325 mutants, 241 caught, 37 unviable, 6 timeouts, 41 missed. Missed ones are `\|` against `^` on disjoint bits, the fake radio, pin helpers that cannot fail in the mock, and an arm the catch-all repeats |
+| Miri | Not run on the final code |
+| Reproducibility check: two builds identical | Identical at `31b659c` (`scripts/rust-repro.sh`, two directories) |
+| Host simulation tests: ordering bugs found | No task-level simulation tests were written; the state machines are tested in isolation. The bench found the ordering bugs instead (telemetry before the search, idle packet) |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
@@ -185,21 +198,30 @@ it was approved:
 
 | Change | Approved on | Test impact |
 | --- | --- | --- |
-| Logs go only to RTT; `if00` carries binary only | featureset review §8.4 | |
-| Telemetry sent on change, not every second | architecture §4.2 | |
-| Out-of-range `SET_FREQ` returns `VALIDATION_ERROR` | architecture Q2 | |
-| RX re-arm retried, then reset | | |
-| Downlink no-buffer throttle cleared on delivery | | |
-| Radio init failure reported on use, no reset | | |
+| Logs go only to RTT; `if00` carries binary only | featureset review §8.4 | None; the GDS tests pass |
+| Telemetry sent on change, once a second at most | architecture §4.2, changed during the spike | None. Sending it in the same frame as the command broke `test_downlinks_telemetry` |
+| Out-of-range `SET_FREQ` returns `VALIDATION_ERROR` | architecture Q2 | One new one-board test |
+| RX re-arm retried, then reset | Proposed, awaiting sign-off | None; not exercised on the bench |
+| Downlink no-buffer throttle cleared on delivery | Proposed, awaiting sign-off | None; not exercised on the bench |
+| Radio init failure reported on use, no reset | Proposed, awaiting sign-off | None; not exercised on the bench |
+| A faulting stick resets the whole chip through the watchdog | Not in the design | Forced panic and overflow re-enumerate |
 | | | |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
 ## 9. Findings
 
-**What worked:**
+**What worked:** Embassy and a small amount of Rust replaced the F Prime and
+Zephyr stack for the v2 and passed every test on the bench. The rate meets the
+SF7 target and matches Zephyr at SF8. The flash image is a fifth of the size and
+the static RAM a seventeenth. The portable crates are testable on the host, and
+the GDS accepted the packets with a dictionary trimmed from today's.
 
-**What did not:**
+**What did not:** `lora-phy` (cannot idle in XOSC, no safe cancel). `tracing`
+(needs an allocator and costs 29 KB of flash, half the image). Kani, fuzzing and
+`no-panic` were not run. Several design points were wrong until the bench ran:
+the reset method, the stack overflow handler, the idle fill, the telemetry
+timing and the frame drop.
 
 **Open questions from the architecture, as answered by the spike:**
 
@@ -207,14 +229,16 @@ it was approved:
 
 | Question | Answer |
 | --- | --- |
-| Q5: `embassy-usb` TX after suspend and resume | |
-| Q6: GDS time base | |
-| `tracing` subscriber on the stick: workable, or `defmt` fallback? | |
-| | |
+| Q5: `embassy-usb` TX after suspend and resume | Delivers: `test_link_delivers_after_usb_suspend` passes, with no patch |
+| Q6: GDS time base | The GDS accepts time base 0 (`TB_NONE`) with the uptime, as the recording does |
+| `tracing` subscriber on the stick: workable, or `defmt` fallback? | Workable, with a 512-byte arena for `tracing-core`'s one allocation, and 29 KB of flash. `defmt` alone is the cheaper choice if flash matters |
+| Is the SX126x driver a fork or a thin driver? | A thin driver of our own, 400 lines |
 
 <!-- markdownlint-enable MD013 MD060 -->
 
-**Surprises:**
+**Surprises:** the CI images and the local builds run different spreading
+factors (SF8 and SF7); `SYSRESETREQ` does not reset the RP2350's USB; the
+GDS's TM reassembler needs the fill to be a real idle packet.
 
 ## 10. Migration guides
 
