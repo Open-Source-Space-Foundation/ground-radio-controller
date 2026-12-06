@@ -4,7 +4,6 @@
 //! reset brings the USB ports back (architecture sections 6.3 and 14.3).
 
 use core::panic::PanicInfo;
-use cortex_m_rt::exception;
 
 /// Start of RAM. `flip-link` puts the stack at the bottom, so this is the
 /// lowest address the stack may reach.
@@ -26,18 +25,53 @@ pub(crate) fn set_stack_limit() {
     }
 }
 
+/// Resets the whole chip, USB controller included, so the host sees the stick
+/// leave and come back. `SYSRESETREQ` resets only the cores on the RP2350 and
+/// leaves the USB pull-up on, so the host would never notice.
+pub(crate) fn reset() -> ! {
+    // SAFETY: the stick is about to reset, so nothing else uses the watchdog
+    // afterwards, and the panic and fault paths never return to code that does.
+    let watchdog = unsafe { embassy_rp::peripherals::WATCHDOG::steal() };
+    embassy_rp::watchdog::Watchdog::new(watchdog).trigger_reset();
+    loop {
+        cortex_m::asm::wfe();
+    }
+}
+
 /// Logs the panic over RTT, then resets. It does not wait for USB.
 #[panic_handler]
 fn panic(info: &PanicInfo<'_>) -> ! {
     defmt::error!("panic: {}", defmt::Display2Format(info));
-    cortex_m::peripheral::SCB::sys_reset()
+    reset()
+}
+
+// The hard fault entry, in assembly. A stack overflow leaves SP at the stack
+// limit, so any push in a Rust prologue would fault again and lock the core up.
+// The entry clears the limit, moves SP to the top of the stack (the contents of
+// the old stack no longer matter: the stick is about to reset) and only then
+// calls Rust. It is the vector table's `HardFault` entry itself.
+/// The hard fault vector.
+///
+/// # Safety
+///
+/// Only the core calls it, as the hard fault exception.
+#[unsafe(export_name = "HardFault")]
+#[unsafe(naked)]
+unsafe extern "C" fn hard_fault() -> ! {
+    core::arch::naked_asm!(
+        "movs r0, #0",
+        "msr MSPLIM, r0",
+        "ldr r0, =_stack_start",
+        "mov sp, r0",
+        "b {handler}",
+        handler = sym hard_fault_reset,
+    )
 }
 
 /// Any hard fault, including a stack overflow, resets the stick.
-#[exception]
-unsafe fn HardFault(_frame: &cortex_m_rt::ExceptionFrame) -> ! {
+extern "C" fn hard_fault_reset() -> ! {
     defmt::error!("hard fault");
-    cortex_m::peripheral::SCB::sys_reset()
+    reset()
 }
 
 /// Recurses until the stack limit trips. For the `fault-test-overflow`
