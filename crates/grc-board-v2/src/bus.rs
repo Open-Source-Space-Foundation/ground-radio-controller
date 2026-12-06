@@ -37,10 +37,6 @@ pub(crate) static UPLINK: Channel<Raw, Handle, UPLINK_QUEUE_DEPTH> = Channel::ne
 /// Frame buffers for the uplink: 16 queued and one in flight.
 pub(crate) static POOL: Mutex<Raw, RefCell<FramePool>> = Mutex::new(RefCell::new(FramePool::new()));
 
-/// Raised when a buffer goes back to the pool, so the data port can retry a
-/// frame that found none.
-pub(crate) static BUFFER_FREED: Signal<Raw, ()> = Signal::new();
-
 /// Events and telemetry for the control port.
 pub(crate) static REPORTS: Channel<Raw, Report, REPORTS_DEPTH> = Channel::new();
 

@@ -1,7 +1,7 @@
 //! The data port (`if02`): TC frames from the host go to the radio, and what
 //! the radio receives goes back.
 
-use crate::bus::{BUFFER_FREED, DELIVERED, DOWNLINK, POOL, UPLINK, report};
+use crate::bus::{DELIVERED, DOWNLINK, POOL, UPLINK, report};
 use embassy_rp::peripherals::USB;
 use embassy_rp::usb::Driver;
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
@@ -13,10 +13,9 @@ const PACKET: usize = 64;
 
 /// Finds TC frames in what the host writes and queues them for the radio.
 ///
-/// The frame pool holds 17 frames. When the 18th arrives it raises
-/// `NoBufferAvailable` once and leaves the frame in the detector. The task
-/// then stops reading the endpoint, so the host sees USB backpressure, until
-/// a buffer goes back to the pool.
+/// The frame pool holds 17 frames. A frame that finds none is dropped and
+/// raises `NoBufferAvailable`, as today's firmware does
+/// (`test_link_recovers_after_frame_buffer_exhaustion` expects the drop).
 #[embassy_executor::task]
 pub(crate) async fn receive(mut port: Receiver<'static, Driver<'static, USB>>) -> ! {
     let mut detector = TcFrameDetector::new();
@@ -35,7 +34,6 @@ pub(crate) async fn receive(mut port: Receiver<'static, Driver<'static, USB>>) -
 }
 
 async fn drain(detector: &mut TcFrameDetector) {
-    let mut reported_stall = false;
     loop {
         match detector.step() {
             Step::NeedMore => return,
@@ -47,16 +45,12 @@ async fn drain(detector: &mut TcFrameDetector) {
                 match stored {
                     Some(handle) => {
                         detector.consume(len);
-                        reported_stall = false;
                         // The pool has 17 buffers and the channel holds 16, so this has room.
                         UPLINK.send(handle).await;
                     }
                     None => {
-                        if !reported_stall {
-                            report(Report::Event(Event::NoBufferAvailable));
-                            reported_stall = true;
-                        }
-                        BUFFER_FREED.wait().await;
+                        detector.consume(len);
+                        report(Report::Event(Event::NoBufferAvailable));
                     }
                 }
             }

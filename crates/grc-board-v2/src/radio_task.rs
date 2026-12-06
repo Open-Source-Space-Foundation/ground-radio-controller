@@ -3,8 +3,8 @@
 //! real events and carries out the action it returns.
 
 use crate::bus::{
-    BUFFER_FREED, DELIVERED, DOWNLINK, POOL, Packet, RADIO_COMMAND, RADIO_REPLY, RadioCommand,
-    UPLINK, now_ms, report,
+    DELIVERED, DOWNLINK, POOL, Packet, RADIO_COMMAND, RADIO_REPLY, RadioCommand, UPLINK, now_ms,
+    report,
 };
 use embassy_futures::select::{Either4, select4};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
@@ -116,7 +116,6 @@ async fn uplink<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
                 None => None,
             };
             POOL.lock(|pool| pool.borrow_mut().release(handle));
-            BUFFER_FREED.signal(());
             match sent {
                 Some(len) => {
                     machine.step(Input::TxDone, now_ms());
@@ -140,7 +139,6 @@ async fn uplink<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
         }
         Action::DropFrame => {
             POOL.lock(|pool| pool.borrow_mut().release(handle));
-            BUFFER_FREED.signal(());
             stats.send_failures = stats.send_failures.saturating_add(1);
             report(Report::Telemetry(Telemetry::SendFailures(
                 stats.send_failures,
@@ -154,7 +152,6 @@ async fn uplink<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
         _ => {
             // The machine takes an uplink frame in every state it can be in here.
             POOL.lock(|pool| pool.borrow_mut().release(handle));
-            BUFFER_FREED.signal(());
         }
     }
 }
