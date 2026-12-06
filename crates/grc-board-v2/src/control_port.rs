@@ -1,0 +1,152 @@
+//! The control port (`if00`): the GDS's commands in, TM frames out.
+
+use crate::bus::{BOOTSEL, RADIO_COMMAND, RADIO_REPLY, REPORTS, RadioCommand, now_ms, report};
+use embassy_futures::select::{Either3, select3};
+use embassy_rp::peripherals::USB;
+use embassy_rp::usb::Driver;
+use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_usb::class::cdc_acm::{Receiver, Sender};
+use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
+use grc_fprime::{Command, decode_command};
+use grc_stick::config::{RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS, V2_FREQUENCY_RANGE_HZ};
+use grc_stick::control::{Control, Effect, Report};
+use grc_stick::downlink::Downlink;
+
+const PACKET: usize = 64;
+
+/// The SCID in a TC frame's first two header bytes.
+fn scid_of(frame: &[u8]) -> Option<u16> {
+    let [a, b, ..] = frame else { return None };
+    Some(u16::from_be_bytes([*a, *b]) & 0x03FF)
+}
+
+/// Reads GDS commands and runs them.
+#[embassy_executor::task]
+pub(crate) async fn receive(mut port: Receiver<'static, Driver<'static, USB>>, key: u32) -> ! {
+    let mut detector = TcFrameDetector::new();
+    let mut control = Control::new(key, V2_FREQUENCY_RANGE_HZ);
+    let mut chunk = [0_u8; PACKET];
+    loop {
+        port.wait_connection().await;
+        while let Ok(len) = port.read_packet(&mut chunk).await {
+            let Some(bytes) = chunk.get(..len) else {
+                continue;
+            };
+            let mut rest = bytes;
+            while !rest.is_empty() {
+                let taken = detector.feed(rest);
+                rest = rest.get(taken..).unwrap_or(&[]);
+                run_frames(&mut detector, &mut control).await;
+            }
+        }
+    }
+}
+
+async fn run_frames(detector: &mut TcFrameDetector, control: &mut Control) {
+    loop {
+        match detector.step() {
+            Step::NeedMore => return,
+            Step::Oversize(_) => {}
+            Step::Frame(len) => {
+                // Only frames for this spacecraft are commands; others are dropped.
+                let command = {
+                    let frame = detector.frame(len);
+                    (scid_of(frame) == Some(SCID))
+                        .then(|| {
+                            tc_frame_payload(frame)
+                                .and_then(parse_tc_packet)
+                                .map(|p| decode_command(p.data))
+                        })
+                        .flatten()
+                };
+                detector.consume(len);
+                if let Some(decoded) = command {
+                    dispatch(control, decoded).await;
+                }
+            }
+        }
+    }
+}
+
+async fn dispatch(control: &mut Control, decoded: Result<Command, grc_fprime::Rejection>) {
+    let effect = control.handle(decoded, now_ms(), &mut report);
+    match effect {
+        Effect::None => {}
+        Effect::SetFreq { freq_hz } => {
+            RADIO_REPLY.reset();
+            RADIO_COMMAND
+                .send(RadioCommand::SetFrequency(freq_hz))
+                .await;
+            let retuned = matches!(
+                with_timeout(Duration::from_millis(SET_FREQ_REPLY_MS), RADIO_REPLY.wait()).await,
+                Ok(true)
+            );
+            control.set_freq_done(retuned, &mut report);
+        }
+        Effect::EnterBootsel => BOOTSEL.signal(()),
+    }
+}
+
+async fn write_frame(
+    port: &mut Sender<'static, Driver<'static, USB>>,
+    frame: &[u8; TM_FRAME_LEN],
+) -> bool {
+    for chunk in frame.chunks(PACKET) {
+        if port.write_packet(chunk).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Packs reports into TM frames and writes them out. Also the one place that
+/// reboots into BOOTSEL, after the frame carrying `EnteringBootloader` is out.
+#[embassy_executor::task]
+pub(crate) async fn transmit(mut port: Sender<'static, Driver<'static, USB>>) -> ! {
+    let mut downlink = Downlink::new();
+    let boot = Instant::now();
+    let now = || Instant::now().duration_since(boot).as_millis();
+    port.wait_connection().await;
+    loop {
+        let deadline = downlink
+            .deadline_ms()
+            .map_or(Instant::MAX, |ms| boot + Duration::from_millis(ms));
+        match select3(REPORTS.receive(), Timer::at(deadline), BOOTSEL.wait()).await {
+            Either3::First(Report::Event(event)) => {
+                if downlink.record_event(&event, now()).is_err() {
+                    if let Some(frame) = downlink.take_frame(now()) {
+                        // The host is gone or not reading: the frame is dropped, never half-sent twice.
+                        let _dropped = write_frame(&mut port, frame).await;
+                    }
+                    // The frame is empty now, so this fits.
+                    let _retry = downlink.record_event(&event, now());
+                }
+            }
+            Either3::First(Report::Telemetry(value)) => downlink.record_telemetry(value, now()),
+            Either3::Second(()) => {
+                if let Some(frame) = downlink.take_frame(now()) {
+                    // The host is gone or not reading: the frame is dropped, never half-sent twice.
+                    let _dropped = write_frame(&mut port, frame).await;
+                }
+            }
+            Either3::Third(()) => {
+                // Drain what is queued so `EnteringBootloader` is in the frame.
+                while let Ok(Report::Event(event)) = REPORTS.try_receive() {
+                    // A frame this full is sent as it is: the reset must not wait.
+                    let _full: Result<(), grc_stick::downlink::Full> =
+                        downlink.record_event(&event, now());
+                }
+                let flush = async {
+                    if let Some(frame) = downlink.take_frame(now()) {
+                        // The host is gone or not reading: the frame is dropped, never half-sent twice.
+                        let _dropped = write_frame(&mut port, frame).await;
+                    }
+                };
+                // An unread port must not block the reset the operator asked for.
+                let _timed_out =
+                    with_timeout(Duration::from_millis(RESET_FLUSH_DEADLINE_MS), flush).await;
+                embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+            }
+        }
+    }
+}

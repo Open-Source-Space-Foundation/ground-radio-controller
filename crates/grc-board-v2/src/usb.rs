@@ -52,10 +52,16 @@ impl Handler for Events {
     }
 }
 
-type Port = CdcAcmClass<'static, Driver<'static, USB>>;
+/// A CDC ACM port on the USB driver.
+pub(crate) type Port = CdcAcmClass<'static, Driver<'static, USB>>;
 
-/// Starts USB and spawns one task per port.
-pub(crate) fn start(spawner: Spawner, usb: Peri<'static, USB>, serial: &'static str) {
+/// Starts USB and returns the control and data ports. The stick enumerates as
+/// soon as the device task runs, before the radio starts.
+pub(crate) fn start(
+    spawner: Spawner,
+    usb: Peri<'static, USB>,
+    serial: &'static str,
+) -> (Port, Port) {
     static CONFIG: StaticCell<[u8; 256]> = StaticCell::new();
     static BOS: StaticCell<[u8; 64]> = StaticCell::new();
     static MSOS: StaticCell<[u8; 64]> = StaticCell::new();
@@ -89,26 +95,13 @@ pub(crate) fn start(spawner: Spawner, usb: Peri<'static, USB>, serial: &'static 
     let ctrl = CdcAcmClass::new(&mut builder, CTRL_STATE.init(State::new()), PACKET);
     let data = CdcAcmClass::new(&mut builder, DATA_STATE.init(State::new()), PACKET);
     let device = builder.build();
-
     spawner.spawn(unwrap!(run(device)));
-    spawner.spawn(unwrap!(drain(ctrl)));
-    spawner.spawn(unwrap!(drain(data)));
+    (ctrl, data)
 }
 
 #[embassy_executor::task]
 async fn run(mut device: embassy_usb::UsbDevice<'static, Driver<'static, USB>>) -> ! {
     device.run().await
-}
-
-/// Reads and drops what the host writes. The control and data tasks replace
-/// this in the steps after bring-up.
-#[embassy_executor::task(pool_size = 2)]
-async fn drain(mut port: Port) -> ! {
-    let mut buf = [0_u8; PACKET as usize];
-    loop {
-        port.wait_connection().await;
-        while port.read_packet(&mut buf).await.is_ok() {}
-    }
 }
 
 #[cfg(test)]

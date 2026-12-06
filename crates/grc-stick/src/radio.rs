@@ -49,6 +49,8 @@ pub enum Input {
     RxStartFailed,
     /// The boot-time radio setup gave up.
     InitFailed,
+    /// A retune failed, so RX is not running: retry the start.
+    RetuneFailed,
 }
 
 /// What the task does next.
@@ -128,6 +130,12 @@ impl Machine {
                 Action::Retune(freq_hz)
             }
             (State::Listening, Input::Packet) => Action::Deliver,
+            (State::Listening | State::ReArmWait { .. }, Input::RetuneFailed) => {
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::None
+            }
 
             (State::Sending, Input::TxDone) => {
                 self.state = State::ReArmWait {
@@ -276,6 +284,13 @@ mod tests {
             machine.step(Input::RxStarted, round * 100 + 50);
         }
         assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_retune_leaves_the_re_arm_to_the_retry_loop() {
+        let mut machine = Machine::new();
+        assert_eq!(machine.step(Input::RetuneFailed, 10), Action::None);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 15 });
     }
 
     #[test]
