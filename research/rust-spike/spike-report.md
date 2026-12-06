@@ -74,14 +74,19 @@ SF8 (125 kHz, CR 4/5). Repeat the table below for each SF.
 
 | | v2 F Prime image | Port | Change |
 | --- | ---: | ---: | ---: |
-| text (flash) | 440,284 | | |
-| data | 4,460 | | |
-| bss (static RAM) | 238,542 | | |
+| text (flash) | 440,284 | 86,480 | -80% |
+| data | 4,460 | 112 | -97% |
+| bss (static RAM) | 238,542 | 13,776 | -94% |
 | Free RAM | | | |
-| Project-owned firmware lines (non-blank) | 2,148 | | |
+| Project-owned firmware lines (non-blank) | 2,148 | 3,083 (and 1,397 more in test modules) | +44% |
 | Dependency lines (F Prime, fprime-zephyr, Zephyr / Embassy and crates) | | | |
 
 <!-- markdownlint-enable MD013 MD060 -->
+
+Port numbers: `cargo size --release -p grc-board-v2` at commit `689fd4e` on
+2026-12-05 (host build with the stack painting on, before any bench run). The
+firmware line count is non-blank lines in `crates/*/src` outside test modules.
+It does not yet include the `bench-cycles` binary.
 
 **`tracing` layer cost** (built with and without the `tracing` feature):
 

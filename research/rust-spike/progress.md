@@ -31,9 +31,17 @@ listed below as pending. Everything that runs on the host is checked.
 
 ## What is verified on the host
 
-- `cargo test`: 104 tests across the five crates, all passing. `cargo clippy`
+- `cargo test`: 119 tests across the crates, all passing. `cargo clippy`
   with `-Dwarnings` passes on every crate, including the lints that forbid
   `unwrap`, indexing and unchecked arithmetic in the portable crates.
+- `cargo-mutants` on the four portable and driver crates: 325 mutants, 241
+  caught, 37 unviable, 6 timed out (infinite loops, which is a catch), **41
+  missed**. The first run missed 81; the tests added since close the rest of the
+  real gaps. What remains is equivalent or not observable on the host: `|` against
+  `^` on bits that never overlap (frame headers, IRQ masks), the fake radio's own
+  bookkeeping, the pin and BUSY helpers (the mock pins never fail), and the match
+  arm for `State::Failed` that the catch-all arm repeats. Surviving mutants are
+  explained here, not hidden.
 - The recorded GDS session decodes: all 9 TC frames in `tc-from-gds.bin` are
   found by the detector, and the commands decode (seven `CMD_NO_OP`, the
   dropped `CMD_NO_OP_STRING` as an invalid opcode, and `SET_FREQ`).
