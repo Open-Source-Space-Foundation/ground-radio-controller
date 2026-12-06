@@ -736,7 +736,7 @@ P2), not here.
 
 | Fact | Finding | Source |
 | --- | --- | --- |
-| Baselines on `main` | Merged as #78 (`e04488a`). Whether `make bft1-main` and `make bft2-main` pass on `main` is a bench run, not recorded here | `git log origin/main` |
+| Baselines on `main` | Merged as #78 (`e04488a`). `make bft1-main` (8 passed, 1 deselected, v2 as stick one) and `make bft2-main` (12 passed, v3 as peer) pass on `main` at `e04488a`, 2026-12-06, using the CI-built images. The Pi 4 cannot build them: the F Prime `fpp-depend` binary needs CPU features the Pi lacks, so the bench only flashes and tests | `git log origin/main` |
 | v5e MCU and radio | RP2350A (same `rp2350a_m33` target as the v2) with an SX1262 on SPI1: SCK GPIO10, MOSI GPIO11, **MISO GPIO12**, NSS GPIO9, RESET GPIO6, **BUSY GPIO13**, **DIO1 GPIO14**, TXEN GPIO21, **RXEN GPIO22**; DIO3 TCXO 1.8 V, 10 ms; rx-boosted; SPI at 125 kHz; no `rf_pwr_en` hog. Only pins and the TCXO delay differ from the v2 (bold = differs). `embassy-rp` supports the RP2350A and `lora-phy` supports the SX1262, so **the v5e does not force Zephyr** | `boards/proves/proves_flight_control_board_v5e/…_hardware.dtsi` |
 | SX126x sync word | Private, `0x1424` (`public_network = false` in `LoRa.cpp`; the native Zephyr driver writes `SX126X_LORA_SYNC_WORD_PRIVATE` to `0x0740`). `lora-phy` takes the sync word as a `u16` in `init_lora` and writes it to the same register, so pass `0x1424` | `LoRa.cpp:27`, `sx126x_regs.h:245`, `lora-phy/src/sx126x/mod.rs` |
 | Radio PHY values | 437.4 MHz, BW 125 kHz, SF7, CR 4/5, preamble 8, TX power 23 dBm (project `LoRaCfg.hpp`; the library default of 915 MHz and 14 dBm is overridden) | `FprimeZephyrReference/project/config/LoRaCfg.hpp` |
