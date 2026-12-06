@@ -32,3 +32,6 @@ build
 /target/
 /result
 /mutants.out*
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/

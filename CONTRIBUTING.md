@@ -35,6 +35,9 @@ flash a stick on a probe and show RTT.
   a comment at the site.
 - **Nightly.** A pinned nightly runs Miri and `cargo-fuzz`. It never builds the
   firmware.
+  `cargo +nightly miri test -p grc-ccsds -p grc-fprime -p grc-stick` runs the
+  portable tests under Miri. `cd fuzz && cargo +nightly fuzz run tc_detector`
+  (or `decode_command`) runs a fuzz target.
 - **Dependencies.** Add versions in `[workspace.dependencies]`, then inherit
   them with `.workspace = true`. `cargo deny check` and `cargo machete` must
   pass.

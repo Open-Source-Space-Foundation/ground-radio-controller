@@ -181,9 +181,9 @@ The cycle counter works under Embassy on the RP2350 (`DWT::cycle_count` after
 | --- | --- |
 | Kani proofs (§14.4 of the architecture): which pass, at what bounds, how long | Not run: Kani is not in nixpkgs and was not installed. The step functions are pure, so the harnesses would be small |
 | `no-panic` on the input entry points | Not done. The portable crates deny `unwrap`, indexing and unchecked arithmetic by lint instead, and pass |
-| Fuzzing: targets, total time, crashes found | Not done: no `cargo-fuzz` target written |
+| Fuzzing: targets, total time, crashes found | Two targets in `fuzz/`: `tc_detector` (any bytes in any chunk size; every reported frame fits the limit and has a valid CRC) and `decode_command`. 60 s each: 7.4 million and 86 million runs, no crash |
 | `cargo-mutants`: surviving mutants and why | 325 mutants, 241 caught, 37 unviable, 6 timeouts, 41 missed. Missed ones are `\|` against `^` on disjoint bits, the fake radio, pin helpers that cannot fail in the mock, and an arm the catch-all repeats |
-| Miri | Not run on the final code |
+| Miri | `cargo miri test` on `grc-ccsds`, `grc-fprime` and `grc-stick`: 104 passed, no undefined behaviour |
 | Reproducibility check: two builds identical | Identical at `31b659c` (`scripts/rust-repro.sh`, two directories) |
 | Host simulation tests: ordering bugs found | No task-level simulation tests were written; the state machines are tested in isolation. The bench found the ordering bugs instead (telemetry before the search, idle packet) |
 
@@ -218,7 +218,7 @@ the static RAM a seventeenth. The portable crates are testable on the host, and
 the GDS accepted the packets with a dictionary trimmed from today's.
 
 **What did not:** `lora-phy` (cannot idle in XOSC, no safe cancel). `tracing`
-(needs an allocator and costs 29 KB of flash, half the image). Kani, fuzzing and
+(needs an allocator and costs 29 KB of flash, half the image). Kani and
 `no-panic` were not run. Several design points were wrong until the bench ran:
 the reset method, the stack overflow handler, the idle fill, the telemetry
 timing and the frame drop.
