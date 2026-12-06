@@ -193,6 +193,16 @@ mod tests {
     }
 
     #[test]
+    fn a_frame_with_no_payload_is_the_shortest_valid_frame() {
+        let bytes = frame(0x44, 1, &[]);
+        assert_eq!(bytes.len(), 7);
+        assert_eq!(
+            detect(&mut TcFrameDetector::new(), &bytes),
+            [Step::Frame(7)]
+        );
+    }
+
+    #[test]
     fn a_valid_frame_is_found() {
         let bytes = frame(0x44, 1, &[1, 2, 3]);
         assert_eq!(

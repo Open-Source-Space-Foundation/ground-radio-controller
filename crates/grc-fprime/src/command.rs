@@ -114,6 +114,20 @@ mod tests {
     }
 
     #[test]
+    fn a_command_knows_its_opcode() {
+        assert_eq!(Command::NoOp.opcode(), opcode::CMD_NO_OP);
+        assert_eq!(Command::SetFreq { freq_hz: 1 }.opcode(), opcode::SET_FREQ);
+        assert_eq!(
+            Command::ArmBootloader { key: 1 }.opcode(),
+            opcode::ARM_BOOTLOADER
+        );
+        assert_eq!(
+            Command::TriggerBootloader { key: 1 }.opcode(),
+            opcode::TRIGGER_BOOTLOADER
+        );
+    }
+
+    #[test]
     fn cmd_no_op_decodes() {
         assert_eq!(
             decode_command(&packet_data(opcode::CMD_NO_OP, &[])),

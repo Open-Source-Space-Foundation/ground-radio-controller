@@ -493,6 +493,8 @@ mod tests {
         /// What a register read returns, by address.
         registers: Rc<RefCell<Vec<(u16, u8)>>>,
         irq_status: Rc<RefCell<u16>>,
+        /// The payload a received packet holds, and its raw RSSI and SNR bytes.
+        rx: Rc<RefCell<(Vec<u8>, u8, u8)>>,
     }
 
     impl ErrorType for Bus {
@@ -519,6 +521,18 @@ mod tests {
                                     .find(|r| r.0 == address)
                                     .map_or(0, |r| r.1);
                                 frame[4] = value;
+                            }
+                            op::GET_RX_BUFFER_STATUS => {
+                                frame[2] = u8::try_from(self.rx.borrow().0.len()).unwrap();
+                                frame[3] = 0;
+                            }
+                            op::READ_BUFFER => {
+                                let payload = self.rx.borrow().0.clone();
+                                frame[3..3 + payload.len()].copy_from_slice(&payload);
+                            }
+                            op::GET_PACKET_STATUS => {
+                                frame[2] = self.rx.borrow().1;
+                                frame[3] = self.rx.borrow().2;
                             }
                             op::GET_IRQ_STATUS => {
                                 let [hi, lo] = self.irq_status.borrow().to_be_bytes();
@@ -717,6 +731,109 @@ mod tests {
                 .iter()
                 .any(|w| w[0] == 0x86 && w[1..] == frequency_word(470_000_000).to_be_bytes())
         );
+    }
+
+    #[test]
+    fn a_good_packet_is_read_with_its_rssi_and_snr() {
+        let bus = Bus::default();
+        *bus.irq_status.borrow_mut() = IRQ_RX_DONE;
+        // RSSI byte 120 is -60 dBm; SNR byte 32 is 8 dB.
+        *bus.rx.borrow_mut() = (vec![4, 5, 6, 7], 120, 32);
+        let mut buf = [0; 255];
+        let meta = block_on(radio(&bus).read_packet(&mut buf))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            meta,
+            RxMeta {
+                len: 4,
+                rssi_dbm: -60,
+                snr_db: 8
+            }
+        );
+        assert_eq!(&buf[..4], &[4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn a_negative_snr_reads_back_negative() {
+        let bus = Bus::default();
+        *bus.irq_status.borrow_mut() = IRQ_RX_DONE;
+        *bus.rx.borrow_mut() = (vec![1], 200, 0xF4); // -12 / 4 = -3 dB
+        let mut buf = [0; 255];
+        let meta = block_on(radio(&bus).read_packet(&mut buf))
+            .unwrap()
+            .unwrap();
+        assert_eq!((meta.rssi_dbm, meta.snr_db), (-100, -3));
+    }
+
+    #[test]
+    fn a_packet_without_rx_done_reads_as_none() {
+        let bus = Bus::default();
+        *bus.irq_status.borrow_mut() = IRQ_TIMEOUT;
+        let mut buf = [0; 255];
+        assert_eq!(block_on(radio(&bus).read_packet(&mut buf)), Ok(None));
+    }
+
+    #[test]
+    fn the_register_fixes_change_only_their_bits() {
+        let bus = Bus::default();
+        // Start from set bits to see them kept, and from clear bits to see them set.
+        *bus.registers.borrow_mut() = vec![
+            (reg::TX_MODULATION, 0x01),
+            (reg::IQ_POLARITY, 0x20),
+            (reg::TX_CLAMP, 0xC1),
+        ];
+        block_on(radio(&bus).init()).unwrap();
+        let writes = written(&bus);
+        assert!(
+            writes.iter().any(|w| w == &[0x0D, 0x08, 0x89, 0x05]),
+            "modulation bit 2 set"
+        );
+        assert!(
+            writes.iter().any(|w| w == &[0x0D, 0x07, 0x36, 0x24]),
+            "IQ polarity bit 2 set"
+        );
+        assert!(
+            writes.iter().any(|w| w == &[0x0D, 0x08, 0xD8, 0xDF]),
+            "clamp bits 1 to 4 set"
+        );
+    }
+
+    #[test]
+    fn the_modulation_bit_is_cleared_for_500_khz() {
+        let bus = Bus::default();
+        *bus.registers.borrow_mut() = vec![(reg::TX_MODULATION, 0x05)];
+        let mut cfg = config();
+        cfg.bandwidth = 6;
+        block_on(Sx126x::new(bus.clone(), pins(), NoDelay, cfg).init()).unwrap();
+        assert!(written(&bus).iter().any(|w| w == &[0x0D, 0x08, 0x89, 0x01]));
+    }
+
+    #[test]
+    fn low_data_rate_optimization_follows_the_symbol_time() {
+        // (spreading factor, bandwidth code, expected flag): symbol over 16.38 ms.
+        for (sf, bw, ldro) in [
+            (7, 4, 0),
+            (11, 4, 1),
+            (10, 4, 0),
+            (12, 5, 1),
+            (11, 5, 0),
+            (12, 3, 1),
+            (5, 0, 0),
+            (9, 0, 1),
+        ] {
+            let bus = Bus::default();
+            let mut cfg = config();
+            cfg.spreading_factor = sf;
+            cfg.bandwidth = bw;
+            block_on(Sx126x::new(bus.clone(), pins(), NoDelay, cfg).init()).unwrap();
+            assert!(
+                written(&bus)
+                    .iter()
+                    .any(|w| w == &[0x8B, sf, bw, 0x01, ldro]),
+                "SF{sf} bandwidth code {bw}"
+            );
+        }
     }
 
     #[test]

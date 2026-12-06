@@ -1,6 +1,9 @@
 //! The functions the HIL suite exercises most: the TC frame detector, the CRC,
 //! the TM frame and the command decoder.
 
+// The criterion macros generate undocumented functions.
+#![allow(missing_docs)]
+
 use criterion::{Criterion, black_box, criterion_group, criterion_main};
 use grc_ccsds::{MAX_TC_FRAME_LEN, Step, TcFrameDetector, TmFrameBuilder, crc16};
 use grc_fprime::{Command, Event, Time, decode_command, encode_event};

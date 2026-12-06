@@ -166,6 +166,14 @@ mod tests {
     }
 
     #[test]
+    fn a_builder_with_a_packet_is_not_empty() {
+        let mut builder = TmFrameBuilder::new();
+        assert!(builder.is_empty());
+        assert!(builder.push(&[1]));
+        assert!(!builder.is_empty());
+    }
+
+    #[test]
     fn a_finished_frame_leaves_the_builder_empty() {
         let mut builder = TmFrameBuilder::new();
         assert!(builder.push(&[1]));

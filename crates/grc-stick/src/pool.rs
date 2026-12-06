@@ -88,6 +88,15 @@ mod tests {
     }
 
     #[test]
+    fn it_counts_the_buffers_in_use() {
+        let mut pool = FramePool::new();
+        assert_eq!(pool.in_use(), 0);
+        pool.store(&[1]).unwrap();
+        pool.store(&[2]).unwrap();
+        assert_eq!(pool.in_use(), 2);
+    }
+
+    #[test]
     fn a_released_buffer_can_be_used_again() {
         let mut pool = FramePool::new();
         let handles: Vec<_> = (0..17_u8).map(|n| pool.store(&[n]).unwrap()).collect();

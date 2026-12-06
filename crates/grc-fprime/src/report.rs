@@ -269,6 +269,20 @@ mod tests {
     }
 
     #[test]
+    fn signed_values_are_written_big_endian() {
+        let bytes = encoded(&Event::SendFailed { status: -2 });
+        assert_eq!(&bytes[17..], &(-2_i32).to_be_bytes());
+        let mut out = [0_u8; 32];
+        let len = encode_telemetry(&Telemetry::LastSnr(-5), Time::default(), &mut out).unwrap();
+        assert_eq!(out[len - 1], (-5_i8).to_be_bytes()[0]);
+        let bytes = encoded(&Event::OpCodeDispatched {
+            opcode: 7,
+            port: -1,
+        });
+        assert_eq!(&bytes[21..], &(-1_i32).to_be_bytes());
+    }
+
+    #[test]
     fn a_buffer_that_is_too_small_gives_none() {
         let mut out = [0_u8; 10];
         assert!(encode_event(&Event::NoOpReceived, Time::default(), &mut out).is_none());

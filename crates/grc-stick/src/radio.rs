@@ -294,6 +294,22 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_radio_ignores_everything_else() {
+        let mut machine = Machine::new();
+        machine.step(Input::InitFailed, 0);
+        for input in [
+            Input::Packet,
+            Input::Tick,
+            Input::TxDone,
+            Input::RxStarted,
+            Input::RetuneFailed,
+        ] {
+            assert_eq!(machine.step(input, 10), Action::None);
+            assert_eq!(machine.state(), State::Failed);
+        }
+    }
+
+    #[test]
     fn a_failed_radio_drops_frames_and_rejects_retunes() {
         let mut machine = Machine::new();
         assert_eq!(machine.step(Input::InitFailed, 0), Action::None);

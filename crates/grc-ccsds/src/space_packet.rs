@@ -125,6 +125,12 @@ mod tests {
     }
 
     #[test]
+    fn a_packet_with_a_version_other_than_zero_is_not_a_command() {
+        let packet = [0x30, 0x00, 0xC0, 0x00, 0x00, 0x00, 0];
+        assert!(parse_tc_packet(&packet).is_none());
+    }
+
+    #[test]
     fn a_telemetry_packet_is_not_a_command() {
         let packet = [0x00, 0x04, 0xC0, 0x00, 0x00, 0x00, 0];
         assert!(parse_tc_packet(&packet).is_none());

@@ -214,6 +214,31 @@ mod tests {
     }
 
     #[test]
+    fn the_time_tag_is_the_uptime_in_seconds_and_microseconds() {
+        let mut downlink = Downlink::new();
+        downlink.record_event(&Event::NoOpReceived, 3_007).unwrap();
+        let frame = *downlink.take_frame(3_020).unwrap();
+        let data = &packets(&frame)[0].2;
+        // descriptor 2, id 4, base 2, context 1, then seconds and microseconds
+        assert_eq!(&data[9..13], &3_u32.to_be_bytes());
+        assert_eq!(&data[13..17], &7_000_u32.to_be_bytes());
+    }
+
+    #[test]
+    fn each_telemetry_channel_has_its_own_packet() {
+        let mut downlink = Downlink::new();
+        downlink.record_telemetry(Telemetry::BytesSent(1), 0);
+        downlink.record_telemetry(Telemetry::BytesReceived(2), 0);
+        downlink.record_telemetry(Telemetry::SendFailures(3), 0);
+        downlink.record_telemetry(Telemetry::LastRssi(-4), 0);
+        downlink.record_telemetry(Telemetry::LastSnr(5), 0);
+        downlink.record_telemetry(Telemetry::UplinkQueueDepth(6), 0);
+        downlink.record_telemetry(Telemetry::CommandsDispatched(7), 0);
+        let frame = *downlink.take_frame(10).unwrap();
+        assert_eq!(packets(&frame).len(), 7);
+    }
+
+    #[test]
     fn nothing_is_due_when_nothing_was_recorded() {
         let mut downlink = Downlink::new();
         assert!(!downlink.due(1_000));
