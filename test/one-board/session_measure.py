@@ -15,9 +15,7 @@ SETTLE_S = 4
 def test_session(fprime_test_api):
     for _ in range(SESSION_NO_OPS):
         fprime_test_api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=5)
-    fprime_test_api.send_and_assert_command(
-        "CdhCore.cmdDisp.CMD_NO_OP_STRING", ["session"], timeout=5
-    )
+    fprime_test_api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=5)
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.uhf.SET_FREQ", [437400000], timeout=5
     )

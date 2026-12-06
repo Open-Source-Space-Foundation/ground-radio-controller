@@ -33,7 +33,7 @@ serde_json = "1"
 
 # Firmware. Versions are the ones the step 1 prototypes ran on the v2.
 cortex-m = { version = "0.7", features = ["inline-asm"] }
-cortex-m-rt = "0.7"
+cortex-m-rt = { version = "0.7", features = ["paint-stack"] }
 defmt = "1"
 defmt-rtt = "1"
 embassy-executor = { version = "0.10", features = [

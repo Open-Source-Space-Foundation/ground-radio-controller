@@ -84,6 +84,19 @@ def test_bootloader_rejects_another_boards_key(fprime_test_api, data_port_one, s
     )
 
 
+def test_set_freq_outside_the_band_is_rejected(fprime_test_api, data_port_one):
+    fprime_test_api.send_command("ReferenceDeployment.uhf.SET_FREQ", [1])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.cmdDisp.OpCodeError",
+        args=[
+            fprime_test_api.translate_command_name("ReferenceDeployment.uhf.SET_FREQ"),
+            "VALIDATION_ERROR",
+        ],
+        timeout=2,
+    )
+
+
 def test_enter_bootloader_needs_arm(fprime_test_api, data_port_one, sticks):
     fprime_test_api.send_command(
         "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER",

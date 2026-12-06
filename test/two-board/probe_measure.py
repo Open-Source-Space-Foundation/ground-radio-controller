@@ -86,6 +86,51 @@ def _idle_fraction(stick, samples: int | None, until: float | None) -> float:
     return idle / total
 
 
+# The Rust port paints its one main stack with this byte (cortex-m-rt's
+# `paint-stack`), from `_stack_end` up to `_stack_start`.
+RUST_FILL = 0xCC
+
+
+def _symbols(stick, *names: str) -> dict[str, int]:
+    out = subprocess.run(
+        ["arm-none-eabi-nm", str(bench.elf(stick))],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    found = {}
+    for line in out.splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2] in names:
+            found[parts[2]] = int(parts[0], 16)
+    return found
+
+
+def _is_rust_image(stick) -> bool:
+    return "_stack_start" in _symbols(stick, "_stack_start")
+
+
+# flip-link gives the stack all the RAM the statics leave, far more than it
+# needs. The scan reads the top of it, the budget of architecture section 9.
+RUST_STACK_WINDOW = 16384
+
+
+def _rust_stack_free(stick) -> tuple[int, int]:
+    """Untouched bytes at the bottom of the scanned top of the main stack, and
+    the size of that window."""
+    symbols = _symbols(stick, "_stack_start", "_stack_end")
+    size = min(RUST_STACK_WINDOW, symbols["_stack_start"] - symbols["_stack_end"])
+    out = subprocess.run(
+        ["probe-rs", "read", "b8", hex(symbols["_stack_start"] - size), str(size), *_probe(stick)],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    stack = bytearray()
+    for line in out.splitlines():
+        stack += bytes(int(x, 16) for x in line.split(":")[1].split())
+    free = 0
+    while free < len(stack) and stack[free] == RUST_FILL:
+        free += 1
+    return free, size
+
+
 def _stack_free_min(stick) -> int:
     args = _probe(stick)
     ram = bytearray()
@@ -137,8 +182,14 @@ def test_cpu_idle_and_stack_headroom(sticks, data_port_one, data_port_two):
         for role, future in load.items():
             print(f"METRIC cpu_idle_{role}_streaming {future.result():.3f}")
 
-        scans = {role: pool.submit(_stack_free_min, s) for role, s in probed.items()}
+        scans = {
+            role: pool.submit(
+                _rust_stack_free if _is_rust_image(s) else _stack_free_min, s
+            )
+            for role, s in probed.items()
+        }
         for role, future in scans.items():
-            free = future.result()
+            result = future.result()
+            free, size = result if isinstance(result, tuple) else (result, STACK_SIZE)
             print(f"METRIC stack_free_min_{role}_bytes {free}")
-            print(f"METRIC stack_used_max_{role}_bytes {STACK_SIZE - free}")
+            print(f"METRIC stack_used_max_{role}_bytes {size - free}")
