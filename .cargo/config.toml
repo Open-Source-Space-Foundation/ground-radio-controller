@@ -1,0 +1,10 @@
+[target.thumbv8m.main-none-eabihf]
+# flip-link puts the stack below .bss, so an overflow faults instead of
+# corrupting memory. `cargo run -p grc-board-v2 --target ...` flashes the
+# stick over the probe and shows RTT.
+linker = "flip-link"
+runner = "probe-rs run --chip RP235x"
+rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
+
+[env]
+DEFMT_LOG = "info"

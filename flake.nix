@@ -1,10 +1,23 @@
 {
   description = "Dev environment for the F Prime / Zephyr ground radio controller";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    crane.url = "github:ipetkov/crane";
+  };
 
   outputs =
-    { nixpkgs, ... }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+      crane,
+      ...
+    }:
     let
       systems = [
         "aarch64-darwin"
@@ -12,10 +25,113 @@
         "aarch64-linux"
         "x86_64-linux"
       ];
-      forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
+      forAll =
+        f:
+        nixpkgs.lib.genAttrs systems (
+          system:
+          f (
+            import nixpkgs {
+              inherit system;
+              overlays = [ rust-overlay.overlays.default ];
+            }
+          )
+        );
+
+      # The compiler the firmware builds with, read from rust-toolchain.toml.
+      rustToolchain = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+
+      rustTools =
+        pkgs: with pkgs; [
+          (rustToolchain pkgs)
+          flip-link
+          taplo
+          cargo-nextest
+          cargo-deny
+          cargo-machete
+          cargo-mutants
+          cargo-fuzz
+          cargo-bloat
+          cargo-binutils
+          cargo-spellcheck
+          cargo-llvm-cov
+        ];
+
+      # The Rust workspace: a build of the portable crates for the host, the
+      # checks CI runs, and the v2 firmware. The commit hash is the firmware
+      # version (architecture section 10); evaluation fails without one.
+      rustBuild =
+        pkgs:
+        let
+          craneLib = (crane.mkLib pkgs).overrideToolchain (rustToolchain pkgs);
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./Cargo.toml
+              ./Cargo.lock
+              ./rust-toolchain.toml
+              ./rustfmt.toml
+              ./taplo.toml
+              ./deny.toml
+              ./.cargo
+              ./crates
+            ];
+          };
+          common = {
+            inherit src;
+            strictDeps = true;
+          };
+          host = common // {
+            cargoExtraArgs = "--workspace --exclude grc-board-v2";
+          };
+          cargoArtifacts = craneLib.buildDepsOnly host;
+          firmwareArgs = common // {
+            pname = "grc-board-v2";
+            version = "0.0.0";
+            cargoExtraArgs = "-p grc-board-v2 --target thumbv8m.main-none-eabihf";
+            nativeBuildInputs = [ pkgs.flip-link ];
+            doCheck = false;
+            GRC_VERSION = self.rev or self.dirtyRev;
+          };
+        in
+        {
+          packages.grc-board-v2 = craneLib.buildPackage (
+            firmwareArgs
+            // {
+              # No dependency cache: crane's dummy sources drop memory.x, so
+              # the deps-only link step fails.
+              cargoArtifacts = null;
+              doInstallCargoArtifacts = false;
+              installPhaseCommand = ''
+                mkdir -p $out
+                cp target/thumbv8m.main-none-eabihf/release/grc-board-v2 $out/grc-board-v2.elf
+              '';
+            }
+          );
+          checks = {
+            rust-fmt = craneLib.cargoFmt { inherit src; };
+            rust-taplo = craneLib.taploFmt { inherit src; };
+            rust-clippy = craneLib.cargoClippy (
+              host
+              // {
+                inherit cargoArtifacts;
+                cargoClippyExtraArgs = "-- -Dwarnings";
+              }
+            );
+            rust-doc = craneLib.cargoDoc (
+              host
+              // {
+                inherit cargoArtifacts;
+                env.RUSTDOCFLAGS = "-Dwarnings";
+              }
+            );
+            rust-nextest = craneLib.cargoNextest (host // { inherit cargoArtifacts; });
+          };
+        };
 
       tools =
-        pkgs: with pkgs; [
+        pkgs:
+        with pkgs;
+        [
           uv
           python314
           git
@@ -51,7 +167,8 @@
           # Checks commit messages are conventional commits (commit-msg hook).
           cocogitto
           (writeShellScriptBin "pre-commit" ''exec ${pre-commit}/bin/pre-commit "$@"'')
-        ];
+        ]
+        ++ rustTools pkgs;
 
       env =
         pkgs:
@@ -126,6 +243,9 @@
       };
     in
     {
+      packages = forAll (pkgs: (rustBuild pkgs).packages);
+      checks = forAll (pkgs: (rustBuild pkgs).checks);
+
       devShells = forAll (pkgs: {
         default = pkgs.mkShell (
           {

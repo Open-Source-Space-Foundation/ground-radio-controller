@@ -1,0 +1,134 @@
+name: rust
+
+# The Rust spike (research/rust-spike). The basics job gates the rest.
+on:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "taplo.toml"
+      - "deny.toml"
+      - ".cargo/**"
+      - "crates/**"
+      - "scripts/rust-repro.sh"
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/rust.yaml"
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  basics:
+    name: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: fmt, taplo, clippy, docs
+        run: nix develop -c make rust-check
+      - name: taplo
+        run: nix develop -c taplo check
+      - name: unused dependencies
+        run: nix develop -c cargo machete
+
+  msrv:
+    name: msrv
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: portable crates on the lowest supported compiler
+        run: |
+          msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$msrv" --profile minimal
+          RUSTUP_TOOLCHAIN="$msrv" cargo check --locked
+
+  test:
+    name: test
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-test
+
+  miri:
+    name: miri
+    needs: basics
+    runs-on: ubuntu-latest
+    env:
+      # The pinned nightly is for Miri and cargo-fuzz only; it never builds
+      # the firmware.
+      RUSTUP_TOOLCHAIN: nightly-2026-12-01
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component miri
+      - run: cargo miri test --locked
+
+  firmware:
+    name: firmware
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: portable crates build without std
+        run: |
+          nix develop -c cargo check --locked --target thumbv8m.main-none-eabihf \
+            -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio
+      - name: nix flake check
+        run: nix flake check
+      - name: firmware build and size
+        run: |
+          nix build .#grc-board-v2 -L
+          nix develop -c cargo size --release -p grc-board-v2 \
+            --target thumbv8m.main-none-eabihf -- -A
+        env:
+          GRC_VERSION: ${{ github.sha }}
+      - name: two builds in different directories are identical
+        env:
+          GRC_VERSION: ${{ github.sha }}
+        run: nix develop -c scripts/rust-repro.sh
+
+  deny:
+    name: deny
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c cargo deny check

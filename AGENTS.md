@@ -69,3 +69,10 @@ Issues live in GitHub Issues
 
 Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See
 `docs/agents/domain.md`.
+
+## Rust workspace
+
+`crates/` holds the Rust and Embassy spike for the v2 stick (see
+`research/rust-spike/` and `CONTRIBUTING.md`). `make rust-check` and
+`make rust-test` run its checks. It does not replace the F Prime firmware yet,
+so the HIL tests above still flash the Zephyr images.

@@ -22,6 +22,30 @@ clean: ## Remove all gitignored files except bench.toml
 fmt: ## Lint and format files
 	@pre-commit run --all-files
 
+##@ Rust (see research/rust-spike)
+
+# The firmware version is the commit hash, or <hash>-dirty for a tree with
+# uncommitted changes (architecture section 10).
+GRC_VERSION ?= $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD -- . || echo -dirty)
+export GRC_VERSION
+
+.PHONY: rust-check rust-test rust-build rust-repro
+rust-check: ## Format, lint and document the Rust workspace
+	cargo fmt --check
+	cargo clippy --workspace --exclude grc-board-v2 --all-targets -- -Dwarnings
+	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
+	GRC_VERSION=check cargo clippy -p grc-board-v2 --target thumbv8m.main-none-eabihf -- -Dwarnings
+
+rust-test: ## Run the Rust tests on the host
+	cargo nextest run
+	cargo test --doc
+
+rust-build: ## Build the v2 firmware (needs flip-link)
+	cargo build --release -p grc-board-v2 --target thumbv8m.main-none-eabihf
+
+rust-repro: ## Check that two builds in different directories are identical
+	scripts/rust-repro.sh
+
 # Tooling lives in the flake: `nix run .#setup`, `.#generate`, `.#build`, `.#flash`.
 .PHONY: build
 build:

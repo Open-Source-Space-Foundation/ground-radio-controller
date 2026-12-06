@@ -1,0 +1,13 @@
+[package]
+name = "grc-fprime"
+description = "F Prime packet encoding and decoding, and the dictionary IDs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true

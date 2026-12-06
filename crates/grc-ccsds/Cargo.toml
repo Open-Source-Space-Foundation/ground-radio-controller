@@ -1,0 +1,13 @@
+[package]
+name = "grc-ccsds"
+description = "CCSDS framing: CRC-16, TC frame detection, space packets and TM frames"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true

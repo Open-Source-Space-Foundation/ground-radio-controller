@@ -145,6 +145,20 @@ repos:
         always_run: true
         pass_filenames: false
 
+      # Rust and TOML. cargo fmt reads rustfmt.toml; taplo reads taplo.toml.
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      - id: taplo
+        name: taplo fmt
+        entry: taplo fmt
+        language: system
+        files: ^(Cargo\.toml|crates/.*Cargo\.toml|rust-toolchain\.toml|deny\.toml|taplo\.toml)$
+
       - id: clang-format
         name: clang-format
         entry: clang-format -i --Werror
