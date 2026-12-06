@@ -697,8 +697,9 @@ From `tokio-rs/tokio`'s workflows and manifests:
    `tm-from-stick.bin` that the GDS accepts an uptime clock with the time base
    the image uses today.
 7. **When is telemetry sent?** Decided: on change, grouped at the TM flush
-   (§4.2). Today F Prime sends changed channels once a second. Still to
-   check: whether `headroom_measure` needs a value every second.
+   (§4.2). Today F Prime sends changed channels once a second.
+   `headroom_measure` reads the latest value after a settle delay, so it does
+   not need one every second.
 8. **How does an operator tell which build a stick runs?** Decided: the
    commit hash on RTT at boot and in a static in flash (§10). `Svc.Version`
    stays dropped.

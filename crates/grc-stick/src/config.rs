@@ -47,12 +47,6 @@ pub const RESET_FLUSH_DEADLINE_MS: u64 = 500;
 /// How long a TM frame may wait to fill before it is sent, in milliseconds.
 pub const TM_FLUSH_MS: u64 = 10;
 
-/// Changed telemetry channels are sent at most this often, in milliseconds:
-/// once a second, as the F Prime image does. The HIL tests wait for a channel
-/// to arrive after the command that changed it, so it may not ride in the
-/// same frame as the command's events.
-pub const TELEMETRY_PERIOD_MS: u64 = 1_000;
-
 /// Events of one kind raised before the next delivery clears them.
 pub const EVENT_THROTTLE: u8 = 2;
 

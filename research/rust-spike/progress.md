@@ -41,10 +41,12 @@ installed here), the `no-panic` link check, and a CI run (nothing is pushed).
    the bytes after the last packet as a packet header. Frames end in an idle
    space packet (APID 0x7FF), as the Zephyr stick's do, and packets that would
    leave a 1 to 6 byte gap are refused.
-4. **Telemetry must arrive after the command.** The test API only counts
-   channels that arrive after a search starts, so changed channels go out at
-   most once a second, as today. The "on change, same frame" design (section 4.2
-   of the architecture) was wrong for this suite.
+4. **Telemetry is sent on change, grouped at the 10 ms flush** (architecture
+   section 4.2). A first attempt sent it at most once a second, because
+   `test_downlinks_telemetry` waited for a channel after the command's events.
+   The channel can now ride in the same frame, so the test starts its search
+   before it sends the command (`send_and_assert_telemetry`). `test1` and
+   `test2-main` pass.
 5. **A frame with no free buffer is dropped**, as Zephyr does. The Q4 idea of
    stopping the USB read and retrying breaks
    `test_link_recovers_after_frame_buffer_exhaustion`.
@@ -101,6 +103,5 @@ Each is a decision made while writing the code. Say if one should go back.
 7. **Spreading factor is a build setting** (`GRC_SF=7` or `8`), per ADR 0007,
    with the flake packages `firmware-v2` (SF7) and `firmware-v2-sf8`. The CI
    images and the bench's v3 run SF8; the local builds run SF7.
-8. **Telemetry goes out once a second, a frame with no buffer is dropped.** Both
-   differ from the architecture (sections 4.2 and Q4) and match today's
-   firmware, which the tests pin.
+8. **A frame with no free buffer is dropped.** This differs from the
+   architecture (Q4) and matches today's firmware, which the tests pin.

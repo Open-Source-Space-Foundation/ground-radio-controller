@@ -6,7 +6,7 @@
 //! The task takes a frame when the builder is full or when [`Downlink::due`]
 //! says the first packet has waited 10 ms.
 
-use crate::config::{TELEMETRY_PERIOD_MS, TM_FLUSH_MS};
+use crate::config::TM_FLUSH_MS;
 use grc_ccsds::{SpacePacketHeader, TM_FRAME_LEN, TmFrameBuilder};
 use grc_fprime::{
     APID_EVENT, APID_TELEMETRY, Event, Telemetry, Time, encode_event, encode_telemetry,
@@ -35,7 +35,6 @@ pub struct Downlink {
     latest: [Option<Telemetry>; CHANNELS],
     changed: [bool; CHANNELS],
     waiting_since_ms: Option<u64>,
-    last_telemetry_ms: u64,
 }
 
 impl Default for Downlink {
@@ -73,7 +72,6 @@ impl Downlink {
             latest: [None; CHANNELS],
             changed: [false; CHANNELS],
             waiting_since_ms: None,
-            last_telemetry_ms: 0,
         }
     }
 
@@ -96,9 +94,9 @@ impl Downlink {
         }
     }
 
-    /// Notes a telemetry value. It is written when a frame is taken after the
-    /// telemetry period, if it differs from the last value written.
-    pub fn record_telemetry(&mut self, value: Telemetry) {
+    /// Notes a telemetry value. It is written when the next frame is taken, if
+    /// it differs from the last value written.
+    pub fn record_telemetry(&mut self, value: Telemetry, now_ms: u64) {
         let index = slot(&value);
         if self.latest.get(index).copied().flatten() == Some(value) {
             return;
@@ -108,45 +106,31 @@ impl Downlink {
         {
             *latest = Some(value);
             *changed = true;
+            self.waiting_since_ms.get_or_insert(now_ms);
         }
     }
 
-    fn telemetry_due_ms(&self) -> Option<u64> {
-        self.changed
-            .iter()
-            .any(|c| *c)
-            .then(|| self.last_telemetry_ms.saturating_add(TELEMETRY_PERIOD_MS))
-    }
-
-    /// Whether the frame should be taken now: an event has waited 10 ms, or
-    /// changed telemetry has waited out its period.
+    /// Whether the frame should be taken now: something has waited 10 ms.
     #[must_use]
     pub fn due(&self, now_ms: u64) -> bool {
-        self.deadline_ms()
-            .is_some_and(|deadline| now_ms >= deadline)
+        self.waiting_since_ms
+            .is_some_and(|since| now_ms.saturating_sub(since) >= TM_FLUSH_MS)
     }
 
     /// When the frame is due, or `None` when nothing is waiting.
     #[must_use]
     pub fn deadline_ms(&self) -> Option<u64> {
-        let events = self
-            .waiting_since_ms
-            .map(|since| since.saturating_add(TM_FLUSH_MS));
-        match (events, self.telemetry_due_ms()) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        self.waiting_since_ms
+            .map(|since| since.saturating_add(TM_FLUSH_MS))
     }
 
-    /// Finishes the frame and returns it, or `None` if there is nothing to
-    /// send. Changed telemetry is written first when its period has passed.
-    /// The frame is valid until the next call.
+    /// Finishes the frame: the changed telemetry is written first, then the
+    /// frame is returned, or `None` if there is nothing to send. The frame is
+    /// valid until the next call.
     pub fn take_frame(&mut self, now_ms: u64) -> Option<&[u8; TM_FRAME_LEN]> {
-        if self.telemetry_due_ms().is_some_and(|due| now_ms >= due) {
-            self.write_changed_telemetry(now_ms);
-            self.last_telemetry_ms = now_ms;
-        }
-        self.waiting_since_ms = None;
+        self.write_changed_telemetry(now_ms);
+        // Telemetry that did not fit keeps the clock running for the next frame.
+        self.waiting_since_ms = self.changed.iter().any(|c| *c).then_some(now_ms);
         if self.builder.is_empty() {
             None
         } else {
@@ -245,14 +229,14 @@ mod tests {
     #[test]
     fn each_telemetry_channel_has_its_own_packet() {
         let mut downlink = Downlink::new();
-        downlink.record_telemetry(Telemetry::BytesSent(1));
-        downlink.record_telemetry(Telemetry::BytesReceived(2));
-        downlink.record_telemetry(Telemetry::SendFailures(3));
-        downlink.record_telemetry(Telemetry::LastRssi(-4));
-        downlink.record_telemetry(Telemetry::LastSnr(5));
-        downlink.record_telemetry(Telemetry::UplinkQueueDepth(6));
-        downlink.record_telemetry(Telemetry::CommandsDispatched(7));
-        let frame = *downlink.take_frame(1_000).unwrap();
+        downlink.record_telemetry(Telemetry::BytesSent(1), 0);
+        downlink.record_telemetry(Telemetry::BytesReceived(2), 0);
+        downlink.record_telemetry(Telemetry::SendFailures(3), 0);
+        downlink.record_telemetry(Telemetry::LastRssi(-4), 0);
+        downlink.record_telemetry(Telemetry::LastSnr(5), 0);
+        downlink.record_telemetry(Telemetry::UplinkQueueDepth(6), 0);
+        downlink.record_telemetry(Telemetry::CommandsDispatched(7), 0);
+        let frame = *downlink.take_frame(10).unwrap();
         assert_eq!(packets(&frame).len(), 7);
     }
 
@@ -291,51 +275,27 @@ mod tests {
     }
 
     #[test]
-    fn telemetry_waits_out_its_period_and_never_rides_with_the_event_that_changed_it() {
-        let mut downlink = Downlink::new();
-        downlink.record_event(&completed(), 100).unwrap();
-        downlink.record_telemetry(Telemetry::CommandsDispatched(1));
-        assert_eq!(
-            downlink.deadline_ms(),
-            Some(110),
-            "the event goes out in 10 ms"
-        );
-        let frame = *downlink.take_frame(110).unwrap();
-        assert_eq!(packets(&frame).iter().map(|p| p.0).collect::<Vec<_>>(), [2]);
-        assert_eq!(
-            downlink.deadline_ms(),
-            Some(1_000),
-            "the telemetry follows a second after boot"
-        );
-        let frame = *downlink.take_frame(1_000).unwrap();
-        assert_eq!(packets(&frame).iter().map(|p| p.0).collect::<Vec<_>>(), [1]);
-    }
-
-    #[test]
     fn telemetry_is_written_on_change_only() {
         let mut downlink = Downlink::new();
-        downlink.record_telemetry(Telemetry::CommandsDispatched(1));
-        let frame = *downlink.take_frame(1_000).unwrap();
+        downlink.record_telemetry(Telemetry::CommandsDispatched(1), 0);
+        let frame = *downlink.take_frame(10).unwrap();
         assert_eq!(packets(&frame).len(), 1);
-        downlink.record_telemetry(Telemetry::CommandsDispatched(1));
+        downlink.record_telemetry(Telemetry::CommandsDispatched(1), 20);
         assert!(
-            downlink.take_frame(2_000).is_none(),
+            downlink.take_frame(30).is_none(),
             "an unchanged value is not sent again"
         );
-        downlink.record_telemetry(Telemetry::CommandsDispatched(2));
-        assert_eq!(
-            packets(&downlink.take_frame(3_000).unwrap().clone()).len(),
-            1
-        );
+        downlink.record_telemetry(Telemetry::CommandsDispatched(2), 40);
+        assert_eq!(packets(&downlink.take_frame(50).unwrap().clone()).len(), 1);
     }
 
     #[test]
     fn a_busy_channel_costs_one_packet_per_frame() {
         let mut downlink = Downlink::new();
         for n in 0..100 {
-            downlink.record_telemetry(Telemetry::BytesSent(n));
+            downlink.record_telemetry(Telemetry::BytesSent(n), 0);
         }
-        let frame = *downlink.take_frame(1_000).unwrap();
+        let frame = *downlink.take_frame(10).unwrap();
         let found = packets(&frame);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].2.last(), Some(&99));

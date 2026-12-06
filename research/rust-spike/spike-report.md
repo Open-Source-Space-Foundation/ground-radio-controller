@@ -140,7 +140,7 @@ It does not yet include the `bench-cycles` binary.
 | --- | --- | --- | --- | --- |
 | 2026-12-06 | forced stack overflow | stick hung, no re-enumeration | the fault handler pushed onto the overflowed stack: lockup | assembly `HardFault` entry that moves SP first |
 | 2026-12-06 | forced panic | stick did not re-enumerate | `SYSRESETREQ` leaves the RP2350 USB pull-up on | reset through the watchdog |
-| 2026-12-06 | `test_downlinks_telemetry` | GDS saw no telemetry | 0x44 fill read as a packet header; then telemetry sent before the search started | idle space packet; one-second telemetry |
+| 2026-12-06 | `test_downlinks_telemetry` | GDS saw no telemetry | 0x44 fill read as a packet header; then telemetry sent before the search started | idle space packet; test searches from before the command |
 | 2026-12-06 | `test_link_recovers_after_frame_buffer_exhaustion` | read the dropped frame | the stuck frame was retried instead of dropped | drop it, as Zephyr does |
 | 2026-12-06 | 14 link tests | no link | the v3 was left on an SF7 image after a comparison run | flashed the CI v3 back |
 
@@ -199,7 +199,7 @@ it was approved:
 | Change | Approved on | Test impact |
 | --- | --- | --- |
 | Logs go only to RTT; `if00` carries binary only | featureset review §8.4 | None; the GDS tests pass |
-| Telemetry sent on change, once a second at most | architecture §4.2, changed during the spike | None. Sending it in the same frame as the command broke `test_downlinks_telemetry` |
+| Telemetry sent on change, grouped at the 10 ms flush | architecture §4.2 | `test_downlinks_telemetry` now searches from before the command, because the channel can arrive with its events |
 | Out-of-range `SET_FREQ` returns `VALIDATION_ERROR` | architecture Q2 | One new one-board test |
 | RX re-arm retried, then reset | Proposed, awaiting sign-off | None; not exercised on the bench |
 | Downlink no-buffer throttle cleared on delivery | Proposed, awaiting sign-off | None; not exercised on the bench |

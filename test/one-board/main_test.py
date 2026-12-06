@@ -20,10 +20,12 @@ from common import (
 def test_downlinks_telemetry(fprime_test_api, data_port_one):
     # Every TM frame on the control port is 1024 bytes, far more than one
     # CDC ACM transfer; a TX path that truncates frames leaves the GDS blind.
-    fprime_test_api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=2)
-
-    assert fprime_test_api.await_telemetry(
-        "CdhCore.cmdDisp.CommandsDispatched", timeout=5
+    # The channel may ride in the same frame as the command's events, so the
+    # search starts before the command is sent.
+    assert fprime_test_api.send_and_assert_telemetry(
+        "CdhCore.cmdDisp.CMD_NO_OP",
+        channels="CdhCore.cmdDisp.CommandsDispatched",
+        timeout=5,
     )
 
 
