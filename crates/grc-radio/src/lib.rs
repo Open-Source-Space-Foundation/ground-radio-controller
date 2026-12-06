@@ -1,5 +1,59 @@
-//! The `Radio` trait, the SX126x adapter and a host fake.
+//! The `Radio` trait, the SX126x driver and a host fake.
 //!
-//! The adapter's unsafe code, when it needs any, is justified at each block
-//! (`undocumented_unsafe_blocks`).
-#![no_std]
+//! The trait is the seam between the stick's policy (`grc-stick`) and a chip.
+//! The SX126x driver is the first adapter and the fake the second, so the
+//! radio task's tests run on the host. The v3's SX1276 is the next adapter if
+//! the spike is a go.
+//!
+//! The driver is a thin one of our own rather than `lora-phy`, for the reasons
+//! step 1 found: `lora-phy` cannot idle in `STDBY_XOSC`, waits a fixed TCXO
+//! delay on every start, and its `rx()` cannot be cancelled safely, while the
+//! radio task waits for a frame, a command and the radio at once.
+#![cfg_attr(not(test), no_std)]
+#![deny(unreachable_pub)]
+
+#[cfg(test)]
+extern crate std;
+
+pub mod fake;
+pub mod sx126x;
+
+/// What the radio reported about a received packet.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RxMeta {
+    /// Bytes written to the buffer.
+    pub len: usize,
+    /// RSSI of the packet in dBm.
+    pub rssi_dbm: i16,
+    /// SNR of the packet in dB.
+    pub snr_db: i8,
+}
+
+/// A LoRa radio the stick's task drives.
+///
+/// Every method that waits is safe to cancel while it waits, except where
+/// noted: dropping a future that is in the middle of a command can leave the
+/// chip in the state that command was changing, so the task only cancels
+/// `irq`.
+#[allow(async_fn_in_trait)] // the tasks are single-threaded: no Send bound needed
+pub trait Radio {
+    /// What a failed command reports.
+    type Error: core::fmt::Debug;
+
+    /// Sends one packet and waits until it is on the air. Not cancel-safe
+    /// except while waiting for the chip; the task wraps it in a timeout.
+    async fn send(&mut self, payload: &[u8]) -> Result<(), Self::Error>;
+
+    /// Retunes and keeps the PHY settings.
+    async fn set_frequency(&mut self, hz: u32) -> Result<(), Self::Error>;
+
+    /// Starts continuous reception.
+    async fn start_rx(&mut self) -> Result<(), Self::Error>;
+
+    /// Waits until the chip signals an event: a packet, or a CRC error.
+    /// Cancel-safe.
+    async fn irq(&mut self);
+
+    /// Reads what `irq` signalled. `Ok(None)` when it was not a good packet.
+    async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Self::Error>;
+}
