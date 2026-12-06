@@ -41,7 +41,10 @@ pub enum Step {
 #[derive(Debug)]
 pub struct TcFrameDetector {
     buffer: [u8; TC_RING_LEN],
-    len: usize,
+    /// The pending bytes are `buffer[start..end]`. Discarding junk moves
+    /// `start`, so a byte costs no copy; `feed` closes the gap when it needs room.
+    start: usize,
+    end: usize,
 }
 
 impl Default for TcFrameDetector {
@@ -56,25 +59,37 @@ impl TcFrameDetector {
     pub const fn new() -> Self {
         Self {
             buffer: [0; TC_RING_LEN],
-            len: 0,
+            start: 0,
+            end: 0,
         }
+    }
+
+    /// The bytes waiting to be framed.
+    fn pending(&self) -> &[u8] {
+        self.buffer.get(self.start..self.end).unwrap_or(&[])
     }
 
     /// How many more bytes `feed` takes.
     #[must_use]
-    pub const fn free(&self) -> usize {
-        TC_RING_LEN.saturating_sub(self.len)
+    pub fn free(&self) -> usize {
+        TC_RING_LEN.saturating_sub(self.pending().len())
     }
 
     /// Copies as many of `bytes` as fit, and returns how many it took.
     pub fn feed(&mut self, bytes: &[u8]) -> usize {
         let take = bytes.len().min(self.free());
+        if self.end.saturating_add(take) > TC_RING_LEN {
+            // Close the gap that discarded bytes left at the front.
+            self.buffer.copy_within(self.start..self.end, 0);
+            self.end = self.end.saturating_sub(self.start);
+            self.start = 0;
+        }
         if let (Some(dst), Some(src)) = (
-            self.buffer.get_mut(self.len..self.len.saturating_add(take)),
+            self.buffer.get_mut(self.end..self.end.saturating_add(take)),
             bytes.get(..take),
         ) {
             dst.copy_from_slice(src);
-            self.len = self.len.saturating_add(take);
+            self.end = self.end.saturating_add(take);
             take
         } else {
             0
@@ -84,11 +99,7 @@ impl TcFrameDetector {
     /// Discards junk and reports the next frame, if one is complete.
     pub fn step(&mut self) -> Step {
         loop {
-            let Some(&[a, b, c, d, _sequence]) = self
-                .buffer
-                .get(..self.len)
-                .and_then(|bytes| bytes.first_chunk::<HEADER_LEN>())
-            else {
+            let Some(&[a, b, c, d, _sequence]) = self.pending().first_chunk::<HEADER_LEN>() else {
                 return Step::NeedMore;
             };
             let flags_and_scid = u16::from_be_bytes([a, b]);
@@ -106,7 +117,7 @@ impl TcFrameDetector {
                 self.discard(1);
                 continue;
             }
-            let Some(frame) = self.buffer.get(..self.len).and_then(|b| b.get(..frame_len)) else {
+            let Some(frame) = self.pending().get(..frame_len) else {
                 return Step::NeedMore;
             };
             if frame_is_valid(frame) {
@@ -119,7 +130,7 @@ impl TcFrameDetector {
     /// The first `len` bytes: the frame `step` reported.
     #[must_use]
     pub fn frame(&self, len: usize) -> &[u8] {
-        self.buffer.get(..len.min(self.len)).unwrap_or(&[])
+        self.pending().get(..len).unwrap_or(&[])
     }
 
     /// Drops the first `len` bytes once the frame has been taken.
@@ -128,9 +139,11 @@ impl TcFrameDetector {
     }
 
     fn discard(&mut self, count: usize) {
-        let count = count.min(self.len);
-        self.buffer.copy_within(count..self.len, 0);
-        self.len = self.len.saturating_sub(count);
+        self.start = self.start.saturating_add(count).min(self.end);
+        if self.start == self.end {
+            self.start = 0;
+            self.end = 0;
+        }
     }
 }
 

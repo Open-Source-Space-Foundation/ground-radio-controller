@@ -1,19 +1,45 @@
 //! CRC-16/CCITT-FALSE: polynomial 0x1021, initial value 0xFFFF, no reflection,
 //! no final XOR. It is the frame error control field of TC and TM frames.
 
+/// One entry per byte value: the CRC of that byte alone, so a byte of input
+/// costs a lookup instead of eight shifts (about 8 times faster on the stick).
+const TABLE: [u16; 256] = {
+    let mut table = [0_u16; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        // `byte` is below 256, so the cast cannot truncate; and `crc` is built
+        // from it at compile time, where an out-of-range index is a build error.
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::indexing_slicing,
+            clippy::arithmetic_side_effects
+        )]
+        {
+            let mut crc = (byte as u16) << 8;
+            let mut bit = 0;
+            while bit < 8 {
+                crc = if crc & 0x8000 != 0 {
+                    (crc << 1) ^ 0x1021
+                } else {
+                    crc << 1
+                };
+                bit += 1;
+            }
+            table[byte] = crc;
+            byte += 1;
+        }
+    }
+    table
+};
+
 /// The CRC-16 of `data`.
 #[must_use]
 pub fn crc16(data: &[u8]) -> u16 {
     let mut crc: u16 = 0xFFFF;
     for byte in data {
-        crc ^= u16::from(*byte) << 8;
-        for _ in 0..8 {
-            crc = if crc & 0x8000 != 0 {
-                (crc << 1) ^ 0x1021
-            } else {
-                crc << 1
-            };
-        }
+        let [high, _] = crc.to_be_bytes();
+        let index = usize::from(high ^ *byte);
+        crc = (crc << 8) ^ TABLE.get(index).copied().unwrap_or(0);
     }
     crc
 }
