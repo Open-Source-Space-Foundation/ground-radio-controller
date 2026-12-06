@@ -11,6 +11,7 @@ mod control_port;
 mod data_port;
 mod fault;
 mod radio_task;
+#[cfg(feature = "tracing")]
 mod trace;
 mod usb;
 
@@ -88,8 +89,11 @@ async fn radio(sx: V2Radio) -> ! {
 async fn main(spawner: Spawner) {
     fault::set_stack_limit();
     let p = embassy_rp::init(Default::default());
-    trace::init();
-    tracing::info!(version = VERSION_STR, "boot");
+    #[cfg(feature = "tracing")]
+    {
+        trace::init();
+        tracing::info!(version = VERSION_STR, "boot");
+    }
     info!("version={}", VERSION_STR);
 
     // The key and the serial string come from the chip id, read once.
