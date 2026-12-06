@@ -1,9 +1,10 @@
 //! CCSDS framing for the stick: CRC-16/CCITT, TC frame detection, space
-//! packets and TM frame building.
+//! packets and TM frames.
 //!
 //! Every function here takes bytes and returns values. There is no I/O and no
-//! allocation, and input never panics (architecture §4.1).
-#![no_std]
+//! allocation, and input never panics (architecture section 4.1), so the
+//! arithmetic below is checked or saturating and slices are read with `get`.
+#![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![deny(
     clippy::unwrap_used,
@@ -14,17 +15,18 @@
     clippy::cast_possible_truncation
 )]
 
-/// Largest TC frame the stick relays: one LoRa packet minus its 4-byte header.
-pub const MAX_TC_FRAME_LEN: usize = 248;
+mod crc;
+mod space_packet;
+mod tc_frame;
+mod tm_frame;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub use crc::crc16;
+pub use space_packet::{SpacePacketHeader, TcPacket, parse_tc_packet};
+pub use tc_frame::{MAX_TC_FRAME_LEN, Step, TC_RING_LEN, TcFrameDetector, tc_frame_payload};
+pub use tm_frame::{TM_FRAME_LEN, TmFrameBuilder};
 
-    #[test]
-    fn a_tc_frame_and_its_link_header_fit_one_lora_packet() {
-        const LINK_HEADER_LEN: usize = 4;
-        const LORA_MAX_PAYLOAD: usize = 252;
-        assert_eq!(MAX_TC_FRAME_LEN + LINK_HEADER_LEN, LORA_MAX_PAYLOAD);
-    }
-}
+/// The spacecraft ID the stick answers to on the control port.
+pub const SCID: u16 = 0x44;
+
+/// The virtual channel the GDS uses on the control port.
+pub const VCID: u8 = 1;
