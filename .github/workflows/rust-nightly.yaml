@@ -35,7 +35,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - run: nix develop -c cargo mutants --workspace --exclude grc-board-v2 --test-tool nextest
+      - run: nix develop -c cargo mutants --workspace --exclude grc-board --exclude grc-board-v2 --exclude grc-board-v3 --test-tool nextest
 
   coverage:
     name: coverage

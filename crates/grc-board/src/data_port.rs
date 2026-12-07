@@ -2,9 +2,8 @@
 //! the radio receives goes back.
 
 use crate::bus::{DELIVERED, DOWNLINK, POOL, UPLINK, report};
-use embassy_rp::peripherals::USB;
-use embassy_rp::usb::Driver;
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
+use embassy_usb::driver::Driver;
 use grc_ccsds::{Step, TcFrameDetector};
 use grc_fprime::Event;
 use grc_stick::control::Report;
@@ -16,8 +15,7 @@ const PACKET: usize = 64;
 /// The frame pool holds 17 frames. A frame that finds none is dropped and
 /// raises `NoBufferAvailable`, as today's firmware does
 /// (`test_link_recovers_after_frame_buffer_exhaustion` expects the drop).
-#[embassy_executor::task]
-pub(crate) async fn receive(mut port: Receiver<'static, Driver<'static, USB>>) -> ! {
+pub async fn receive<D: Driver<'static>>(mut port: Receiver<'static, D>) -> ! {
     let mut detector = TcFrameDetector::new();
     let mut chunk = [0_u8; PACKET];
     loop {
@@ -59,8 +57,7 @@ async fn drain(detector: &mut TcFrameDetector) {
 }
 
 /// Writes received packets to the host.
-#[embassy_executor::task]
-pub(crate) async fn transmit(mut port: Sender<'static, Driver<'static, USB>>) -> ! {
+pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>) -> ! {
     port.wait_connection().await;
     loop {
         let packet = DOWNLINK.receive().await;

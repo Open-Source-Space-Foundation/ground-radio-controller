@@ -32,6 +32,7 @@ EVENTS = {
     0x1001E001,  # bootloaderTrigger.KeyRejected
     0x1001E002,  # bootloaderTrigger.BootloaderNotArmed
     0x1001E003,  # bootloaderTrigger.EnteringBootloader
+    0x1001E004,  # bootloaderTrigger.BootloaderUnsupported
     0x10017000,  # uhf.ConfigurationFailed
     0x10017001,  # uhf.SendFailed
     0x10017002,  # uhf.AllocationFailed

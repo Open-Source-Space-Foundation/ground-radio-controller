@@ -18,10 +18,13 @@ shell has the pinned toolchain (`rust-toolchain.toml`) and the cargo tools.
 - `nix flake check`: the same checks as CI, in the Nix sandbox.
 - `make fmt`: all hooks, including `cargo fmt` and `taplo`.
 
-`cargo build` on a host builds the portable crates only. The board crate
-builds for the stick: `make rust-build`, or
+`cargo build` on a host builds the portable crates only. The board crates
+build for the sticks: `make rust-build` builds the v2 and the v3, or
 `cargo run --release -p grc-board-v2 --target thumbv8m.main-none-eabihf` to
-flash a stick on a probe and show RTT.
+flash a v2 on a probe and show RTT. The v3 needs its chip named:
+`probe-rs run --chip STM32U575VI <elf>`. Build one board crate per cargo run:
+the RP2350 and STM32 HALs set different interrupt priority features, and cargo
+would unify them.
 
 ## Rules
 

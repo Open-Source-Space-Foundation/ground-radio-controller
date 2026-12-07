@@ -2,13 +2,12 @@
 
 use crate::bus::{BOOTSEL, RADIO_COMMAND, RADIO_REPLY, REPORTS, RadioCommand, now_ms, report};
 use embassy_futures::select::{Either3, select3};
-use embassy_rp::peripherals::USB;
-use embassy_rp::usb::Driver;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
+use embassy_usb::driver::Driver;
 use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
 use grc_fprime::{Command, decode_command};
-use grc_stick::config::{RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS, V2_FREQUENCY_RANGE_HZ};
+use grc_stick::config::{RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS};
 use grc_stick::control::{Control, Effect, Report};
 use grc_stick::downlink::Downlink;
 
@@ -20,11 +19,22 @@ fn scid_of(frame: &[u8]) -> Option<u16> {
     Some(u16::from_be_bytes([*a, *b]) & 0x03FF)
 }
 
-/// Reads GDS commands and runs them.
-#[embassy_executor::task]
-pub(crate) async fn receive(mut port: Receiver<'static, Driver<'static, USB>>, key: u32) -> ! {
+/// Reads GDS commands and runs them. `range_hz` is the `SET_FREQ` range of
+/// the board's radio module, and `bootloader_entry` whether it can reboot into
+/// its bootloader on command.
+pub async fn receive<D: Driver<'static>>(
+    mut port: Receiver<'static, D>,
+    key: u32,
+    range_hz: (u32, u32),
+    bootloader_entry: bool,
+) -> ! {
     let mut detector = TcFrameDetector::new();
-    let mut control = Control::new(key, V2_FREQUENCY_RANGE_HZ);
+    let control = Control::new(key, range_hz);
+    let mut control = if bootloader_entry {
+        control
+    } else {
+        control.without_bootloader_entry()
+    };
     let mut chunk = [0_u8; PACKET];
     loop {
         port.wait_connection().await;
@@ -87,8 +97,8 @@ async fn dispatch(control: &mut Control, decoded: Result<Command, grc_fprime::Re
     }
 }
 
-async fn write_frame(
-    port: &mut Sender<'static, Driver<'static, USB>>,
+async fn write_frame<D: Driver<'static>>(
+    port: &mut Sender<'static, D>,
     frame: &[u8; TM_FRAME_LEN],
 ) -> bool {
     for chunk in frame.chunks(PACKET) {
@@ -100,9 +110,9 @@ async fn write_frame(
 }
 
 /// Packs reports into TM frames and writes them out. Also the one place that
-/// reboots into BOOTSEL, after the frame carrying `EnteringBootloader` is out.
-#[embassy_executor::task]
-pub(crate) async fn transmit(mut port: Sender<'static, Driver<'static, USB>>) -> ! {
+/// reboots into the chip's bootloader (`reboot`), after the frame carrying
+/// `EnteringBootloader` is out.
+pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, reboot: fn() -> !) -> ! {
     let mut downlink = Downlink::new();
     let boot = Instant::now();
     let now = || Instant::now().duration_since(boot).as_millis();
@@ -145,7 +155,7 @@ pub(crate) async fn transmit(mut port: Sender<'static, Driver<'static, USB>>) ->
                 // An unread port must not block the reset the operator asked for.
                 let _timed_out =
                     with_timeout(Duration::from_millis(RESET_FLUSH_DEADLINE_MS), flush).await;
-                embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+                reboot();
             }
         }
     }

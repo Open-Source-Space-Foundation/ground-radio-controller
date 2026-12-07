@@ -7,6 +7,13 @@ Zephyr firmware is versioned by its commit hash and releases.
 
 ### Added
 
+- `grc-board-v3`, the v3 stick firmware (STM32U575, SX1262): the same tasks
+  and portable crates as the v2, on `embassy-stm32`. `grc-board` holds what
+  the two boards share (the tasks, the USB identity, the `tracing`
+  subscriber). The v3 reports `BootloaderUnsupported` for a bootloader
+  trigger, as the Zephyr v3 does. `nix build .#firmware-v3` (and
+  `-v3-sf8`), and a `rust-v3` bench build.
+
 - Cargo workspace with the crates `grc-ccsds`, `grc-fprime`, `grc-stick`,
   `grc-radio` and `grc-board-v2`, pinned to Rust 1.96.0 (step 2 of the
   implementation plan in `research/rust-spike`).

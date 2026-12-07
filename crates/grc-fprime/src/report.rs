@@ -98,6 +98,8 @@ pub enum Event {
     BootloaderNotArmed,
     /// The stick is about to reboot into BOOTSEL.
     EnteringBootloader,
+    /// The board cannot enter its bootloader on command (the v3).
+    BootloaderUnsupported,
 }
 
 impl Event {
@@ -120,6 +122,7 @@ impl Event {
             Self::BootloaderKeyRejected { .. } => event::BOOTLOADER_KEY_REJECTED,
             Self::BootloaderNotArmed => event::BOOTLOADER_NOT_ARMED,
             Self::EnteringBootloader => event::ENTERING_BOOTLOADER,
+            Self::BootloaderUnsupported => event::BOOTLOADER_UNSUPPORTED,
         }
     }
 }
@@ -179,7 +182,8 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
         Event::NoOpReceived
         | Event::NoBufferAvailable
         | Event::BootloaderNotArmed
-        | Event::EnteringBootloader => {}
+        | Event::EnteringBootloader
+        | Event::BootloaderUnsupported => {}
     }
     w.finish()
 }

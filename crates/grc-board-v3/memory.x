@@ -1,0 +1,6 @@
+/* STM32U575VI: 2 MiB flash, 768 KiB SRAM (SRAM1, SRAM2 and SRAM3 are
+   contiguous). */
+MEMORY {
+    FLASH : ORIGIN = 0x08000000, LENGTH = 2048K
+    RAM   : ORIGIN = 0x20000000, LENGTH = 768K
+}

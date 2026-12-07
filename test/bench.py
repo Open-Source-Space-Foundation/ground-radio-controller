@@ -240,8 +240,11 @@ def is_rust_build(stick: Stick) -> bool:
 def _build_rust_image(stick: Stick) -> None:
     """Build the Rust firmware with nix and copy it to today's file names, so
     flashing, attach, gdb and the tests need no other change."""
-    # rust-v2 builds .#firmware-v2, rust-v2-sf8 builds .#firmware-v2-sf8.
-    package = "firmware-" + stick.build.removeprefix(RUST_BUILD_PREFIX)
+    # rust-v2 builds .#firmware-v2, rust-v2-sf8 builds .#firmware-v2-sf8, and
+    # likewise for the v3. The board crate and its files are named for the board.
+    kind = stick.build.removeprefix(RUST_BUILD_PREFIX)
+    package = "firmware-" + kind
+    crate = "grc-board-" + kind.split("-")[0]
     command = ["nix", "build", f".#{package}", "--no-link", "--print-out-paths"]
     print("+", " ".join(command), flush=True)
     out = subprocess.run(
@@ -251,8 +254,10 @@ def _build_rust_image(stick: Stick) -> None:
     if target.exists():
         shutil.rmtree(target)
     target.mkdir(parents=True)
-    shutil.copy(Path(out) / "grc-board-v2.elf", target / "zephyr.elf")
-    shutil.copy(Path(out) / "grc-board-v2.uf2", target / "zephyr.uf2")
+    shutil.copy(Path(out) / f"{crate}.elf", target / "zephyr.elf")
+    uf2 = Path(out) / f"{crate}.uf2"  # only the RP2350 image has one
+    if uf2.is_file():
+        shutil.copy(uf2, target / "zephyr.uf2")
     dictionary_path = target / DICTIONARY
     dictionary_path.parent.mkdir(parents=True)
     shutil.copy(Path(out) / "dictionary.json", dictionary_path)

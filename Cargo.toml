@@ -21,6 +21,7 @@ grc-ccsds = { path = "crates/grc-ccsds" }
 grc-fprime = { path = "crates/grc-fprime" }
 grc-stick = { path = "crates/grc-stick" }
 grc-radio = { path = "crates/grc-radio" }
+grc-board = { path = "crates/grc-board", default-features = false }
 
 # Link-time proof that input never panics (architecture section 14.3).
 no-panic = "0.1"
@@ -53,6 +54,13 @@ embassy-rp = { version = "0.10", features = [
   "critical-section-impl",
   "defmt",
   "binary-info",
+] }
+embassy-stm32 = { version = "0.6", features = [
+  "stm32u575vi",
+  "time-driver-any",
+  "time",
+  "exti",
+  "defmt",
 ] }
 embassy-time = { version = "0.5", features = ["defmt"] }
 embassy-sync = "0.8"

@@ -34,6 +34,8 @@ pub struct Control {
     bootloader: Bootloader,
     dispatched: u32,
     freq_range_hz: (u32, u32),
+    /// Whether the board can reboot into its bootloader on command.
+    bootloader_entry: bool,
 }
 
 impl Control {
@@ -45,7 +47,17 @@ impl Control {
             bootloader: Bootloader::new(key),
             dispatched: 0,
             freq_range_hz,
+            bootloader_entry: true,
         }
+    }
+
+    /// For a board that cannot reboot into its bootloader (the v3): a
+    /// `TRIGGER_BOOTLOADER` that would enter it reports `BootloaderUnsupported`
+    /// and fails instead.
+    #[must_use]
+    pub const fn without_bootloader_entry(mut self) -> Self {
+        self.bootloader_entry = false;
+        self
     }
 
     /// Handles one decoded command packet at `now_ms`, calling `report` for
@@ -144,6 +156,11 @@ impl Control {
             }
             Outcome::NotArmed => {
                 report(Report::Event(Event::BootloaderNotArmed));
+                complete(opcode, CmdResponse::ExecutionError, report);
+                Effect::None
+            }
+            Outcome::Entering if !self.bootloader_entry => {
+                report(Report::Event(Event::BootloaderUnsupported));
                 complete(opcode, CmdResponse::ExecutionError, report);
                 Effect::None
             }
@@ -383,6 +400,28 @@ mod tests {
         );
         assert_eq!(effect, Effect::EnterBootsel);
         assert_eq!(events(&reports).last(), Some(&Event::EnteringBootloader));
+    }
+
+    #[test]
+    fn a_board_without_bootloader_entry_reports_unsupported_and_fails() {
+        let mut control = Control::new(KEY, RANGE).without_bootloader_entry();
+        run(&mut control, Ok(Command::ArmBootloader { key: KEY }), 0);
+        let (effect, reports) = run(
+            &mut control,
+            Ok(Command::TriggerBootloader { key: KEY }),
+            1_000,
+        );
+        assert_eq!(effect, Effect::None);
+        assert_eq!(
+            events(&reports)[1..],
+            [
+                Event::BootloaderUnsupported,
+                Event::OpCodeError {
+                    opcode: opcode::TRIGGER_BOOTLOADER,
+                    response: CmdResponse::ExecutionError
+                },
+            ]
+        );
     }
 
     #[test]

@@ -32,9 +32,12 @@ export GRC_VERSION
 .PHONY: rust-check rust-test rust-build rust-repro rust-no-panic rust-miri rust-fuzz rust-kani
 rust-check: ## Format, lint and document the Rust workspace
 	cargo fmt --check
-	cargo clippy --workspace --exclude grc-board-v2 --all-targets -- -Dwarnings
+	cargo clippy --workspace --exclude grc-board --exclude grc-board-v2 --exclude grc-board-v3 --all-targets -- -Dwarnings
 	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
+	# One run per chip: the RP2350 and STM32 HALs set different interrupt
+	# priority features, which cargo would unify in a single run.
 	GRC_VERSION=check cargo clippy -p grc-board-v2 --target thumbv8m.main-none-eabihf -- -Dwarnings
+	GRC_VERSION=check cargo clippy -p grc-board-v3 --target thumbv8m.main-none-eabihf -- -Dwarnings
 
 # `no-panic` needs unwinding: with `panic = abort` its guard never fires.
 rust-no-panic: ## Link the input-handling functions with a no-panic proof
@@ -57,8 +60,9 @@ rust-test: ## Run the Rust tests on the host
 	cargo nextest run
 	cargo test --doc
 
-rust-build: ## Build the v2 firmware (needs flip-link)
+rust-build: ## Build the v2 and v3 firmware (needs flip-link)
 	cargo build --release -p grc-board-v2 --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-board-v3 --target thumbv8m.main-none-eabihf
 
 rust-repro: ## Check that two builds in different directories are identical
 	scripts/rust-repro.sh

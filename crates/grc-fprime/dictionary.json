@@ -2491,6 +2491,14 @@
       "id": 268558339,
       "format": "Rebooting into the ROM USB bootloader",
       "annotation": "Rebooting into the ROM bootloader now"
+    },
+    {
+      "name": "ReferenceDeployment.bootloaderTrigger.BootloaderUnsupported",
+      "severity": "WARNING_LO",
+      "formalParams": [],
+      "id": 268558340,
+      "format": "This board cannot enter its bootloader remotely",
+      "annotation": "This board has no remote bootloader entry"
     }
   ],
   "telemetryChannels": [

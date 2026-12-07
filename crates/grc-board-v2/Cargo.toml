@@ -19,11 +19,10 @@ embassy-rp.workspace = true
 embassy-time.workspace = true
 embassy-sync.workspace = true
 embassy-embedded-hal.workspace = true
-embassy-futures.workspace = true
 embassy-usb.workspace = true
 static_cell.workspace = true
 tracing = { workspace = true, optional = true }
-tracing-core = { workspace = true, optional = true }
+grc-board.workspace = true
 grc-ccsds.workspace = true
 grc-fprime.workspace = true
 grc-stick.workspace = true
@@ -35,11 +34,15 @@ default = ["tracing"]
 # The `tracing` subscriber over RTT. Building without it gives its flash and RAM
 # cost (architecture section 12); the events then go nowhere and `defmt` carries
 # the logs.
-tracing = ["dep:tracing", "dep:tracing-core"]
+tracing = ["dep:tracing", "grc-board/tracing"]
 # Each one makes the stick fail on purpose a few seconds after boot, to check
 # the panic and stack overflow recovery on hardware.
 fault-test-panic = []
 fault-test-overflow = []
+
+# `link.x` comes from cortex-m-rt, so the crate is needed without being named.
+[package.metadata.cargo-machete]
+ignored = ["cortex-m-rt"]
 
 [lints]
 workspace = true

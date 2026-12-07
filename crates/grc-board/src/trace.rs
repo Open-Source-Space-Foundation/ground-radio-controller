@@ -171,7 +171,7 @@ static ARENA: BootArena = BootArena {
 };
 
 /// Installs the subscriber for the whole program. Call it once, first.
-pub(crate) fn init() {
+pub fn init() {
     let dispatch = dispatcher::Dispatch::new(RttSubscriber);
     if dispatcher::set_global_default(dispatch).is_err() {
         defmt::error!("tracing: a subscriber was already installed");

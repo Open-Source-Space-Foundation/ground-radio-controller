@@ -1,0 +1,30 @@
+[package]
+name = "grc-board"
+description = "What the v2 and v3 stick firmware share: the tasks, the USB identity and tracing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+defmt.workspace = true
+embassy-time.workspace = true
+embassy-sync.workspace = true
+embassy-futures.workspace = true
+embassy-usb.workspace = true
+static_cell.workspace = true
+tracing-core = { workspace = true, optional = true }
+grc-ccsds.workspace = true
+grc-fprime.workspace = true
+grc-stick.workspace = true
+grc-radio.workspace = true
+
+[features]
+default = ["tracing"]
+# The `tracing` subscriber over RTT (architecture section 12).
+tracing = ["dep:tracing-core"]
+
+[lints]
+workspace = true

@@ -47,7 +47,7 @@ impl Stats {
 }
 
 /// Starts the radio, retrying, then runs the policy forever.
-pub(crate) async fn run<R: Radio>(mut radio: R, init: impl AsyncFnMut(&mut R) -> bool) -> ! {
+pub async fn run<R: Radio>(mut radio: R, init: impl AsyncFnMut(&mut R) -> bool) -> ! {
     let mut machine = Machine::new();
     let mut stats = Stats::new();
     let mut init = init;

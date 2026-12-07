@@ -150,6 +150,8 @@
               ./deny.toml
               ./.cargo
               ./crates
+              # Read by a test in grc-ccsds.
+              ./research/bench/gds-session
             ];
           };
           common = {
@@ -157,27 +159,28 @@
             strictDeps = true;
           };
           host = common // {
-            cargoExtraArgs = "--workspace --exclude grc-board-v2";
+            cargoExtraArgs = "--workspace --exclude grc-board --exclude grc-board-v2 --exclude grc-board-v3";
           };
           cargoArtifacts = craneLib.buildDepsOnly host;
-          firmwareArgs = common // {
-            pname = "grc-board-v2";
-            version = "0.0.0";
-            cargoExtraArgs = "-p grc-board-v2 --target thumbv8m.main-none-eabihf";
-            nativeBuildInputs = [
-              pkgs.flip-link
-              pkgs.picotool
-            ];
-            doCheck = false;
-            GRC_VERSION = self.rev or self.dirtyRev;
-          };
-          # The image the HIL bench flashes: the `rust-v2` and `rust-v2-sf8`
-          # build kinds in test/bench.py. The spreading factor is a build
-          # setting (ADR 0007); the CI images and the bench's v3 run SF8.
+          firmwareArgs =
+            board:
+            common
+            // {
+              pname = "grc-${board}";
+              version = "0.0.0";
+              cargoExtraArgs = "-p grc-${board} --target thumbv8m.main-none-eabihf";
+              nativeBuildInputs = [ pkgs.flip-link ] ++ pkgs.lib.optional (board == "board-v2") pkgs.picotool;
+              doCheck = false;
+              GRC_VERSION = self.rev or self.dirtyRev;
+            };
+          # The image the HIL bench flashes: the `rust-v2`, `rust-v2-sf8`,
+          # `rust-v3` and `rust-v3-sf8` build kinds in test/bench.py. The
+          # spreading factor is a build setting (ADR 0007); the CI images and
+          # the bench's v3 run SF8.
           firmware =
-            spreadingFactor:
+            board: spreadingFactor:
             craneLib.buildPackage (
-              firmwareArgs
+              firmwareArgs "board-${board}"
               // {
                 GRC_SF = spreadingFactor;
                 # No dependency cache: crane's dummy sources drop memory.x, so
@@ -186,8 +189,10 @@
                 doInstallCargoArtifacts = false;
                 installPhaseCommand = ''
                   mkdir -p $out
-                  cp target/thumbv8m.main-none-eabihf/release/grc-board-v2 $out/grc-board-v2.elf
-                  picotool uf2 convert $out/grc-board-v2.elf $out/grc-board-v2.uf2 --family rp2350-arm-s
+                  cp target/thumbv8m.main-none-eabihf/release/grc-board-${board} $out/grc-board-${board}.elf
+                  ${pkgs.lib.optionalString (
+                    board == "v2"
+                  ) "picotool uf2 convert $out/grc-board-v2.elf $out/grc-board-v2.uf2 --family rp2350-arm-s"}
                   cp crates/grc-fprime/dictionary.json $out/dictionary.json
                 '';
               }
@@ -195,8 +200,10 @@
         in
         {
           packages = {
-            firmware-v2 = firmware "7";
-            firmware-v2-sf8 = firmware "8";
+            firmware-v2 = firmware "v2" "7";
+            firmware-v2-sf8 = firmware "v2" "8";
+            firmware-v3 = firmware "v3" "7";
+            firmware-v3-sf8 = firmware "v3" "8";
           };
           checks = {
             rust-fmt = craneLib.cargoFmt { inherit src; };

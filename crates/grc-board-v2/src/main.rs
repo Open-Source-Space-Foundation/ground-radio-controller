@@ -6,14 +6,8 @@
 #![no_std]
 #![no_main]
 
-mod bus;
-mod control_port;
-mod data_port;
 mod fault;
-mod radio_task;
-#[cfg(feature = "tracing")]
-mod trace;
-mod usb;
+mod tasks;
 
 use defmt::{info, unwrap};
 use defmt_rtt as _;
@@ -23,13 +17,15 @@ use embassy_rp::block::ImageDef;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, SPI1};
 use embassy_rp::spi::{Async, Config as SpiConfig, Spi};
+use embassy_rp::usb::Driver;
 use embassy_rp::{bind_interrupts, dma, otp};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::Delay;
 use grc_radio::sx126x::{Config as RadioConfig, Pins, Sx126x};
 use grc_stick::bootloader::key_from_chip_id;
-use grc_stick::config::BOOT_FREQUENCY_HZ;
+use grc_stick::config::{BOOT_FREQUENCY_HZ, V2_FREQUENCY_RANGE_HZ};
+use grc_stick::serial::{SerialBuf, serial_from_bytes};
 use static_cell::StaticCell;
 
 bind_interrupts!(struct Irqs {
@@ -82,7 +78,7 @@ type V2Radio = Sx126x<
 
 #[embassy_executor::task]
 async fn radio(sx: V2Radio) -> ! {
-    radio_task::run(sx, async |radio: &mut V2Radio| radio.init().await.is_ok()).await
+    grc_board::radio_task::run(sx, async |radio: &mut V2Radio| radio.init().await.is_ok()).await
 }
 
 #[embassy_executor::main]
@@ -91,30 +87,31 @@ async fn main(spawner: Spawner) {
     let p = embassy_rp::init(Default::default());
     #[cfg(feature = "tracing")]
     {
-        trace::init();
+        grc_board::trace::init();
         tracing::info!(version = VERSION_STR, "boot");
     }
     info!("version={}", VERSION_STR);
 
     // The key and the serial string come from the chip id, read once.
     let chip_id = unwrap!(otp::get_chipid().map_err(|_| "chip id unreadable"));
-    static SERIAL: StaticCell<usb::Serial> = StaticCell::new();
-    let serial = SERIAL.init(usb::serial_from_chip_id(chip_id));
-    let serial = unwrap!(core::str::from_utf8(serial).map_err(|_| "serial is not text"));
+    static SERIAL: StaticCell<SerialBuf> = StaticCell::new();
+    let serial = serial_from_bytes(&chip_id.to_be_bytes(), SERIAL.init([0; 32]));
     info!("serial={}", serial);
 
     // The USB ports come up before the radio starts, so the control port
     // answers (and BOOTSEL works) even when the radio does not.
-    let (control, data) = usb::start(spawner, p.USB, serial);
+    let (device, control, data) = grc_board::usb::build(Driver::new(p.USB, tasks::Irqs), serial);
     let (control_tx, control_rx) = control.split();
     let (data_tx, data_rx) = data.split();
-    spawner.spawn(unwrap!(control_port::receive(
+    spawner.spawn(unwrap!(tasks::usb(device)));
+    spawner.spawn(unwrap!(tasks::control_receive(
         control_rx,
-        key_from_chip_id(chip_id)
+        key_from_chip_id(chip_id),
+        V2_FREQUENCY_RANGE_HZ
     )));
-    spawner.spawn(unwrap!(control_port::transmit(control_tx)));
-    spawner.spawn(unwrap!(data_port::receive(data_rx)));
-    spawner.spawn(unwrap!(data_port::transmit(data_tx)));
+    spawner.spawn(unwrap!(tasks::control_transmit(control_tx)));
+    spawner.spawn(unwrap!(tasks::data_receive(data_rx)));
+    spawner.spawn(unwrap!(tasks::data_transmit(data_tx)));
 
     // The radio module's supply is held high for the life of the stick.
     static RF_POWER: StaticCell<Output<'static>> = StaticCell::new();

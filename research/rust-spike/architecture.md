@@ -36,12 +36,17 @@ grc-stick     no_std. The stick's behavior: relay policy, command dispatch,
               bootloader state machine, configuration constants.
 grc-radio     The Radio trait, the SX126x adapter (lora-phy or a thin driver)
               and a host fake.
-grc-board-v2  The binary: pins, USB, Embassy tasks, panic handler, the
-              tracing-to-RTT subscriber.
+grc-board     What the boards share: the control, data and radio tasks as
+              generic functions, the channels between them, the USB
+              identity, the tracing-to-RTT subscriber.
+grc-board-v2  The v2 binary (RP2350): pins, USB driver, task wrappers, reset
+              paths, panic handler.
+grc-board-v3  The v3 binary (STM32U575): the same for the v3.
 ```
 
-Each crate depends only on the ones listed before it, except `grc-board-v2`,
-which depends on all of them.
+Each crate depends only on the ones listed before it, except the board
+crates, which depend on all of them. Embassy tasks cannot be generic, so each
+board spawns thin wrappers that fix its USB driver type.
 
 ## 3. Interfaces
 
@@ -54,7 +59,7 @@ which depends on all of them.
 | **TC frame detector** (data port) | `push(&mut self, bytes) -> impl Iterator<Item = Detected>`, where `Detected` is `Frame(&[u8])` or `Oversize(len)` | Byte-by-byte slide, header match with any SCID and VCID, length ≤ 248, CRC-16 check, silent discard of junk | Five HIL tests pin its behavior. The deepest module in the stick |
 | **Control uplink** (`if00` in) | `push(&mut self, bytes) -> Option<Result<Command, CmdRejection>>` | TC deframe (SCID 0x44), space packet unwrap, opcode lookup, argument decode | `InvalidCommand` and `MalformedCommand` come from one place |
 | **TM downlink** (`if00` out) | `record(&mut self, Report, now)` and `poll(&mut self, now) -> Option<&[u8; 1024]>` | Per-APID sequence counts, packing packets into a frame, the 10 ms flush, 0x44 idle fill, CRC | The current time is passed in, so the flush deadline can be tested without waiting |
-| **Radio** | `async send(&mut self, payload) -> Result`, `async recv(&mut self, buf) -> Result<RxMeta>`, `async set_frequency(&mut self, hz) -> Result` | Chip driver, modem config, BUSY handling, TCXO, RF switch | The v3's SX1276 is the next adapter if the spike is a go, and the host fake is a second. Two adapters make it a real seam |
+| **Radio** | `async send(&mut self, payload) -> Result`, `async recv(&mut self, buf) -> Result<RxMeta>`, `async set_frequency(&mut self, hz) -> Result` | Chip driver, modem config, BUSY handling, TCXO, RF switch | The v3 has the same SX1262 (E22-400M30S), so the same driver runs on both boards; the host fake is the second adapter |
 | **Board** | `chip_id() -> [u8; 8]`, `reset_to_bootsel() -> !`, `reset() -> !` | HWINFO and ROM calls per chip family | RP2350 now, STM32 next. Makes the bootloader key derivation testable |
 
 <!-- markdownlint-enable MD013 MD060 -->
@@ -712,9 +717,11 @@ From `tokio-rs/tokio`'s workflows and manifests:
     faults that panic, not a hung task.
 11. **How much carries over to the v3 and v5e?** `grc-ccsds`, `grc-fprime`,
     `grc-stick` and the `Radio` trait should hold everything except pins and
-    the chip driver. Before freezing the `Radio` interface, check that Embassy
-    supports STM32 USB and that an SX1276 driver exists (the prerequisite in
-    #74).
+    the chip driver. Answered by the v3 port: Embassy supports the STM32U575's
+    USB, and the v3's radio is an SX1262, not the SX1276 this question
+    assumed, so the SX126x driver is reused unchanged. What changed was the
+    chip, the pins and the reset path, plus one portable change: a board that
+    cannot enter its bootloader (`BootloaderUnsupported`).
 12. **Is a pinned nightly acceptable in CI?** Recommended: yes, for Miri and
     `cargo-fuzz` only. The firmware always builds on stable (§14.6).
 13. **Cross-task model checking.** Recommended: host simulation tests first,
