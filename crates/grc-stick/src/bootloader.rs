@@ -93,6 +93,62 @@ impl Bootloader {
     }
 }
 
+/// Kani proofs: `cargo kani -p grc-stick`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn any_input() -> Input {
+        let key = kani::any();
+        if kani::any() {
+            Input::Arm { key }
+        } else {
+            Input::Trigger { key }
+        }
+    }
+
+    /// A stick with no key never enters the bootloader, whatever the commands.
+    #[kani::proof]
+    #[kani::unwind(4)]
+    fn a_stick_without_a_key_never_enters() {
+        let mut boot = Bootloader::new(0);
+        for _ in 0..3 {
+            let outcome = boot.step(any_input(), kani::any());
+            assert!(matches!(outcome, Outcome::KeyRejected { .. }));
+        }
+    }
+
+    /// Entering takes the right key on a trigger that follows an arm with the
+    /// right key by no more than the window.
+    #[kani::proof]
+    fn entering_needs_the_key_and_an_open_window() {
+        let expected: u32 = kani::any();
+        let mut boot = Bootloader::new(expected);
+        let armed_at: u64 = kani::any();
+        let before = boot.step(Input::Arm { key: kani::any() }, armed_at);
+        let now: u64 = kani::any();
+        let key: u32 = kani::any();
+        let outcome = boot.step(Input::Trigger { key }, now);
+        if outcome == Outcome::Entering {
+            let window_ms = u64::from(BOOTLOADER_ARM_WINDOW_S) * 1000;
+            assert!(expected != 0 && key == expected);
+            assert_eq!(before, Outcome::Armed);
+            assert!(now.saturating_sub(armed_at) <= window_ms);
+        }
+    }
+
+    /// Any command, right or wrong, leaves the stick unarmed after a trigger,
+    /// so a second trigger never enters.
+    #[kani::proof]
+    fn a_trigger_always_disarms() {
+        let mut boot = Bootloader::new(kani::any());
+        let _ = boot.step(any_input(), kani::any());
+        let _ = boot.step(Input::Trigger { key: kani::any() }, kani::any());
+        let again = boot.step(Input::Trigger { key: kani::any() }, kani::any());
+        assert!(again != Outcome::Entering);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

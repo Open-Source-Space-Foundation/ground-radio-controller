@@ -31,6 +31,29 @@ impl Throttle {
     }
 }
 
+/// Kani proofs: `cargo kani -p grc-stick`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    /// Between clears, no more than `limit` emits are allowed.
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn never_more_than_the_limit_between_clears() {
+        let limit: u8 = kani::any();
+        kani::assume(limit <= 4);
+        let mut throttle = Throttle::new(limit);
+        let mut allowed = 0_u8;
+        for _ in 0..5 {
+            if throttle.allow() {
+                allowed += 1;
+            }
+        }
+        assert!(allowed <= limit);
+        assert_eq!(allowed, limit.min(5));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
