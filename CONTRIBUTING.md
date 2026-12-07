@@ -37,7 +37,8 @@ flash a stick on a probe and show RTT.
   firmware.
   `cargo +nightly miri test -p grc-ccsds -p grc-fprime -p grc-stick` runs the
   portable tests under Miri. `cd fuzz && cargo +nightly fuzz run tc_detector`
-  (or `decode_command`) runs a fuzz target.
+  (or `decode_command`) runs a fuzz target. `cargo kani -p grc-stick` runs the
+  Kani proofs; Kani comes from the flake.
 - **Dependencies.** Add versions in `[workspace.dependencies]`, then inherit
   them with `.workspace = true`. `cargo deny check` and `cargo machete` must
   pass.

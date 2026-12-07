@@ -40,8 +40,73 @@
       # The compiler the firmware builds with, read from rust-toolchain.toml.
       rustToolchain = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
+      # Kani is not in nixpkgs. This unpacks the release bundle the way
+      # `cargo kani setup` would, and links the nightly it was built against,
+      # so nothing is downloaded or installed outside the store. Checked on
+      # aarch64-darwin only; the Linux hash is prefetched but not built here.
+      kani =
+        pkgs:
+        let
+          version = "0.68.0";
+          bundles = {
+            aarch64-darwin = {
+              target = "aarch64-apple-darwin";
+              hash = "sha256-pdOaXV50glOlU6pi8pXGw5coeSeijl4yaR1/8u2gw5g=";
+            };
+            x86_64-linux = {
+              target = "x86_64-unknown-linux-gnu";
+              hash = "sha256-MuK0hNc+3gu/ZKLPCHnEJZQiSX2K7E7mfUSN6a54Q9M=";
+            };
+          };
+          bundle = bundles.${pkgs.stdenv.hostPlatform.system} or null;
+          # The nightly named in the bundle's `rust-toolchain-version`.
+          toolchain = pkgs.rust-bin.nightly."2026-08-21".default.override {
+            extensions = [
+              "rustc-dev"
+              "llvm-tools"
+              "rust-src"
+            ];
+          };
+        in
+        if bundle == null then
+          null
+        else
+          pkgs.stdenv.mkDerivation {
+            pname = "kani";
+            inherit version;
+            src = pkgs.fetchurl {
+              url = "https://github.com/model-checking/kani/releases/download/kani-${version}/kani-${version}-${bundle.target}.tar.gz";
+              inherit (bundle) hash;
+            };
+            sourceRoot = "kani-${version}";
+            nativeBuildInputs = pkgs.lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
+            buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [
+              pkgs.stdenv.cc.cc.lib
+              pkgs.zlib
+            ];
+            dontFixup = pkgs.stdenv.isDarwin;
+            installPhase = ''
+              mkdir -p $out/bin $out/kani-${version}
+              cp -r . $out/kani-${version}
+              ln -s ${toolchain} $out/kani-${version}/toolchain
+              # goto-cc preprocesses with a tool named gcc.
+              ln -s ${pkgs.stdenv.cc}/bin/cc $out/kani-${version}/bin/gcc
+              for name in cargo-kani kani; do
+                cat > $out/bin/$name <<EOF
+              #!${pkgs.runtimeShell}
+              export KANI_HOME=$out
+              export PATH=$out/kani-${version}/bin:${toolchain}/bin:\$PATH
+              exec -a $name $out/kani-${version}/bin/kani-driver "\$@"
+              EOF
+                chmod +x $out/bin/$name
+              done
+            '';
+          };
+
       rustTools =
-        pkgs: with pkgs; [
+        pkgs:
+        with pkgs;
+        [
           (rustToolchain pkgs)
           flip-link
           taplo
@@ -54,7 +119,8 @@
           cargo-binutils
           cargo-spellcheck
           cargo-llvm-cov
-        ];
+        ]
+        ++ pkgs.lib.optional (kani pkgs != null) (kani pkgs);
 
       # The Rust workspace: a build of the portable crates for the host, the
       # checks CI runs, and the v2 firmware. The commit hash is the firmware

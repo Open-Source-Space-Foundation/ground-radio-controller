@@ -64,6 +64,7 @@ unused_must_use = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 missing_docs = "warn"
 unreachable_pub = "warn"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(kani)"] }
 
 [workspace.lints.clippy]
 let_underscore_must_use = "deny"

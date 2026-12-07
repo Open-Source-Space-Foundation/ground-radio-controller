@@ -179,7 +179,7 @@ The cycle counter works under Embassy on the RP2350 (`DWT::cycle_count` after
 
 | Check | Result |
 | --- | --- |
-| Kani proofs (§14.4 of the architecture): which pass, at what bounds, how long | Not run: Kani is not in nixpkgs and was not installed. The step functions are pure, so the harnesses would be small |
+| Kani proofs (§14.4 of the architecture): which pass, at what bounds, how long | Kani 0.68.0 comes from the flake (no install outside Nix). Four proofs of the radio state machine pass in 0.04 s: a step never panics, a failed radio stays failed, a send never starts while one is in progress, a reset only after the retries. The two TM frame proofs did not finish: after more than 15 minutes with the CRC loop, and more than 8 minutes with the CRC stubbed. The rest is tracked in #79 |
 | `no-panic` on the input entry points | Not done. The portable crates deny `unwrap`, indexing and unchecked arithmetic by lint instead, and pass |
 | Fuzzing: targets, total time, crashes found | Two targets in `fuzz/`: `tc_detector` (any bytes in any chunk size; every reported frame fits the limit and has a valid CRC) and `decode_command`. 60 s each: 7.4 million and 86 million runs, no crash |
 | `cargo-mutants`: surviving mutants and why | 325 mutants, 241 caught, 37 unviable, 6 timeouts, 41 missed. Missed ones are `\|` against `^` on disjoint bits, the fake radio, pin helpers that cannot fail in the mock, and an arm the catch-all repeats |
@@ -218,10 +218,10 @@ the static RAM a seventeenth. The portable crates are testable on the host, and
 the GDS accepted the packets with a dictionary trimmed from today's.
 
 **What did not:** `lora-phy` (cannot idle in XOSC, no safe cancel). `tracing`
-(needs an allocator and costs 29 KB of flash, half the image). Kani and
-`no-panic` were not run. Several design points were wrong until the bench ran:
-the reset method, the stack overflow handler, the idle fill, the telemetry
-timing and the frame drop.
+(needs an allocator and costs 29 KB of flash, half the image). `no-panic` was
+not run, and Kani covers only the radio state machine (#79). Several design
+points were wrong until the bench ran: the reset method, the stack overflow
+handler and the idle fill.
 
 **Open questions from the architecture, as answered by the spike:**
 

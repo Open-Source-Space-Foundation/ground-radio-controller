@@ -177,6 +177,92 @@ impl Machine {
     }
 }
 
+/// Kani proofs of the policy: `cargo kani -p grc-stick`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn any_state() -> State {
+        match kani::any::<u8>() % 4 {
+            0 => State::Listening,
+            1 => State::Sending,
+            2 => State::ReArmWait {
+                deadline_ms: kani::any(),
+            },
+            _ => State::Failed,
+        }
+    }
+
+    fn any_input() -> Input {
+        match kani::any::<u8>() % 10 {
+            0 => Input::Uplink,
+            1 => Input::SetFreq(kani::any()),
+            2 => Input::Packet,
+            3 => Input::TxDone,
+            4 => Input::TxError,
+            5 => Input::Tick,
+            6 => Input::RxStarted,
+            7 => Input::RxStartFailed,
+            8 => Input::InitFailed,
+            _ => Input::RetuneFailed,
+        }
+    }
+
+    fn any_machine() -> Machine {
+        let rx_failures: u8 = kani::any();
+        kani::assume(rx_failures < RX_REARM_RETRIES);
+        Machine {
+            state: any_state(),
+            rx_failures,
+        }
+    }
+
+    /// Whatever the state, input and time, a step returns.
+    #[kani::proof]
+    fn step_never_panics() {
+        let mut machine = any_machine();
+        let _ = machine.step(any_input(), kani::any());
+    }
+
+    /// A radio that failed at boot stays failed and never sends or retunes.
+    #[kani::proof]
+    fn failed_is_absorbing() {
+        let mut machine = Machine {
+            state: State::Failed,
+            rx_failures: kani::any(),
+        };
+        let action = machine.step(any_input(), kani::any());
+        assert_eq!(machine.state(), State::Failed);
+        assert!(matches!(
+            action,
+            Action::None | Action::DropFrame | Action::RejectRetune
+        ));
+    }
+
+    /// A send starts only from a state that is receiving or waiting to, and a
+    /// send is never started while one is in progress.
+    #[kani::proof]
+    fn a_send_never_starts_while_sending() {
+        let mut machine = any_machine();
+        let before = machine.state();
+        let action = machine.step(any_input(), kani::any());
+        if action == Action::Send {
+            assert!(matches!(before, State::Listening | State::ReArmWait { .. }));
+            assert_eq!(machine.state(), State::Sending);
+        }
+    }
+
+    /// A reset is asked for only once the retries are used up.
+    #[kani::proof]
+    fn reset_only_after_the_retries() {
+        let mut machine = any_machine();
+        let action = machine.step(Input::RxStartFailed, kani::any());
+        if action == Action::Reset {
+            assert!(machine.rx_failures >= RX_REARM_RETRIES);
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::arithmetic_side_effects)] // tests may panic
 mod tests {
