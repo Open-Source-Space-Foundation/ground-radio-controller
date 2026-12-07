@@ -315,6 +315,8 @@ jobs:
           sed "s/^build = \"$DUT\"/build = \"rust-$board\"/" "$BENCH" > "$RUNNER_TEMP/bench.toml"
           grep -q "^build = \"rust-$board\"" "$RUNNER_TEMP/bench.toml"
           echo "BENCH=$RUNNER_TEMP/bench.toml" >> "$GITHUB_ENV"
+          # The stick under test is now named by its Rust build.
+          echo "NEAR=rust-$board" >> "$GITHUB_ENV"
 
       - name: Build the image under test
         shell: devshell-bash {0}
