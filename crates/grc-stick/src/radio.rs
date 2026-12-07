@@ -76,7 +76,7 @@ pub enum Action {
     /// RX did not start: report `ConfigurationFailed(Receive)` (throttled). The
     /// state is ReArmWait with a new deadline.
     RxRetry,
-    /// Too many RX start failures: log and reset.
+    /// Too many RX start or packet read failures in a row: log and reset.
     Reset,
     /// Drop the frame, count it and report `ConfigurationFailed` (throttled).
     DropFrame,
@@ -88,7 +88,11 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Machine {
     state: State,
+    /// RX starts that failed in a row.
     rx_failures: u8,
+    /// Packet reads that failed in a row. A restart that works does not clear
+    /// it: only a packet that reads well does.
+    rx_lost: u8,
 }
 
 impl Default for Machine {
@@ -104,6 +108,7 @@ impl Machine {
         Self {
             state: State::Listening,
             rx_failures: 0,
+            rx_lost: 0,
         }
     }
 
@@ -132,8 +137,21 @@ impl Machine {
                 self.state = State::Listening;
                 Action::Retune(freq_hz)
             }
-            (State::Listening, Input::Packet) => Action::Deliver,
-            (State::Listening | State::ReArmWait { .. }, Input::RetuneFailed | Input::RxLost) => {
+            (State::Listening, Input::Packet) => {
+                self.rx_lost = 0;
+                Action::Deliver
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::RxLost) => {
+                self.rx_lost = self.rx_lost.saturating_add(1);
+                if self.rx_lost >= RX_REARM_RETRIES {
+                    return Action::Reset;
+                }
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::None
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::RetuneFailed) => {
                 self.state = State::ReArmWait {
                     deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
                 };
@@ -215,9 +233,12 @@ mod proofs {
     fn any_machine() -> Machine {
         let rx_failures: u8 = kani::any();
         kani::assume(rx_failures < RX_REARM_RETRIES);
+        let rx_lost: u8 = kani::any();
+        kani::assume(rx_lost < RX_REARM_RETRIES);
         Machine {
             state: any_state(),
             rx_failures,
+            rx_lost,
         }
     }
 
@@ -234,6 +255,7 @@ mod proofs {
         let mut machine = Machine {
             state: State::Failed,
             rx_failures: kani::any(),
+            rx_lost: kani::any(),
         };
         let action = machine.step(any_input(), kani::any());
         assert_eq!(machine.state(), State::Failed);
@@ -383,6 +405,30 @@ mod tests {
         assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 15 });
     }
 
+    /// A failed read and the restart that works, `times` times.
+    fn lose_and_restart(machine: &mut Machine, times: u8) {
+        for _ in 0..times {
+            assert_eq!(machine.step(Input::RxLost, 0), Action::None);
+            assert_eq!(machine.step(Input::Tick, 5), Action::StartRx);
+            assert_eq!(machine.step(Input::RxStarted, 5), Action::None);
+        }
+    }
+
+    #[test]
+    fn reads_that_keep_failing_reset_the_stick_although_rx_restarts() {
+        let mut machine = Machine::new();
+        lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
+        assert_eq!(machine.step(Input::RxLost, 0), Action::Reset);
+    }
+
+    #[test]
+    fn a_packet_that_reads_well_clears_the_failed_reads() {
+        let mut machine = Machine::new();
+        lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
+        assert_eq!(machine.step(Input::Packet, 0), Action::Deliver);
+        assert_eq!(machine.step(Input::RxLost, 0), Action::None);
+    }
+
     #[test]
     fn a_failed_radio_ignores_everything_else() {
         let mut machine = Machine::new();
@@ -421,6 +467,7 @@ mod tests {
             let mut machine = Machine {
                 state: start,
                 rx_failures: 0,
+                rx_lost: 0,
             };
             let action = machine.step(Input::SetFreq(437_000_000), 0);
             assert!(matches!(action, Action::Retune(_) | Action::RejectRetune));

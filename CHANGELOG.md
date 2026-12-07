@@ -18,7 +18,8 @@ Zephyr firmware is versioned by its commit hash and releases.
   that fails is retried before RX restarts.
 - A failed packet read was dropped silently and could leave the radio task
   spinning on a stuck interrupt line; it now reports `ConfigurationFailed` and
-  restarts RX, and the SX126x driver clears pending events when RX starts.
+  restarts RX (ten reads in a row that fail reset the stick, even when RX
+  restarts), and the SX126x driver clears pending events when RX starts.
   Driver errors the task acted on are logged.
 - The bootloader drain stopped at the first telemetry report and could leave
   `EnteringBootloader` out of the last frame.

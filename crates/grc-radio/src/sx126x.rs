@@ -725,6 +725,14 @@ mod tests {
     }
 
     #[test]
+    fn start_rx_clears_the_pending_events_first() {
+        let bus = Bus::default();
+        block_on(radio(&bus).start_rx()).unwrap();
+        // CLEAR_IRQ_STATUS for every flag.
+        assert!(written(&bus).iter().any(|w| w == &[0x02, 0x03, 0xFF]));
+    }
+
+    #[test]
     fn a_retune_moves_the_carrier_and_recalibrates_the_image() {
         let bus = Bus::default();
         block_on(radio(&bus).set_frequency(470_000_000)).unwrap();

@@ -252,7 +252,9 @@ async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
             // The chip may still hold its interrupt line high, so waiting on
             // it again would spin: leave the listening state, restart RX
             // after the delay (which clears the flags) and say so.
-            machine.step(Input::RxLost, now_ms());
+            if machine.step(Input::RxLost, now_ms()) == Action::Reset {
+                panic!("radio kept failing to read packets");
+            }
             if stats.config_failed.allow() {
                 bus.report(Report::Event(Event::ConfigurationFailed {
                     mode: LoRaMode::Receive,
