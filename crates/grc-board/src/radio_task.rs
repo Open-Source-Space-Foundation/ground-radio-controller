@@ -89,8 +89,8 @@ pub async fn run<R: Radio>(mut radio: R, init: impl AsyncFnMut(&mut R) -> bool) 
         .await;
         match event {
             Either4::First(handle) => uplink(&mut radio, &mut machine, &mut stats, handle).await,
-            Either4::Second(RadioCommand::SetFrequency(hz)) => {
-                retune(&mut radio, &mut machine, hz).await
+            Either4::Second(RadioCommand::SetFrequency { seq, hz }) => {
+                retune(&mut radio, &mut machine, seq, hz).await
             }
             Either4::Third(()) => packet(&mut radio, &mut machine, &mut stats).await,
             Either4::Fourth(()) => rearm(&mut radio, &mut machine, &mut stats).await,
@@ -156,16 +156,16 @@ async fn uplink<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
     }
 }
 
-async fn retune<R: Radio>(radio: &mut R, machine: &mut Machine, hz: u32) {
+async fn retune<R: Radio>(radio: &mut R, machine: &mut Machine, seq: u32, hz: u32) {
     match machine.step(Input::SetFreq(hz), now_ms()) {
         Action::Retune(hz) => {
             let retuned = radio.set_frequency(hz).await.is_ok() && radio.start_rx().await.is_ok();
             if !retuned {
                 machine.step(Input::RetuneFailed, now_ms());
             }
-            RADIO_REPLY.signal(retuned);
+            RADIO_REPLY.signal((seq, retuned));
         }
-        _ => RADIO_REPLY.signal(false),
+        _ => RADIO_REPLY.signal((seq, false)),
     }
 }
 

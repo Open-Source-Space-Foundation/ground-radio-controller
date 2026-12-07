@@ -30,6 +30,7 @@ pub async fn receive<D: Driver<'static>>(
 ) -> ! {
     let mut detector = TcFrameDetector::new();
     let control = Control::new(key, range_hz);
+    let mut seq = 0u32;
     let mut control = if bootloader_entry {
         control
     } else {
@@ -46,13 +47,13 @@ pub async fn receive<D: Driver<'static>>(
             while !rest.is_empty() {
                 let taken = detector.feed(rest);
                 rest = rest.get(taken..).unwrap_or(&[]);
-                run_frames(&mut detector, &mut control).await;
+                run_frames(&mut detector, &mut control, &mut seq).await;
             }
         }
     }
 }
 
-async fn run_frames(detector: &mut TcFrameDetector, control: &mut Control) {
+async fn run_frames(detector: &mut TcFrameDetector, control: &mut Control, seq: &mut u32) {
     loop {
         match detector.step() {
             Step::NeedMore => return,
@@ -71,26 +72,42 @@ async fn run_frames(detector: &mut TcFrameDetector, control: &mut Control) {
                 };
                 detector.consume(len);
                 if let Some(decoded) = command {
-                    dispatch(control, decoded).await;
+                    dispatch(control, seq, decoded).await;
                 }
             }
         }
     }
 }
 
-async fn dispatch(control: &mut Control, decoded: Result<Command, grc_fprime::Rejection>) {
+async fn dispatch(
+    control: &mut Control,
+    seq: &mut u32,
+    decoded: Result<Command, grc_fprime::Rejection>,
+) {
     let effect = control.handle(decoded, now_ms(), &mut report);
     match effect {
         Effect::None => {}
         Effect::SetFreq { freq_hz } => {
+            *seq = seq.wrapping_add(1);
+            let seq = *seq;
             RADIO_REPLY.reset();
-            RADIO_COMMAND
-                .send(RadioCommand::SetFrequency(freq_hz))
-                .await;
-            let retuned = matches!(
-                with_timeout(Duration::from_millis(SET_FREQ_REPLY_MS), RADIO_REPLY.wait()).await,
-                Ok(true)
-            );
+            // The wait covers the send too: the radio may be busy with an
+            // earlier command, and one deadline bounds the whole exchange.
+            let retuned = with_timeout(Duration::from_millis(SET_FREQ_REPLY_MS), async {
+                RADIO_COMMAND
+                    .send(RadioCommand::SetFrequency { seq, hz: freq_hz })
+                    .await;
+                // Replies to earlier commands are skipped. Each one is
+                // consumed, so the loop ends by reply or by the deadline.
+                loop {
+                    let (reply_seq, ok) = RADIO_REPLY.wait().await;
+                    if reply_seq == seq {
+                        break ok;
+                    }
+                }
+            })
+            .await
+            .unwrap_or(false);
             control.set_freq_done(retuned, &mut report);
         }
         Effect::EnterBootsel => BOOTSEL.signal(()),

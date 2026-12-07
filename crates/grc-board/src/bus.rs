@@ -30,8 +30,14 @@ pub struct Packet {
 /// A command for the radio task.
 #[derive(Clone, Copy)]
 pub enum RadioCommand {
-    /// Retune to this frequency in Hz.
-    SetFrequency(u32),
+    /// Retune to this frequency in Hz. The reply carries `seq` back, so a
+    /// late answer to an earlier command is never taken for this one.
+    SetFrequency {
+        /// The command's sequence number.
+        seq: u32,
+        /// The frequency in Hz.
+        hz: u32,
+    },
 }
 
 /// Uplink frames, as handles into [`POOL`], waiting for the radio.
@@ -52,8 +58,9 @@ pub static DELIVERED: Signal<Raw, ()> = Signal::new();
 /// `SET_FREQ` from the control task to the radio task.
 pub static RADIO_COMMAND: Channel<Raw, RadioCommand, 1> = Channel::new();
 
-/// The radio task's answer to a `SET_FREQ`: whether it retuned.
-pub static RADIO_REPLY: Signal<Raw, bool> = Signal::new();
+/// The radio task's answer to a `SET_FREQ`: the command's `seq` and whether it
+/// retuned.
+pub static RADIO_REPLY: Signal<Raw, (u32, bool)> = Signal::new();
 
 /// Raised to reboot into BOOTSEL once the last TM frame is out.
 pub static BOOTSEL: Signal<Raw, ()> = Signal::new();

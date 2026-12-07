@@ -2,8 +2,9 @@
 //!
 //! The trait is the seam between the stick's policy (`grc-stick`) and a chip.
 //! The SX126x driver is the first adapter and the fake the second, so the
-//! radio task's tests run on the host. The v3's SX1276 is the next adapter if
-//! the spike is a go.
+//! radio task's tests run on the host. Both sticks carry an SX1262 (an
+//! E22-400M30S), so this one driver serves both boards. An SX1276 would be the
+//! next adapter if a board needed one.
 //!
 //! The driver is a thin one of our own rather than `lora-phy`, for the reasons
 //! step 1 found: `lora-phy` cannot idle in `STDBY_XOSC`, waits a fixed TCXO

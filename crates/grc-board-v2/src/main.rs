@@ -24,7 +24,7 @@ use embassy_sync::mutex::Mutex;
 use embassy_time::Delay;
 use grc_radio::sx126x::{Config as RadioConfig, Pins, Sx126x};
 use grc_stick::bootloader::key_from_chip_id;
-use grc_stick::config::{BOOT_FREQUENCY_HZ, V2_FREQUENCY_RANGE_HZ};
+use grc_stick::config::{BOOT_FREQUENCY_HZ, E22_400M30S_FREQUENCY_RANGE_HZ};
 use grc_stick::serial::{SerialBuf, serial_from_bytes};
 use static_cell::StaticCell;
 
@@ -107,7 +107,7 @@ async fn main(spawner: Spawner) {
     spawner.spawn(unwrap!(tasks::control_receive(
         control_rx,
         key_from_chip_id(chip_id),
-        V2_FREQUENCY_RANGE_HZ
+        E22_400M30S_FREQUENCY_RANGE_HZ
     )));
     spawner.spawn(unwrap!(tasks::control_transmit(control_tx)));
     spawner.spawn(unwrap!(tasks::data_receive(data_rx)));
