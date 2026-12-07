@@ -152,9 +152,9 @@ jobs:
           nix build .#firmware-v3-sf8 -L
           nix build .#firmware-v1 -L
           nix build .#firmware-v5e -L
-          nix develop -c cargo size --release -p grc-board-v2 \
+          nix develop -c cargo size --release -p grc-board-v2 --bin grc-board-v2 \
             --target thumbv8m.main-none-eabihf -- -A
-          nix develop -c cargo size --release -p grc-board-v3 \
+          nix develop -c cargo size --release -p grc-board-v3 --bin grc-board-v3 \
             --target thumbv8m.main-none-eabihf -- -A
         env:
           GRC_VERSION: ${{ github.sha }}

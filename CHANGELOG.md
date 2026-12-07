@@ -7,6 +7,12 @@ Zephyr firmware is versioned by its commit hash and releases.
 
 ### Fixed
 
+- CI found four faults. The root workspace now excludes `lib/`, because
+  cargo took the F Prime Wasm sequencer for a member and broke the Zephyr
+  builds. `rust-version` is 1.88, which the let chains need. `serde_json` is
+  1.0.157, past two advisories. `deny.toml` lists the three unmaintained
+  notices that have no fix, each with its reason. `cargo size` names its
+  binary.
 - A `SET_FREQ` that timed out could have its late reply taken as the next
   `SET_FREQ`'s answer; replies now carry the command's sequence number.
 - A `SET_FREQ` that timed out was still run when the radio reached it; the

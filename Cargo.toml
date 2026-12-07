@@ -1,6 +1,9 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
+# The F Prime and Zephyr trees hold their own Cargo packages (the Wasm
+# sequencer). They are not part of this workspace.
+exclude = ["lib"]
 # The board crate only builds for the stick, so a plain `cargo build` on a
 # host builds the portable crates. Build the firmware with `make rust-build`.
 default-members = [
@@ -16,7 +19,7 @@ version = "0.0.0"
 edition = "2024"
 # Lowest compiler the portable crates build with (CI checks it). The firmware
 # builds with the pinned toolchain in rust-toolchain.toml.
-rust-version = "1.85"
+rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/Open-Source-Space-Foundation/ground-radio-controller"
 publish = false
