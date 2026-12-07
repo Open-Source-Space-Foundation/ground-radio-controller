@@ -286,11 +286,12 @@ where
         let [hi, lo] = phy.preamble.to_be_bytes();
         self.write(reg::PREAMBLE_MSB, &[hi, lo]).await?;
         // The workaround for the spurious reception of errata 2.3: automatic
-        // IF off, with the intermediate frequency written by hand.
-        self.write(reg::IF_FREQ1, &IF_FREQ).await?;
-        // The detection settings for SF7 to SF12.
+        // IF off first (while it is on, it overwrites the two registers
+        // below), then the intermediate frequency written by hand. This also
+        // holds the detection setting for SF7 to SF12.
         self.write_byte(reg::DETECT_OPTIMIZE, DETECT_OPTIMIZE_SF7_12)
             .await?;
+        self.write(reg::IF_FREQ1, &IF_FREQ).await?;
         self.write_byte(reg::DETECTION_THRESHOLD, 0x0A).await?;
         self.write_byte(reg::SYNC_WORD, sync_word(phy)).await?;
         self.write_byte(reg::MAX_PAYLOAD_LENGTH, 0xFF).await?;
@@ -645,6 +646,14 @@ mod tests {
     #[test]
     fn init_turns_automatic_if_off_in_the_detection_register() {
         assert_eq!(initialised().get(reg::DETECT_OPTIMIZE), 0x43);
+    }
+
+    #[test]
+    fn automatic_if_is_turned_off_before_the_intermediate_frequency_is_written() {
+        let chip = initialised();
+        let log = chip.log.borrow();
+        let position = |address| log.iter().position(|w| w.0 == address).unwrap();
+        assert!(position(reg::DETECT_OPTIMIZE) < position(reg::IF_FREQ1));
     }
 
     #[test]
