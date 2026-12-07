@@ -15,3 +15,13 @@ uf2_family = "rp2350-arm-s"
 crate = "grc-board-v3"
 # The STM32U575VI: probe-rs cannot detect it.
 chip = "STM32U575VI"
+
+[v1]
+crate = "grc-board-v1"
+chip = "RP235x"
+uf2_family = "rp2350-arm-s"
+
+[v5e]
+crate = "grc-board-v5e"
+chip = "RP235x"
+uf2_family = "rp2350-arm-s"

@@ -159,7 +159,7 @@
             strictDeps = true;
           };
           host = common // {
-            cargoExtraArgs = "--workspace --exclude grc-board --exclude grc-board-v2 --exclude grc-board-v3";
+            cargoExtraArgs = "--workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e";
           };
           cargoArtifacts = craneLib.buildDepsOnly host;
           # The sticks (crates/boards.toml): the crate, the probe-rs chip and
@@ -207,6 +207,10 @@
             firmware-v2-sf8 = firmware "v2" "8";
             firmware-v3 = firmware "v3" "7";
             firmware-v3-sf8 = firmware "v3" "8";
+            firmware-v1 = firmware "v1" "7";
+            firmware-v1-sf8 = firmware "v1" "8";
+            firmware-v5e = firmware "v5e" "7";
+            firmware-v5e-sf8 = firmware "v5e" "8";
           };
           checks = {
             rust-fmt = craneLib.cargoFmt { inherit src; };

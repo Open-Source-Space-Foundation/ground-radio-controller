@@ -23,6 +23,12 @@ Zephyr firmware is versioned by its commit hash and releases.
   subscriber). The v3 reports `BootloaderUnsupported` for a bootloader
   trigger, as the Zephyr v3 does. `nix build .#firmware-v3` (and
   `-v3-sf8`), and a `rust-v3` bench build.
+- `grc-board-v5e` (the flight control board v5e as a ground station: the v2's
+  SX126x driver on its own pins and a 10 ms TCXO start) and `grc-board-v1`
+  (the v1 stick: an SX1276, with a new `grc_radio::sx127x` driver and the
+  `hope_rf` module settings). `nix build .#firmware-v1` and `-v5e` (and
+  `-sf8`). Neither is run on hardware yet; the pins come from the Zephyr board
+  definitions and the 433 MHz range of the v1's module is unconfirmed.
 
 - Cargo workspace with the crates `grc-ccsds`, `grc-fprime`, `grc-stick`,
   `grc-radio` and `grc-board-v2`, pinned to Rust 1.96.0 (step 2 of the

@@ -32,7 +32,7 @@ export GRC_VERSION
 .PHONY: rust-check rust-test rust-build rust-run rust-repro rust-no-panic rust-miri rust-fuzz rust-kani
 rust-check: ## Format, lint and document the Rust workspace
 	cargo fmt --check
-	cargo clippy --workspace --exclude grc-board --exclude grc-board-v2 --exclude grc-board-v3 --all-targets -- -Dwarnings
+	cargo clippy --workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e --all-targets -- -Dwarnings
 	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
 	# Its own run too: criterion turns on serde's `std`, which `ssmarshal` (in
 	# embassy-usb) cannot build with.
@@ -40,8 +40,10 @@ rust-check: ## Format, lint and document the Rust workspace
 	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps -p grc-board
 	# One run per chip: the RP2350 and STM32 HALs set different interrupt
 	# priority features, which cargo would unify in a single run.
+	GRC_VERSION=check cargo clippy -p grc-board-v1 --target thumbv8m.main-none-eabihf -- -Dwarnings
 	GRC_VERSION=check cargo clippy -p grc-board-v2 --target thumbv8m.main-none-eabihf -- -Dwarnings
 	GRC_VERSION=check cargo clippy -p grc-board-v3 --target thumbv8m.main-none-eabihf -- -Dwarnings
+	GRC_VERSION=check cargo clippy -p grc-board-v5e --target thumbv8m.main-none-eabihf -- -Dwarnings
 
 # `no-panic` needs unwinding: with `panic = abort` its guard never fires.
 rust-no-panic: ## Link the input-handling functions with a no-panic proof
@@ -65,13 +67,15 @@ rust-test: ## Run the Rust tests on the host
 	cargo nextest run -p grc-board
 	cargo test --doc
 
-rust-build: ## Build the v2 and v3 firmware (needs flip-link)
+rust-build: ## Build the firmware of every stick (needs flip-link)
 	cargo build --release -p grc-board-v2 --target thumbv8m.main-none-eabihf
 	cargo build --release -p grc-board-v3 --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-board-v5e --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-board-v1 --target thumbv8m.main-none-eabihf
 
 # The crate and the probe-rs chip come from crates/boards.toml.
 BOARD ?= v2
-rust-run: ## Flash a stick over the probe and show RTT: make rust-run BOARD=v2|v3
+rust-run: ## Flash a stick over the probe and show RTT: make rust-run BOARD=v1|v2|v3|v5e
 	@set -e; \
 	field() { python3 -c 'import sys, tomllib; print(tomllib.load(open("crates/boards.toml", "rb"))[sys.argv[1]][sys.argv[2]])' $(BOARD) $$1; }; \
 	GRC_VERSION=dev CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUNNER="probe-rs run --chip $$(field chip)" \

@@ -1,10 +1,9 @@
-//! The `Radio` trait, the SX126x driver and a host fake.
+//! The `Radio` trait, the SX126x and SX127x drivers and a host fake.
 //!
 //! The trait is the seam between the stick's policy (`grc-stick`) and a chip.
 //! The SX126x driver is the first adapter and the fake the second, so the
-//! radio task's tests run on the host. Both sticks carry an SX1262 (an
-//! E22-400M30S), so this one driver serves both boards. An SX1276 would be the
-//! next adapter if a board needed one.
+//! radio task's tests run on the host. The v2, v3 and v5e carry an SX126x (an
+//! E22-400M30S), the v1 an SX1276, so each family has its driver.
 //!
 //! The driver is a thin one of our own rather than `lora-phy`, for the reasons
 //! step 1 found: `lora-phy` cannot idle in `STDBY_XOSC`, waits a fixed TCXO
@@ -18,7 +17,9 @@ extern crate std;
 
 pub mod e22_400m30s;
 pub mod fake;
+pub mod hope_rf;
 pub mod sx126x;
+pub mod sx127x;
 
 /// LoRa bandwidth.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

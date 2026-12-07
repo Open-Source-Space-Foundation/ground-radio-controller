@@ -1,0 +1,717 @@
+//! A thin driver for the SX1276 in LoRa mode (the HopeRF module on the v1).
+//!
+//! It follows the shape of the SX126x driver: `irq` waits for one pin (DIO0,
+//! mapped to RX done or TX done) and nothing else, so the task can cancel it,
+//! and a send waits for the chip against a deadline. The chip has no BUSY pin:
+//! every command is a register write, so there is nothing to wait on between
+//! them.
+//!
+//! Not run on hardware yet: the register values come from the datasheet and
+//! Semtech's reference driver, and the tests pin the bytes.
+
+use crate::{Bandwidth, CodingRate, LoraPhy, Radio, RxMeta};
+use embassy_futures::select::{Either, select};
+use embedded_hal::digital::OutputPin;
+use embedded_hal_async::delay::DelayNs;
+use embedded_hal_async::digital::Wait;
+use embedded_hal_async::spi::SpiDevice;
+
+/// The chip's crystal, in hertz.
+const XTAL_HZ: u64 = 32_000_000;
+/// The chip answers this in `RegVersion`.
+const VERSION: u8 = 0x12;
+/// How long a send may wait for TX done, in milliseconds: well over the
+/// airtime of a full frame at the slowest PHY the driver accepts.
+const TX_TIMEOUT_MS: u32 = 10_000;
+/// Below this frequency the chip uses its low-frequency port.
+const LOW_BAND_LIMIT_HZ: u32 = 525_000_000;
+
+mod reg {
+    pub(super) const FIFO: u8 = 0x00;
+    pub(super) const OP_MODE: u8 = 0x01;
+    pub(super) const FRF_MSB: u8 = 0x06;
+    pub(super) const PA_CONFIG: u8 = 0x09;
+    pub(super) const OCP: u8 = 0x0B;
+    pub(super) const FIFO_ADDR_PTR: u8 = 0x0D;
+    pub(super) const FIFO_TX_BASE: u8 = 0x0E;
+    pub(super) const FIFO_RX_BASE: u8 = 0x0F;
+    pub(super) const FIFO_RX_CURRENT: u8 = 0x10;
+    pub(super) const IRQ_MASK: u8 = 0x11;
+    pub(super) const IRQ_FLAGS: u8 = 0x12;
+    pub(super) const RX_BYTES: u8 = 0x13;
+    pub(super) const PACKET_SNR: u8 = 0x19;
+    pub(super) const PACKET_RSSI: u8 = 0x1A;
+    pub(super) const MODEM_CONFIG1: u8 = 0x1D;
+    pub(super) const MODEM_CONFIG2: u8 = 0x1E;
+    pub(super) const SYMB_TIMEOUT_LSB: u8 = 0x1F;
+    pub(super) const PREAMBLE_MSB: u8 = 0x20;
+    pub(super) const PAYLOAD_LENGTH: u8 = 0x22;
+    pub(super) const MAX_PAYLOAD_LENGTH: u8 = 0x23;
+    pub(super) const MODEM_CONFIG3: u8 = 0x26;
+    pub(super) const DETECT_OPTIMIZE: u8 = 0x31;
+    pub(super) const DETECTION_THRESHOLD: u8 = 0x37;
+    pub(super) const SYNC_WORD: u8 = 0x39;
+    pub(super) const DIO_MAPPING1: u8 = 0x40;
+    pub(super) const VERSION: u8 = 0x42;
+    pub(super) const PA_DAC: u8 = 0x4D;
+}
+
+/// `RegOpMode`: LoRa mode (settable only from sleep) and the low-frequency
+/// port bit.
+const OP_LORA: u8 = 0x80;
+const OP_LOW_BAND: u8 = 0x08;
+const MODE_SLEEP: u8 = 0;
+const MODE_STANDBY: u8 = 1;
+const MODE_TX: u8 = 3;
+const MODE_RX_CONTINUOUS: u8 = 5;
+
+const IRQ_TX_DONE: u8 = 0x08;
+const IRQ_CRC_ERR: u8 = 0x20;
+const IRQ_RX_DONE: u8 = 0x40;
+/// DIO0 mapping: RX done, or TX done.
+const DIO0_RX_DONE: u8 = 0x00;
+const DIO0_TX_DONE: u8 = 0x40;
+
+/// Why a driver call failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Error {
+    /// The SPI transfer failed.
+    Spi,
+    /// A pin failed.
+    Pin,
+    /// `RegVersion` did not read 0x12: no SX1276 is answering.
+    NoChip,
+    /// The chip reported no TX done within the deadline.
+    Chip,
+    /// The PHY is one the driver does not run: SF below 7 (needs implicit
+    /// header) or 500 kHz (needs the band-specific errata).
+    Unsupported,
+}
+
+/// The bandwidth field of `RegModemConfig1`.
+const fn bandwidth_code(bandwidth: Bandwidth) -> Option<u8> {
+    match bandwidth {
+        Bandwidth::Khz125 => Some(7),
+        Bandwidth::Khz250 => Some(8),
+        Bandwidth::Khz500 => None,
+    }
+}
+
+/// The coding rate field of `RegModemConfig1`.
+const fn coding_rate_code(coding_rate: CodingRate) -> u8 {
+    match coding_rate {
+        CodingRate::Cr4_5 => 1,
+        CodingRate::Cr4_6 => 2,
+        CodingRate::Cr4_7 => 3,
+        CodingRate::Cr4_8 => 4,
+    }
+}
+
+/// The sync word register: the public LoRaWAN word or the private network's.
+/// The SX126x's 0x1424 is the same private network.
+const fn sync_word(phy: LoraPhy) -> u8 {
+    if phy.public_network { 0x34 } else { 0x12 }
+}
+
+/// The 24-bit carrier register value for `hz`.
+#[must_use]
+pub fn frequency_word(hz: u32) -> u32 {
+    let word = u64::from(hz).saturating_mul(1 << 19) / XTAL_HZ;
+    u32::try_from(word).unwrap_or(u32::MAX).min(0x00FF_FFFF)
+}
+
+/// `RegPaConfig`, `RegPaDac` and `RegOcp` for `dbm` on the PA_BOOST pin: 2 to
+/// 17 dBm on the normal PA, 18 to 20 dBm with the high-power DAC.
+fn power_registers(dbm: i8) -> (u8, u8, u8) {
+    let dbm = dbm.clamp(2, 20);
+    if dbm > 17 {
+        // OutputPower is dbm - 5 (13 to 15); the DAC and a 150 mA
+        // over-current limit go with the high power.
+        let power = u8::try_from(dbm.saturating_sub(5)).unwrap_or(0);
+        (0x80 | power, 0x87, 0x32)
+    } else {
+        let power = u8::try_from(dbm.saturating_sub(2)).unwrap_or(0);
+        (0x80 | power, 0x84, 0x2B)
+    }
+}
+
+/// How the board wires the chip and what PHY it uses.
+#[derive(Clone, Copy, Debug)]
+pub struct Config {
+    /// Transmit power in dBm on PA_BOOST, 2 to 20.
+    pub tx_power_dbm: i8,
+    /// The link's LoRa settings; the driver turns them into register codes.
+    pub phy: LoraPhy,
+    /// Carrier frequency in hertz.
+    pub frequency_hz: u32,
+}
+
+/// The control pins of the chip.
+pub struct Pins<RESET, DIO0> {
+    /// Active-low reset.
+    pub reset: RESET,
+    /// RX done or TX done, by the DIO mapping.
+    pub dio0: DIO0,
+}
+
+/// The driver.
+pub struct Sx127x<SPI, RESET, DIO0, DELAY> {
+    spi: SPI,
+    reset: RESET,
+    dio0: DIO0,
+    delay: DELAY,
+    config: Config,
+}
+
+impl<SPI, RESET, DIO0, DELAY> Sx127x<SPI, RESET, DIO0, DELAY>
+where
+    SPI: SpiDevice<u8>,
+    RESET: OutputPin,
+    DIO0: Wait,
+    DELAY: DelayNs,
+{
+    /// Wraps the pins. Nothing is sent until [`Radio::init`].
+    pub fn new(spi: SPI, pins: Pins<RESET, DIO0>, delay: DELAY, config: Config) -> Self {
+        let Pins { reset, dio0 } = pins;
+        Self {
+            spi,
+            reset,
+            dio0,
+            delay,
+            config,
+        }
+    }
+
+    /// `RegOpMode` for `mode`, with LoRa on and the port the carrier needs.
+    fn op_mode(&self, mode: u8) -> u8 {
+        let band = if self.config.frequency_hz < LOW_BAND_LIMIT_HZ {
+            OP_LOW_BAND
+        } else {
+            0
+        };
+        OP_LORA | band | mode
+    }
+
+    async fn write(&mut self, address: u8, data: &[u8]) -> Result<(), Error> {
+        let mut frame = [0_u8; 1 + 255];
+        let (head, body) = frame.split_at_mut(1);
+        head.copy_from_slice(&[address | 0x80]);
+        body.get_mut(..data.len())
+            .ok_or(Error::Spi)?
+            .copy_from_slice(data);
+        let end = 1_usize.saturating_add(data.len());
+        self.spi
+            .write(frame.get(..end).ok_or(Error::Spi)?)
+            .await
+            .map_err(|_| Error::Spi)
+    }
+
+    async fn write_byte(&mut self, address: u8, value: u8) -> Result<(), Error> {
+        self.write(address, &[value]).await
+    }
+
+    async fn read_byte(&mut self, address: u8) -> Result<u8, Error> {
+        let mut frame = [address & 0x7F, 0];
+        self.spi
+            .transfer_in_place(&mut frame)
+            .await
+            .map_err(|_| Error::Spi)?;
+        let [_, value] = frame;
+        Ok(value)
+    }
+
+    async fn set_mode(&mut self, mode: u8) -> Result<(), Error> {
+        let value = self.op_mode(mode);
+        self.write_byte(reg::OP_MODE, value).await
+    }
+
+    async fn set_carrier(&mut self, hz: u32) -> Result<(), Error> {
+        let [_, a, b, c] = frequency_word(hz).to_be_bytes();
+        self.write(reg::FRF_MSB, &[a, b, c]).await
+    }
+
+    /// Clears the flags (writing a one clears it) and unmasks only `wanted`.
+    async fn arm_irq(&mut self, wanted: u8, dio0: u8) -> Result<(), Error> {
+        self.write_byte(reg::IRQ_MASK, !wanted).await?;
+        self.write_byte(reg::DIO_MAPPING1, dio0).await?;
+        self.write_byte(reg::IRQ_FLAGS, 0xFF).await
+    }
+
+    /// Resets the chip and configures it for the PHY, left in standby.
+    async fn reset_and_configure(&mut self) -> Result<(), Error> {
+        let phy = self.config.phy;
+        let bandwidth = bandwidth_code(phy.bandwidth).ok_or(Error::Unsupported)?;
+        if phy.spreading_factor < 7 || phy.spreading_factor > 12 {
+            return Err(Error::Unsupported);
+        }
+        self.reset.set_low().map_err(|_| Error::Pin)?;
+        self.delay.delay_ms(1).await;
+        self.reset.set_high().map_err(|_| Error::Pin)?;
+        self.delay.delay_ms(10).await;
+        if self.read_byte(reg::VERSION).await? != VERSION {
+            return Err(Error::NoChip);
+        }
+        // LoRa mode can only be selected from sleep.
+        self.write_byte(reg::OP_MODE, OP_LORA | MODE_SLEEP).await?;
+        self.set_mode(MODE_STANDBY).await?;
+        let hz = self.config.frequency_hz;
+        self.set_carrier(hz).await?;
+        let (pa_config, pa_dac, ocp) = power_registers(self.config.tx_power_dbm);
+        self.write_byte(reg::PA_CONFIG, pa_config).await?;
+        self.write_byte(reg::PA_DAC, pa_dac).await?;
+        self.write_byte(reg::OCP, ocp).await?;
+        // Explicit header.
+        let modem1 = (bandwidth << 4) | (coding_rate_code(phy.coding_rate) << 1);
+        self.write_byte(reg::MODEM_CONFIG1, modem1).await?;
+        // Payload CRC on, and the top two bits of the symbol timeout (the
+        // receiver runs continuously, so the timeout is never used).
+        let modem2 = (phy.spreading_factor << 4) | 0x04;
+        self.write_byte(reg::MODEM_CONFIG2, modem2).await?;
+        self.write_byte(reg::SYMB_TIMEOUT_LSB, 0x64).await?;
+        // Low data rate optimization is on when a symbol lasts over 16 ms; the
+        // AGC follows the LNA.
+        let bandwidth_hz: u64 = match phy.bandwidth {
+            Bandwidth::Khz125 => 125_000,
+            Bandwidth::Khz250 => 250_000,
+            Bandwidth::Khz500 => 500_000,
+        };
+        let symbol_us = (1_u64 << phy.spreading_factor).saturating_mul(1_000_000) / bandwidth_hz;
+        let ldro = u8::from(symbol_us > 16_000) << 3;
+        self.write_byte(reg::MODEM_CONFIG3, ldro | 0x04).await?;
+        let [hi, lo] = phy.preamble.to_be_bytes();
+        self.write(reg::PREAMBLE_MSB, &[hi, lo]).await?;
+        // The detection settings for SF7 to SF12.
+        self.write_byte(reg::DETECT_OPTIMIZE, 0x03).await?;
+        self.write_byte(reg::DETECTION_THRESHOLD, 0x0A).await?;
+        self.write_byte(reg::SYNC_WORD, sync_word(phy)).await?;
+        self.write_byte(reg::MAX_PAYLOAD_LENGTH, 0xFF).await?;
+        self.write_byte(reg::FIFO_TX_BASE, 0).await?;
+        self.write_byte(reg::FIFO_RX_BASE, 0).await
+    }
+}
+
+impl<SPI, RESET, DIO0, DELAY> Radio for Sx127x<SPI, RESET, DIO0, DELAY>
+where
+    SPI: SpiDevice<u8>,
+    RESET: OutputPin,
+    DIO0: Wait,
+    DELAY: DelayNs,
+{
+    type Error = Error;
+
+    async fn init(&mut self) -> Result<(), Error> {
+        self.reset_and_configure().await
+    }
+
+    async fn send(&mut self, payload: &[u8]) -> Result<(), Error> {
+        let length = u8::try_from(payload.len()).map_err(|_| Error::Spi)?;
+        self.set_mode(MODE_STANDBY).await?;
+        self.write_byte(reg::FIFO_ADDR_PTR, 0).await?;
+        self.write(reg::FIFO, payload).await?;
+        self.write_byte(reg::PAYLOAD_LENGTH, length).await?;
+        self.arm_irq(IRQ_TX_DONE, DIO0_TX_DONE).await?;
+        self.set_mode(MODE_TX).await?;
+        let done = select(
+            self.dio0.wait_for_high(),
+            self.delay.delay_ms(TX_TIMEOUT_MS),
+        )
+        .await;
+        let flags = self.read_byte(reg::IRQ_FLAGS).await?;
+        self.write_byte(reg::IRQ_FLAGS, 0xFF).await?;
+        self.set_mode(MODE_STANDBY).await?;
+        match done {
+            Either::First(Ok(())) if flags & IRQ_TX_DONE != 0 => Ok(()),
+            Either::First(Err(_)) => Err(Error::Pin),
+            Either::First(Ok(())) | Either::Second(()) => Err(Error::Chip),
+        }
+    }
+
+    async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {
+        self.config.frequency_hz = hz;
+        // The port bit sits in the mode register, so it is written with the
+        // carrier.
+        self.set_mode(MODE_STANDBY).await?;
+        self.set_carrier(hz).await
+    }
+
+    async fn start_rx(&mut self) -> Result<(), Error> {
+        self.set_mode(MODE_STANDBY).await?;
+        self.write_byte(reg::FIFO_ADDR_PTR, 0).await?;
+        self.arm_irq(IRQ_RX_DONE | IRQ_CRC_ERR, DIO0_RX_DONE)
+            .await?;
+        self.set_mode(MODE_RX_CONTINUOUS).await
+    }
+
+    async fn irq(&mut self) {
+        // An error here means the pin is gone; the task's watchdog is the reset.
+        let _gone = self.dio0.wait_for_high().await;
+    }
+
+    async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Error> {
+        let flags = self.read_byte(reg::IRQ_FLAGS).await?;
+        self.write_byte(reg::IRQ_FLAGS, 0xFF).await?;
+        if flags & IRQ_RX_DONE == 0 || flags & IRQ_CRC_ERR != 0 {
+            return Ok(None);
+        }
+        let len = usize::from(self.read_byte(reg::RX_BYTES).await?);
+        let start = self.read_byte(reg::FIFO_RX_CURRENT).await?;
+        let rssi = self.read_byte(reg::PACKET_RSSI).await?;
+        let snr = i8::from_be_bytes([self.read_byte(reg::PACKET_SNR).await?]);
+        self.write_byte(reg::FIFO_ADDR_PTR, start).await?;
+        let mut frame = [0_u8; 1 + 255];
+        let end = 1_usize.saturating_add(len);
+        self.spi
+            .transfer_in_place(frame.get_mut(..end).ok_or(Error::Spi)?)
+            .await
+            .map_err(|_| Error::Spi)?;
+        let dst = buf.get_mut(..len).ok_or(Error::Spi)?;
+        dst.copy_from_slice(frame.get(1..end).ok_or(Error::Spi)?);
+        // The low-frequency port's offset; a negative SNR lowers the signal
+        // the register reports.
+        let correction = i16::from(snr.min(0)) / 4;
+        Ok(Some(RxMeta {
+            len,
+            rssi_dbm: i16::from(rssi) - 164 + correction,
+            snr_db: snr / 4,
+        }))
+    }
+}
+
+#[cfg(test)]
+#[allow(
+    clippy::unwrap_used,
+    clippy::indexing_slicing,
+    clippy::arithmetic_side_effects
+)] // tests may panic
+mod tests {
+    use super::*;
+    use core::convert::Infallible;
+    use embedded_hal::spi::{ErrorType, Operation};
+    use futures_executor::block_on;
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::vec::Vec;
+
+    /// An address and the bytes written to it.
+    type Write = (u8, Vec<u8>);
+
+    /// A register file: writes land in it (and in the log), reads come out of
+    /// it, and a write to the FIFO address appends to the FIFO.
+    #[derive(Clone)]
+    struct Chip {
+        regs: Rc<RefCell<[u8; 128]>>,
+        log: Rc<RefCell<Vec<Write>>>,
+        /// What a FIFO read returns.
+        rx: Rc<RefCell<Vec<u8>>>,
+    }
+
+    impl Default for Chip {
+        fn default() -> Self {
+            let mut regs = [0_u8; 128];
+            regs[usize::from(reg::VERSION)] = VERSION;
+            Self {
+                regs: Rc::new(RefCell::new(regs)),
+                log: Rc::default(),
+                rx: Rc::default(),
+            }
+        }
+    }
+
+    impl Chip {
+        fn set(&self, address: u8, value: u8) {
+            self.regs.borrow_mut()[usize::from(address)] = value;
+        }
+        fn get(&self, address: u8) -> u8 {
+            self.regs.borrow()[usize::from(address)]
+        }
+        /// The last bytes written to `address`.
+        fn last_write(&self, address: u8) -> Option<Vec<u8>> {
+            self.log
+                .borrow()
+                .iter()
+                .rev()
+                .find(|w| w.0 == address)
+                .map(|w| w.1.clone())
+        }
+    }
+
+    impl ErrorType for Chip {
+        type Error = Infallible;
+    }
+
+    impl SpiDevice<u8> for Chip {
+        async fn transaction(
+            &mut self,
+            operations: &mut [Operation<'_, u8>],
+        ) -> Result<(), Infallible> {
+            for operation in operations {
+                match operation {
+                    Operation::Write(bytes) => {
+                        assert_ne!(bytes[0] & 0x80, 0, "a write sets the top bit");
+                        let address = bytes[0] & 0x7F;
+                        self.log.borrow_mut().push((address, bytes[1..].to_vec()));
+                        // Writing a one clears an IRQ flag.
+                        if address == reg::IRQ_FLAGS {
+                            let flags = self.get(address) & !bytes[1];
+                            self.set(address, flags);
+                        } else {
+                            // Transmitting finishes at once.
+                            if address == reg::OP_MODE && bytes[1] & 7 == MODE_TX {
+                                self.set(reg::IRQ_FLAGS, IRQ_TX_DONE);
+                            }
+                            for (offset, byte) in bytes[1..].iter().enumerate() {
+                                if address != reg::FIFO {
+                                    self.set(address + offset as u8, *byte);
+                                }
+                            }
+                        }
+                    }
+                    Operation::TransferInPlace(frame) => {
+                        let address = frame[0];
+                        assert_eq!(address & 0x80, 0, "a read clears the top bit");
+                        if address == reg::FIFO {
+                            let rx = self.rx.borrow();
+                            let n = frame.len() - 1;
+                            frame[1..].copy_from_slice(&rx[..n]);
+                        } else {
+                            frame[1] = self.get(address);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct Pin;
+    impl embedded_hal::digital::ErrorType for Pin {
+        type Error = Infallible;
+    }
+    impl OutputPin for Pin {
+        fn set_low(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+        fn set_high(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    /// DIO0, ready at once or never.
+    struct Dio0 {
+        fires: bool,
+    }
+    impl embedded_hal::digital::ErrorType for Dio0 {
+        type Error = Infallible;
+    }
+    impl Wait for Dio0 {
+        async fn wait_for_high(&mut self) -> Result<(), Infallible> {
+            if self.fires {
+                Ok(())
+            } else {
+                core::future::pending().await
+            }
+        }
+        async fn wait_for_low(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+        async fn wait_for_rising_edge(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+        async fn wait_for_falling_edge(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+        async fn wait_for_any_edge(&mut self) -> Result<(), Infallible> {
+            Ok(())
+        }
+    }
+
+    /// Every delay ends at once, so a deadline passes as soon as the pin is
+    /// the only thing left to wait on.
+    struct NoDelay;
+    impl DelayNs for NoDelay {
+        async fn delay_ns(&mut self, _ns: u32) {}
+    }
+
+    fn phy(sf: u8) -> LoraPhy {
+        LoraPhy {
+            spreading_factor: sf,
+            bandwidth: Bandwidth::Khz125,
+            coding_rate: CodingRate::Cr4_5,
+            preamble: 8,
+            public_network: false,
+        }
+    }
+
+    fn config(sf: u8) -> Config {
+        Config {
+            tx_power_dbm: 17,
+            phy: phy(sf),
+            frequency_hz: 437_400_000,
+        }
+    }
+
+    fn radio(chip: &Chip, fires: bool, cfg: Config) -> Sx127x<Chip, Pin, Dio0, NoDelay> {
+        Sx127x::new(
+            chip.clone(),
+            Pins {
+                reset: Pin,
+                dio0: Dio0 { fires },
+            },
+            NoDelay,
+            cfg,
+        )
+    }
+
+    #[test]
+    fn the_frequency_word_for_437_4_mhz() {
+        assert_eq!(frequency_word(437_400_000), 0x6D_5999);
+    }
+
+    #[test]
+    fn init_writes_the_modem_the_carrier_and_the_private_sync_word() {
+        let chip = Chip::default();
+        block_on(radio(&chip, true, config(8)).init()).unwrap();
+        assert_eq!(chip.get(reg::FRF_MSB), 0x6D);
+        assert_eq!(chip.get(reg::FRF_MSB + 1), 0x59);
+        assert_eq!(chip.get(reg::FRF_MSB + 2), 0x99);
+        assert_eq!(chip.get(reg::MODEM_CONFIG1), 0x72, "BW125, CR4/5, explicit");
+        assert_eq!(chip.get(reg::MODEM_CONFIG2), 0x84, "SF8, CRC on");
+        assert_eq!(chip.get(reg::SYNC_WORD), 0x12);
+        assert_eq!(chip.get(reg::PREAMBLE_MSB), 0);
+        assert_eq!(chip.get(reg::PREAMBLE_MSB + 1), 8);
+        assert_eq!(chip.get(reg::OP_MODE), 0x89, "LoRa, low band, standby");
+    }
+
+    #[test]
+    fn sf12_turns_low_data_rate_optimization_on() {
+        let chip = Chip::default();
+        block_on(radio(&chip, true, config(12)).init()).unwrap();
+        assert_eq!(chip.get(reg::MODEM_CONFIG3), 0x0C);
+    }
+
+    #[test]
+    fn a_carrier_above_the_low_band_leaves_the_low_band_bit_off() {
+        let chip = Chip::default();
+        let mut cfg = config(7);
+        cfg.frequency_hz = 868_000_000;
+        block_on(radio(&chip, true, cfg).init()).unwrap();
+        assert_eq!(chip.get(reg::OP_MODE), 0x81);
+    }
+
+    #[test]
+    fn power_up_to_17_dbm_uses_the_normal_pa_and_above_it_the_dac() {
+        assert_eq!(power_registers(17), (0x8F, 0x84, 0x2B));
+        assert_eq!(power_registers(2), (0x80, 0x84, 0x2B));
+        assert_eq!(power_registers(20), (0x8F, 0x87, 0x32));
+        assert_eq!(power_registers(30), (0x8F, 0x87, 0x32), "clamped to 20");
+    }
+
+    #[test]
+    fn a_chip_that_does_not_report_its_version_fails_init() {
+        let chip = Chip::default();
+        chip.set(reg::VERSION, 0);
+        assert_eq!(
+            block_on(radio(&chip, true, config(7)).init()),
+            Err(Error::NoChip)
+        );
+    }
+
+    #[test]
+    fn a_phy_the_driver_does_not_run_is_refused_before_the_chip_is_touched() {
+        let chip = Chip::default();
+        assert_eq!(
+            block_on(radio(&chip, true, config(6)).init()),
+            Err(Error::Unsupported)
+        );
+        let mut cfg = config(7);
+        cfg.phy.bandwidth = Bandwidth::Khz500;
+        assert_eq!(
+            block_on(radio(&chip, true, cfg).init()),
+            Err(Error::Unsupported)
+        );
+        assert!(chip.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_send_loads_the_fifo_and_returns_to_standby_when_tx_is_done() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(7));
+        block_on(radio.init()).unwrap();
+        block_on(radio.send(&[1, 2, 3])).unwrap();
+        assert_eq!(chip.last_write(reg::FIFO).unwrap(), [1, 2, 3]);
+        assert_eq!(chip.get(reg::PAYLOAD_LENGTH), 3);
+        assert_eq!(chip.get(reg::DIO_MAPPING1), DIO0_TX_DONE);
+        assert_eq!(chip.get(reg::IRQ_MASK), !IRQ_TX_DONE);
+        let modes: Vec<u8> = chip
+            .log
+            .borrow()
+            .iter()
+            .filter(|w| w.0 == reg::OP_MODE)
+            .map(|w| w.1[0])
+            .collect();
+        assert_eq!(
+            &modes[modes.len() - 3..],
+            [0x89, 0x8B, 0x89],
+            "std, tx, std"
+        );
+    }
+
+    #[test]
+    fn a_send_the_chip_never_finishes_fails_instead_of_waiting_forever() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, false, config(7));
+        block_on(radio.init()).unwrap();
+        assert_eq!(block_on(radio.send(&[1])), Err(Error::Chip));
+        assert_eq!(chip.get(reg::OP_MODE), 0x89, "back in standby");
+    }
+
+    #[test]
+    fn start_rx_unmasks_rx_done_and_crc_error_and_goes_continuous() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(7));
+        block_on(radio.init()).unwrap();
+        block_on(radio.start_rx()).unwrap();
+        assert_eq!(chip.get(reg::IRQ_MASK), !(IRQ_RX_DONE | IRQ_CRC_ERR));
+        assert_eq!(chip.get(reg::DIO_MAPPING1), DIO0_RX_DONE);
+        assert_eq!(chip.get(reg::OP_MODE), 0x8D);
+    }
+
+    #[test]
+    fn a_received_packet_comes_back_with_its_payload_and_levels() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(7));
+        block_on(radio.init()).unwrap();
+        chip.set(reg::IRQ_FLAGS, IRQ_RX_DONE);
+        chip.set(reg::RX_BYTES, 3);
+        chip.set(reg::PACKET_RSSI, 100);
+        chip.set(reg::PACKET_SNR, 20); // 5 dB
+        *chip.rx.borrow_mut() = std::vec![9, 8, 7];
+        let mut buf = [0_u8; 8];
+        let meta = block_on(radio.read_packet(&mut buf)).unwrap().unwrap();
+        assert_eq!(&buf[..meta.len], [9, 8, 7]);
+        assert_eq!((meta.rssi_dbm, meta.snr_db), (-64, 5));
+        assert_eq!(chip.get(reg::IRQ_FLAGS), 0, "flags cleared");
+    }
+
+    #[test]
+    fn a_crc_error_is_not_a_packet() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(7));
+        block_on(radio.init()).unwrap();
+        chip.set(reg::IRQ_FLAGS, IRQ_RX_DONE | IRQ_CRC_ERR);
+        let mut buf = [0_u8; 8];
+        assert_eq!(block_on(radio.read_packet(&mut buf)), Ok(None));
+    }
+
+    #[test]
+    fn a_retune_writes_the_new_carrier() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(7));
+        block_on(radio.init()).unwrap();
+        block_on(radio.set_frequency(440_000_000)).unwrap();
+        let want = frequency_word(440_000_000).to_be_bytes();
+        assert_eq!(chip.last_write(reg::FRF_MSB).unwrap(), want[1..]);
+    }
+}

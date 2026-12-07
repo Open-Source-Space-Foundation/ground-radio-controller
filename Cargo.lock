@@ -1035,6 +1035,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "grc-board-v1"
+version = "0.0.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "defmt 1.2.0",
+ "defmt-rtt",
+ "embassy-embedded-hal",
+ "embassy-executor",
+ "embassy-rp",
+ "embassy-sync",
+ "embassy-time",
+ "grc-board",
+ "grc-ccsds",
+ "grc-fprime",
+ "grc-radio",
+ "grc-stick",
+ "static_cell",
+ "tracing",
+]
+
+[[package]]
 name = "grc-board-v2"
 version = "0.0.0"
 dependencies = [
@@ -1067,6 +1089,28 @@ dependencies = [
  "embassy-embedded-hal",
  "embassy-executor",
  "embassy-stm32",
+ "embassy-sync",
+ "embassy-time",
+ "grc-board",
+ "grc-ccsds",
+ "grc-fprime",
+ "grc-radio",
+ "grc-stick",
+ "static_cell",
+ "tracing",
+]
+
+[[package]]
+name = "grc-board-v5e"
+version = "0.0.0"
+dependencies = [
+ "cortex-m",
+ "cortex-m-rt",
+ "defmt 1.2.0",
+ "defmt-rtt",
+ "embassy-embedded-hal",
+ "embassy-executor",
+ "embassy-rp",
  "embassy-sync",
  "embassy-time",
  "grc-board",

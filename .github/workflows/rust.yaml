@@ -150,6 +150,8 @@ jobs:
           nix build .#firmware-v2-sf8 -L
           nix build .#firmware-v3 -L
           nix build .#firmware-v3-sf8 -L
+          nix build .#firmware-v1 -L
+          nix build .#firmware-v5e -L
           nix develop -c cargo size --release -p grc-board-v2 \
             --target thumbv8m.main-none-eabihf -- -A
           nix develop -c cargo size --release -p grc-board-v3 \
