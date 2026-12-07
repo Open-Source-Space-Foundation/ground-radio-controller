@@ -158,10 +158,14 @@
             inherit src;
             strictDeps = true;
           };
-          host = common // {
-            cargoExtraArgs = "--workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e --exclude grc-rp2350";
-          };
+          # The portable crates: a plain cargo command runs `default-members`
+          # of Cargo.toml.
+          host = common;
           cargoArtifacts = craneLib.buildDepsOnly host;
+          # The shared board code on the host, its own run as in `make rust-test`.
+          board = common // {
+            cargoExtraArgs = "--locked -p grc-board";
+          };
           # The sticks (crates/boards.toml): the crate, the probe-rs chip and
           # the UF2 family of each.
           boards = builtins.fromTOML (builtins.readFile ./crates/boards.toml);
@@ -230,6 +234,9 @@
               }
             );
             rust-nextest = craneLib.cargoNextest (host // { inherit cargoArtifacts; });
+            rust-nextest-board = craneLib.cargoNextest (
+              board // { cargoArtifacts = craneLib.buildDepsOnly board; }
+            );
           };
         };
 

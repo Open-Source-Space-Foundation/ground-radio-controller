@@ -21,6 +21,25 @@ Zephyr firmware is versioned by its commit hash and releases.
   restarts RX (ten reads in a row that fail reset the stick, even when RX
   restarts), and the SX126x driver clears pending events when RX starts.
   Driver errors the task acted on are logged.
+- A frame could be sent on the refused `SET_FREQ` carrier when putting the
+  radio back failed; a frame now waits for the carrier to be put back, and is
+  dropped as a failed send if that fails again. The carrier a failed
+  `SET_FREQ` returns to is the one the board configured the radio for, which
+  the board now passes to the radio task.
+- A radio that stayed in FSK mode after init reported success; the SX1276 now
+  enters sleep first and reads the mode back. A failed interrupt pin is
+  returned by `Radio::irq` and counted like a failed read, not ignored.
+- Failed reads that were far apart added up and reset the stick; any read of
+  the chip that works now clears the count.
+- Events drained for the bootloader reset were timed on another clock than the
+  rest of their frame, and a `SET_FREQ`'s deadline was worked out twice; both
+  now take one value.
+- `nix flake check` and the nightly coverage and mutation jobs skipped the
+  `grc-board` tests; they now run them. The crates left out of a plain cargo
+  run are named once, in `default-members`. `make rust-repro` builds every
+  board. The CPU-idle measure counts only the executor's `wfe`, not its poll
+  loop. A `bench.toml` build naming no known board is a clear error, not a
+  `KeyError`.
 - The bootloader drain stopped at the first telemetry report and could leave
   `EnteringBootloader` out of the last frame.
 - The SX1276 driver wrote 0x03 to `RegDetectOptimize` without programming the
@@ -35,7 +54,7 @@ Zephyr firmware is versioned by its commit hash and releases.
 - `grc-board` host tests against the fake radio, `ChipId`, `LoraPhy`, a
   `Board` value, and `fault_handlers!`, `version!` and `board_tasks!` macros.
   `crates/boards.toml` and `make rust-run BOARD=v2|v3`.
-- `grc-board-v3`, the v3 stick firmware (STM32U575, SX1262): the same tasks
+- `grc-board-v3`, the v3 stick firmware (STM32U575, SX1268): the same tasks
   and portable crates as the v2, on `embassy-stm32`. `grc-board` holds what
   the two boards share (the tasks, the USB identity, the `tracing`
   subscriber). The v3 reports `BootloaderUnsupported` for a bootloader

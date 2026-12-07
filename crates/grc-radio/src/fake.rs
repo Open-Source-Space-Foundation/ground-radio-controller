@@ -162,12 +162,13 @@ impl Radio for FakeRadio {
         Ok(())
     }
 
-    async fn irq(&mut self) {
+    async fn irq(&mut self) -> Result<(), Failure> {
         // The chip signals once a packet is queued, and never otherwise: a host
         // test queues its packets first.
         if self.queued_count == 0 {
             core::future::pending::<()>().await;
         }
+        Ok(())
     }
 
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Failure> {

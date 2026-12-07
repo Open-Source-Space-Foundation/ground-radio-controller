@@ -42,7 +42,7 @@ fn lora(body: &[u8]) -> Vec<u8> {
 
 /// Polls the radio task until it waits on something that is not there.
 fn settle(radio: FakeRadio, bus: &Bus) {
-    let mut task = pin!(run(radio, bus));
+    let mut task = pin!(run(radio, bus, BOOT_FREQUENCY_HZ));
     // The task never returns; one poll runs it through everything ready.
     assert!(poll_once(task.as_mut()).is_pending());
 }
@@ -136,7 +136,7 @@ impl Radio for Shared<'_> {
         self.0.borrow_mut().start_rx().await
     }
 
-    async fn irq(&mut self) {
+    async fn irq(&mut self) -> Result<(), Failure> {
         poll_fn(|_| {
             if self.0.borrow().queued() > 0 {
                 Poll::Ready(())
@@ -145,6 +145,7 @@ impl Radio for Shared<'_> {
             }
         })
         .await;
+        Ok(())
     }
 
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Failure> {
@@ -158,7 +159,7 @@ impl Radio for Shared<'_> {
 fn drops_after_the_host_reads(delivered: bool) -> usize {
     let bus = Bus::new();
     let radio = RefCell::new(FakeRadio::new());
-    let mut task = pin!(run(Shared(&radio), &bus));
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
     for _ in 0..6 {
         radio.borrow_mut().inject(&lora(&[9]));
     }
@@ -193,7 +194,12 @@ fn without_a_delivery_the_drops_stay_silent() {
 /// Runs the task over a shared fake until it waits on something that is not
 /// there, advancing the clock `step_ms` between polls, `polls` times.
 fn run_shared(radio: &RefCell<FakeRadio>, bus: &Bus, polls: u32, step_ms: u64) {
-    let mut task = pin!(run(Shared(radio), bus));
+    run_shared_from(radio, bus, polls, step_ms, BOOT_FREQUENCY_HZ);
+}
+
+/// `run_shared` for a board that booted on `boot_hz`.
+fn run_shared_from(radio: &RefCell<FakeRadio>, bus: &Bus, polls: u32, step_ms: u64, boot_hz: u32) {
+    let mut task = pin!(run(Shared(radio), bus, boot_hz));
     for _ in 0..polls {
         assert!(poll_once(task.as_mut()).is_pending());
         MockDriver::get().advance(Duration::from_millis(step_ms));
@@ -214,13 +220,11 @@ fn count(bus: &Bus, wanted: fn(&Report) -> bool) -> usize {
         .count()
 }
 
-#[test]
-fn a_retune_the_sender_gave_up_on_is_refused_and_never_runs() {
-    let _clock = serial();
+/// A retune whose deadline passed before the radio reached it.
+fn retune_the_sender_gave_up_on() -> (RefCell<FakeRadio>, Bus) {
     let bus = Bus::new();
     let radio = RefCell::new(FakeRadio::new());
-    // The sender's deadline passed (the clock is now 1 ms) before the radio
-    // reached the command.
+    // The clock is now 1 ms; the deadline was 0.
     MockDriver::get().advance(Duration::from_millis(1));
     block_on(bus.radio_command.send(RadioCommand::SetFrequency {
         seq: 3,
@@ -228,13 +232,21 @@ fn a_retune_the_sender_gave_up_on_is_refused_and_never_runs() {
         deadline_ms: 0,
     }));
     run_shared(&radio, &bus, 1, 0);
+    (radio, bus)
+}
+
+#[test]
+fn a_retune_the_sender_gave_up_on_is_refused() {
+    let _clock = serial();
+    let (_radio, bus) = retune_the_sender_gave_up_on();
     assert_eq!(bus.radio_reply.try_take(), Some((3, false)));
-    assert!(
-        !radio
-            .borrow()
-            .calls
-            .contains(&Some(Call::SetFrequency(437_000_000)))
-    );
+}
+
+#[test]
+fn a_retune_the_sender_gave_up_on_never_runs() {
+    let _clock = serial();
+    let (radio, _bus) = retune_the_sender_gave_up_on();
+    assert_eq!(set_frequency_calls(&radio, 437_000_000), 0);
 }
 
 /// The reports after one frame whose send fails.
@@ -272,7 +284,7 @@ fn a_send_that_works_lets_the_next_failure_be_reported() {
     let _clock = serial();
     let bus = Bus::new();
     let radio = RefCell::new(FakeRadio::new());
-    let mut task = pin!(run(Shared(&radio), &bus));
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
     // Two failures use up the throttle; a third would be silent.
     for fail in [true, true, false, true] {
         radio.borrow_mut().fail_send = fail;
@@ -286,9 +298,8 @@ fn a_send_that_works_lets_the_next_failure_be_reported() {
     assert_eq!(count(&bus, failed), 3);
 }
 
-#[test]
-fn a_radio_that_never_starts_drops_frames_and_frees_their_buffers() {
-    let _clock = serial();
+/// One frame queued for a radio that never starts.
+fn frame_for_a_radio_that_never_starts() -> Bus {
     let bus = Bus::new();
     let mut fake = FakeRadio::new();
     fake.fail_init = RADIO_INIT_ATTEMPTS;
@@ -300,6 +311,13 @@ fn a_radio_that_never_starts_drops_frames_and_frees_their_buffers() {
         u32::from(RADIO_INIT_ATTEMPTS) + 1,
         RADIO_INIT_RETRY_MS,
     );
+    bus
+}
+
+#[test]
+fn a_radio_that_never_starts_refuses_frames() {
+    let _clock = serial();
+    let bus = frame_for_a_radio_that_never_starts();
     let refused = |r: &Report| {
         matches!(
             r,
@@ -309,6 +327,12 @@ fn a_radio_that_never_starts_drops_frames_and_frees_their_buffers() {
         )
     };
     assert_eq!(count(&bus, refused), 1);
+}
+
+#[test]
+fn a_radio_that_never_starts_frees_the_buffers_of_its_frames() {
+    let _clock = serial();
+    let bus = frame_for_a_radio_that_never_starts();
     assert_eq!(bus.pool.lock(|pool| pool.borrow().in_use()), 0);
 }
 
@@ -318,7 +342,7 @@ fn a_radio_that_cannot_restart_receiving_resets_the_stick() {
     let _clock = serial();
     let bus = Bus::new();
     let radio = RefCell::new(FakeRadio::new());
-    let mut task = pin!(run(Shared(&radio), &bus));
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
     // Start cleanly, then fail the send and every restart after it.
     assert!(poll_once(task.as_mut()).is_pending());
     radio.borrow_mut().fail_send = true;
@@ -331,25 +355,55 @@ fn a_radio_that_cannot_restart_receiving_resets_the_stick() {
     }
 }
 
+/// Makes every retune on this thread take `ms`, until it is dropped, so a
+/// test cannot leave the setting behind for the one that runs next.
+struct SlowRetune;
+
+impl SlowRetune {
+    fn of(ms: u64) -> Self {
+        RETUNE_MS.set(ms);
+        Self
+    }
+}
+
+impl Drop for SlowRetune {
+    fn drop(&mut self) {
+        RETUNE_MS.set(0);
+    }
+}
+
 /// A retune to 437 MHz that ends after its deadline, run on a fake that
 /// fails the first `set_frequency` back to the boot carrier if `fail_restore`.
 /// Returns the radio and the bus after the task has run for `polls` polls.
-fn late_retune(fail_restore: bool, polls: u32) -> (RefCell<FakeRadio>, Bus) {
+fn late_retune(boot_hz: u32, fail_restore: bool, polls: u32) -> (RefCell<FakeRadio>, Bus) {
     let bus = Bus::new();
     let mut fake = FakeRadio::new();
     if fail_restore {
-        fake.fail_set_frequency_to = Some(BOOT_FREQUENCY_HZ);
+        fake.fail_set_frequency_to = Some(boot_hz);
     }
     let radio = RefCell::new(fake);
     // The retune takes 2 s and the deadline is 1 s out: it ends late.
-    RETUNE_MS.set(2_000);
+    let _slow = SlowRetune::of(2_000);
     block_on(bus.radio_command.send(RadioCommand::SetFrequency {
         seq: 4,
         hz: 437_000_000,
         deadline_ms: embassy_time::Instant::now().as_millis() + 1_000,
     }));
-    run_shared(&radio, &bus, polls, RX_REARM_DELAY_MS);
+    run_shared_from(&radio, &bus, polls, RX_REARM_DELAY_MS, boot_hz);
     (radio, bus)
+}
+
+/// The carriers the radio was tuned to, in order.
+fn set_frequencies(radio: &RefCell<FakeRadio>) -> Vec<u32> {
+    radio
+        .borrow()
+        .calls
+        .iter()
+        .filter_map(|c| match c {
+            Some(Call::SetFrequency(hz)) => Some(*hz),
+            _ => None,
+        })
+        .collect()
 }
 
 fn set_frequency_calls(radio: &RefCell<FakeRadio>, hz: u32) -> usize {
@@ -364,17 +418,16 @@ fn set_frequency_calls(radio: &RefCell<FakeRadio>, hz: u32) -> usize {
 #[test]
 fn a_retune_that_ends_after_its_deadline_is_reported_as_failed() {
     let _clock = serial();
-    let (_radio, bus) = late_retune(false, 1);
+    let (_radio, bus) = late_retune(BOOT_FREQUENCY_HZ, false, 1);
     assert_eq!(bus.radio_reply.try_take(), Some((4, false)));
 }
 
 #[test]
 fn a_retune_that_ends_after_its_deadline_is_put_back_on_the_boot_carrier() {
     let _clock = serial();
-    let (radio, _bus) = late_retune(false, 1);
+    let (radio, _bus) = late_retune(BOOT_FREQUENCY_HZ, false, 1);
     // It ran (so this is not the early refusal) and was undone.
-    assert_eq!(set_frequency_calls(&radio, 437_000_000), 1);
-    assert_eq!(set_frequency_calls(&radio, BOOT_FREQUENCY_HZ), 1);
+    assert_eq!(set_frequencies(&radio), [437_000_000, BOOT_FREQUENCY_HZ]);
 }
 
 #[test]
@@ -382,8 +435,64 @@ fn a_restore_that_fails_is_tried_again_before_rx_restarts() {
     let _clock = serial();
     // The first poll runs the retune and the failed restore; the second, after
     // the re-arm delay, tunes back and starts RX.
-    let (radio, _bus) = late_retune(true, 2);
+    let (radio, _bus) = late_retune(BOOT_FREQUENCY_HZ, true, 2);
     assert_eq!(set_frequency_calls(&radio, BOOT_FREQUENCY_HZ), 2);
+}
+
+#[test]
+fn a_failed_retune_goes_back_to_the_frequency_the_board_booted_on() {
+    let _clock = serial();
+    let boot_hz = 440_000_000;
+    let (radio, _bus) = late_retune(boot_hz, false, 1);
+    assert_eq!(set_frequencies(&radio), [437_000_000, boot_hz]);
+}
+
+/// A retune that ends late and is not put back, then a frame to send. The
+/// frame's own tune to the boot carrier fails too if `second_restore_fails`.
+fn frame_after_a_failed_restore(second_restore_fails: bool) -> Vec<Call> {
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_set_frequency_to = Some(BOOT_FREQUENCY_HZ);
+    let radio = RefCell::new(fake);
+    let _slow = SlowRetune::of(2_000);
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    block_on(bus.radio_command.send(RadioCommand::SetFrequency {
+        seq: 4,
+        hz: 437_000_000,
+        deadline_ms: embassy_time::Instant::now().as_millis() + 1_000,
+    }));
+    // The retune ends late and the carrier is not put back.
+    assert!(poll_once(task.as_mut()).is_pending());
+    if second_restore_fails {
+        radio.borrow_mut().fail_set_frequency_to = Some(BOOT_FREQUENCY_HZ);
+    }
+    queue_frame(&bus);
+    assert!(poll_once(task.as_mut()).is_pending());
+    radio.borrow().calls.iter().flatten().copied().collect()
+}
+
+#[test]
+fn a_frame_is_not_sent_while_the_carrier_is_still_the_refused_one() {
+    let _clock = serial();
+    let calls = frame_after_a_failed_restore(true);
+    assert!(!calls.iter().any(|c| matches!(c, Call::Send(_))));
+}
+
+#[test]
+fn a_frame_is_sent_after_a_second_try_at_the_carrier() {
+    let _clock = serial();
+    let calls = frame_after_a_failed_restore(false);
+    // The failed restore, then the frame's own tune, then the send.
+    let tail: Vec<Call> = calls.iter().rev().take(3).rev().copied().collect();
+    // The 3 bytes of the frame behind the 4-byte link header.
+    assert_eq!(
+        tail,
+        [
+            Call::SetFrequency(BOOT_FREQUENCY_HZ),
+            Call::SetFrequency(BOOT_FREQUENCY_HZ),
+            Call::Send(7)
+        ]
+    );
 }
 
 /// The reports after a packet whose read fails and the re-arm that follows.

@@ -54,6 +54,9 @@ pub enum Input {
     /// A packet could not be read from the chip, so RX cannot be trusted:
     /// retry the start.
     RxLost,
+    /// The chip was read well but held no packet to deliver (a CRC error, or
+    /// a wake-up with nothing in it).
+    NoPacket,
 }
 
 /// What the task does next.
@@ -141,6 +144,10 @@ impl Machine {
                 self.rx_lost = 0;
                 Action::Deliver
             }
+            (State::Listening, Input::NoPacket) => {
+                self.rx_lost = 0;
+                Action::None
+            }
             (State::Listening | State::ReArmWait { .. }, Input::RxLost) => {
                 self.rx_lost = self.rx_lost.saturating_add(1);
                 if self.rx_lost >= RX_REARM_RETRIES {
@@ -215,7 +222,7 @@ mod proofs {
     }
 
     fn any_input() -> Input {
-        match kani::any::<u8>() % 11 {
+        match kani::any::<u8>() % 12 {
             0 => Input::Uplink,
             1 => Input::SetFreq(kani::any()),
             2 => Input::Packet,
@@ -226,6 +233,7 @@ mod proofs {
             7 => Input::RxStartFailed,
             8 => Input::InitFailed,
             9 => Input::RetuneFailed,
+            10 => Input::NoPacket,
             _ => Input::RxLost,
         }
     }
@@ -426,6 +434,14 @@ mod tests {
         let mut machine = Machine::new();
         lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
         assert_eq!(machine.step(Input::Packet, 0), Action::Deliver);
+        assert_eq!(machine.step(Input::RxLost, 0), Action::None);
+    }
+
+    #[test]
+    fn a_read_with_no_packet_clears_the_failed_reads_too() {
+        let mut machine = Machine::new();
+        lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
+        assert_eq!(machine.step(Input::NoPacket, 0), Action::None);
         assert_eq!(machine.step(Input::RxLost, 0), Action::None);
     }
 

@@ -426,9 +426,8 @@ where
         self.command(&[op::SET_RX, 0xFF, 0xFF, 0xFF]).await
     }
 
-    async fn irq(&mut self) {
-        // An error here means the pin is gone; the task's watchdog is the reset.
-        let _gone = self.dio1.wait_for_high().await;
+    async fn irq(&mut self) -> Result<(), Error> {
+        self.dio1.wait_for_high().await.map_err(|_| Error::Pin)
     }
 
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Error> {

@@ -8,7 +8,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use grc_fprime::{Event, LoRaMode, Telemetry};
 use grc_radio::Radio;
 use grc_stick::config::{
-    BOOT_FREQUENCY_HZ, EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
+    EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
 };
 use grc_stick::control::Report;
 use grc_stick::link::{build_packet, strip_header};
@@ -50,9 +50,9 @@ struct Stats {
 }
 
 impl Stats {
-    const fn new() -> Self {
+    const fn new(boot_hz: u32) -> Self {
         Self {
-            confirmed_hz: BOOT_FREQUENCY_HZ,
+            confirmed_hz: boot_hz,
             carrier_dirty: false,
             bytes_sent: 0,
             bytes_received: 0,
@@ -64,10 +64,12 @@ impl Stats {
     }
 }
 
-/// Starts the radio, retrying, then runs the policy forever.
-pub async fn run<R: Radio>(mut radio: R, bus: &Bus) -> ! {
+/// Starts the radio, retrying, then runs the policy forever. `boot_hz` is the
+/// frequency the board configured the radio for: the carrier a failed
+/// `SET_FREQ` goes back to.
+pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
     let mut machine = Machine::new();
-    let mut stats = Stats::new();
+    let mut stats = Stats::new(boot_hz);
     let mut started = false;
     for attempt in 0..RADIO_INIT_ATTEMPTS {
         if worked("init", radio.init().await) && worked("start_rx", radio.start_rx().await) {
@@ -91,9 +93,9 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus) -> ! {
             bus.radio_command.receive(),
             async {
                 if started && !matches!(machine.state(), State::Failed | State::ReArmWait { .. }) {
-                    radio.irq().await;
+                    radio.irq().await
                 } else {
-                    core::future::pending::<()>().await;
+                    core::future::pending().await
                 }
             },
             async {
@@ -122,7 +124,11 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus) -> ! {
                 )
                 .await
             }
-            Either4::Third(()) => packet(&mut radio, &mut machine, &mut stats, bus).await,
+            Either4::Third(Ok(())) => packet(&mut radio, &mut machine, &mut stats, bus).await,
+            Either4::Third(Err(error)) => {
+                defmt::warn!("radio irq: {}", defmt::Debug2Format(&error));
+                read_lost(&mut machine, &mut stats, bus);
+            }
             Either4::Fourth(()) => rearm(&mut radio, &mut machine, &mut stats, bus).await,
         }
     }
@@ -141,11 +147,17 @@ async fn uplink<R: Radio>(
     )));
     match machine.step(Input::Uplink, now_ms()) {
         Action::Send => {
+            // A carrier left uncertain by a failed retune is put right first:
+            // a frame must never go out on a frequency the operator was told
+            // was refused.
+            let confirmed = stats.confirmed_hz;
+            let on_carrier = !stats.carrier_dirty || tune(radio, stats, confirmed).await;
             let mut packet = [0_u8; MAX_LORA_PAYLOAD];
             let len = bus
                 .pool
                 .lock(|pool| build_packet(pool.borrow().get(handle), &mut packet));
             let sent = match len.and_then(|len| packet.get(..len)) {
+                Some(_) if !on_carrier => None,
                 Some(bytes) => match with_timeout(TX_TIMEOUT, radio.send(bytes)).await {
                     Ok(result) => worked("send", result).then_some(bytes.len()),
                     Err(_timed_out) => {
@@ -246,20 +258,13 @@ async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
     let mut buf = [0_u8; 255];
     let meta = match radio.read_packet(&mut buf).await {
         Ok(Some(meta)) => meta,
-        Ok(None) => return,
+        Ok(None) => {
+            machine.step(Input::NoPacket, now_ms());
+            return;
+        }
         Err(error) => {
             defmt::warn!("radio read_packet: {}", defmt::Debug2Format(&error));
-            // The chip may still hold its interrupt line high, so waiting on
-            // it again would spin: leave the listening state, restart RX
-            // after the delay (which clears the flags) and say so.
-            if machine.step(Input::RxLost, now_ms()) == Action::Reset {
-                panic!("radio kept failing to read packets");
-            }
-            if stats.config_failed.allow() {
-                bus.report(Report::Event(Event::ConfigurationFailed {
-                    mode: LoRaMode::Receive,
-                }));
-            }
+            read_lost(machine, stats, bus);
             return;
         }
     };
@@ -299,6 +304,21 @@ async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
     }
     bus.report(Report::Telemetry(Telemetry::LastRssi(meta.rssi_dbm)));
     bus.report(Report::Telemetry(Telemetry::LastSnr(meta.snr_db)));
+}
+
+/// A packet could not be read, or the interrupt pin failed. The chip may
+/// still hold its interrupt line high, so waiting on it again would spin:
+/// leave the listening state, restart RX after the delay (which clears the
+/// flags) and say so. Failures in a row end in a reset.
+fn read_lost(machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
+    if machine.step(Input::RxLost, now_ms()) == Action::Reset {
+        panic!("radio kept failing to read packets");
+    }
+    if stats.config_failed.allow() {
+        bus.report(Report::Event(Event::ConfigurationFailed {
+            mode: LoRaMode::Receive,
+        }));
+    }
 }
 
 async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {

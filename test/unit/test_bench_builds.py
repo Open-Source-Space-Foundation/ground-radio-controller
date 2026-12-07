@@ -1,6 +1,7 @@
 """The bench file's build names pick how an image is built."""
 
 import bench
+import pytest
 
 TWO_KINDS = """
 [one]
@@ -25,6 +26,13 @@ def test_a_rust_prefixed_build_is_the_rust_port():
     sticks = bench.parse(TWO_KINDS)
 
     assert bench.is_rust_build(sticks["one"])
+
+
+def test_a_rust_build_of_a_board_that_does_not_exist_is_a_clear_error():
+    bad = TWO_KINDS.replace('build = "rust-v2"', 'build = "rust-v9"')
+
+    with pytest.raises(bench.BenchError, match="crates/boards.toml"):
+        bench.parse(bad)
 
 
 def test_an_f_prime_build_is_not_the_rust_port():

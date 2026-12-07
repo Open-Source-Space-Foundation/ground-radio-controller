@@ -161,6 +161,11 @@ def _problem(stick: Stick) -> str | None:
         return f"family {stick.family!r} must be one of {FAMILIES}"
     if not BUILD_PATTERN.fullmatch(stick.build):
         return f"build {stick.build!r} must be a CI build name such as proves_radio_stick_v2"
+    if is_rust_build(stick) and rust_board_name(stick) not in rust_boards():
+        return (
+            f"build {stick.build!r} must name a board in crates/boards.toml, "
+            f"one of {sorted(rust_boards())}, such as rust-v2 or rust-v3-sf8"
+        )
     if stick.probe is None and stick.family != "rp2350":
         return "only an RP2350 stick can be flashed without a probe (over USB)"
     if stick.chip is not None and stick.probe is None:
@@ -237,6 +242,17 @@ def is_rust_build(stick: Stick) -> bool:
     return stick.build.startswith(RUST_BUILD_PREFIX)
 
 
+def rust_boards() -> dict[str, dict]:
+    """What crates/boards.toml says about each board the Rust port builds."""
+    with (ROOT / "crates" / "boards.toml").open("rb") as file:
+        return tomllib.load(file)
+
+
+def rust_board_name(stick: Stick) -> str:
+    """The board of a `rust-v2` or `rust-v2-sf8` build: `v2`."""
+    return stick.build.removeprefix(RUST_BUILD_PREFIX).split("-")[0]
+
+
 def _build_rust_image(stick: Stick) -> None:
     """Build the Rust firmware with nix and copy it to today's file names, so
     flashing, attach, gdb and the tests need no other change."""
@@ -245,8 +261,7 @@ def _build_rust_image(stick: Stick) -> None:
     kind = stick.build.removeprefix(RUST_BUILD_PREFIX)
     package = "firmware-" + kind
     # crates/boards.toml names the board's crate and says whether it has a UF2.
-    with (ROOT / "crates" / "boards.toml").open("rb") as file:
-        board = tomllib.load(file)[kind.split("-")[0]]
+    board = rust_boards()[rust_board_name(stick)]
     crate = board["crate"]
     command = ["nix", "build", f".#{package}", "--no-link", "--print-out-paths"]
     print("+", " ".join(command), flush=True)

@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# Builds the v2 and v3 firmware twice, from two copies of the tree in different
+# Builds the firmware of every stick twice, from two copies of the tree in different
 # directories, and fails if the two binaries differ (architecture section 10).
 set -euo pipefail
+
+# The board crates, one cargo run each: the HALs' features cannot be unified.
+boards=(grc-board-v1 grc-board-v2 grc-board-v3 grc-board-v5e)
 
 root="$(git rev-parse --show-toplevel)"
 version="${GRC_VERSION:-$(git -C "$root" rev-parse HEAD)}"
@@ -24,19 +27,15 @@ build() {
   )
   (
     cd "$dir"
-    GRC_VERSION="$version" \
-      CARGO_ENCODED_RUSTFLAGS="$(IFS="$sep"; echo "${flags[*]}")" \
-      cargo build --release --locked -p grc-board-v2 \
-      --target thumbv8m.main-none-eabihf
-    # One build per chip: the HALs' features cannot be unified in one run.
-    GRC_VERSION="$version" \
-      CARGO_ENCODED_RUSTFLAGS="$(IFS="$sep"; echo "${flags[*]}")" \
-      cargo build --release --locked -p grc-board-v3 \
-      --target thumbv8m.main-none-eabihf
+    for board in "${boards[@]}"; do
+      GRC_VERSION="$version" \
+        CARGO_ENCODED_RUSTFLAGS="$(IFS="$sep"; echo "${flags[*]}")" \
+        cargo build --release --locked -p "$board" \
+        --target thumbv8m.main-none-eabihf
+    done
   )
   local release="$dir/target/thumbv8m.main-none-eabihf/release"
-  sha256sum "$release/grc-board-v2" "$release/grc-board-v3" \
-    | cut -d' ' -f1
+  (cd "$release" && sha256sum "${boards[@]}") | cut -d' ' -f1
 }
 
 first="$(build "$work/one/checkout")"

@@ -35,7 +35,9 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - run: nix develop -c cargo mutants --workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e --exclude grc-rp2350 --test-tool nextest
+      - run: nix develop -c cargo mutants --test-tool nextest
+      # Its own run, as in `make rust-test`.
+      - run: nix develop -c cargo mutants -p grc-board --test-tool nextest
 
   coverage:
     name: coverage
@@ -48,7 +50,10 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - run: nix develop -c cargo llvm-cov nextest --summary-only
+      - run: nix develop -c cargo llvm-cov nextest --no-report
+      # Its own run, as in `make rust-test`.
+      - run: nix develop -c cargo llvm-cov nextest --no-report -p grc-board
+      - run: nix develop -c cargo llvm-cov report --summary-only
 
   fuzz:
     name: fuzz

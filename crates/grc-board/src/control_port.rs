@@ -3,7 +3,7 @@
 use crate::board::Board;
 use crate::bus::{Bus, RadioCommand, now_ms};
 use embassy_futures::select::{Either3, select3};
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
 use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
@@ -96,10 +96,12 @@ async fn dispatch(
             *seq = seq.wrapping_add(1);
             let seq = *seq;
             bus.radio_reply.reset();
-            let deadline_ms = now_ms().saturating_add(SET_FREQ_REPLY_MS);
-            // The wait covers the send too: the radio may be busy with an
-            // earlier command, and one deadline bounds the whole exchange.
-            let retuned = with_timeout(Duration::from_millis(SET_FREQ_REPLY_MS), async {
+            // One deadline, handed to the radio and used for the wait, so the
+            // two cannot differ. The wait covers the send too: the radio may
+            // be busy with an earlier command.
+            let deadline = Instant::now() + Duration::from_millis(SET_FREQ_REPLY_MS);
+            let deadline_ms = deadline.as_millis();
+            let retuned = with_deadline(deadline, async {
                 bus.radio_command
                     .send(RadioCommand::SetFrequency {
                         seq,
@@ -139,15 +141,15 @@ async fn write_frame<D: Driver<'static>>(
 /// Moves what is queued into the frame, so the frame carries
 /// `EnteringBootloader`. At most what is queued now: a busy producer cannot
 /// hold the reset.
-fn drain_reports(downlink: &mut Downlink, bus: &Bus) {
+fn drain_reports(downlink: &mut Downlink, bus: &Bus, now_ms: u64) {
     for _ in 0..bus.reports.len() {
         match bus.reports.try_receive() {
             Ok(Report::Event(event)) => {
                 // A frame this full is sent as it is: the reset must not wait.
                 let _full: Result<(), grc_stick::downlink::Full> =
-                    downlink.record_event(&event, now_ms());
+                    downlink.record_event(&event, now_ms);
             }
-            Ok(Report::Telemetry(value)) => downlink.record_telemetry(value, now_ms()),
+            Ok(Report::Telemetry(value)) => downlink.record_telemetry(value, now_ms),
             Err(_) => break,
         }
     }
@@ -162,13 +164,14 @@ pub async fn transmit<D: Driver<'static>>(
     board: Board,
 ) -> ! {
     let mut downlink = Downlink::new();
-    let boot = Instant::now();
-    let now = || Instant::now().duration_since(boot).as_millis();
+    // The one clock the whole frame is timed by: milliseconds since boot, as
+    // everywhere else.
+    let now = now_ms;
     port.wait_connection().await;
     loop {
         let deadline = downlink
             .deadline_ms()
-            .map_or(Instant::MAX, |ms| boot + Duration::from_millis(ms));
+            .map_or(Instant::MAX, Instant::from_millis);
         match select3(
             bus.reports.receive(),
             Timer::at(deadline),
@@ -200,7 +203,7 @@ pub async fn transmit<D: Driver<'static>>(
                     continue;
                 };
                 // Drain what is queued so `EnteringBootloader` is in the frame.
-                drain_reports(&mut downlink, bus);
+                drain_reports(&mut downlink, bus, now());
                 let flush = async {
                     if let Some(frame) = downlink.take_frame(now()) {
                         // The host is gone or not reading: the frame is dropped, never half-sent twice.
@@ -241,7 +244,7 @@ mod tests {
         let bus = Bus::new();
         bus.report(Report::Telemetry(grc_fprime::Telemetry::LastRssi(-80)));
         bus.report(Report::Event(Event::EnteringBootloader));
-        drain_reports(&mut Downlink::new(), &bus);
+        drain_reports(&mut Downlink::new(), &bus, 0);
         assert_eq!(bus.reports.len(), 0);
     }
 

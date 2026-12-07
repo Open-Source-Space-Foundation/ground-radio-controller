@@ -90,7 +90,8 @@ pub enum Error {
     Pin,
     /// `RegVersion` did not read 0x12: no SX1276 is answering.
     NoChip,
-    /// The chip reported no TX done within the deadline.
+    /// The chip reported no TX done within the deadline, or did not enter LoRa
+    /// mode.
     Chip,
     /// The PHY is one the driver does not run: SF below 7 (needs implicit
     /// header) or 500 kHz (needs the band-specific errata).
@@ -272,8 +273,14 @@ where
         if self.read_byte(reg::VERSION).await? != VERSION {
             return Err(Error::NoChip);
         }
-        // LoRa mode can only be selected from sleep.
+        // LoRa mode can only be selected from sleep, and the chip comes out
+        // of reset in FSK standby: sleep first, then LoRa, then read it back,
+        // since a chip that stayed in FSK would take every write that follows.
+        self.write_byte(reg::OP_MODE, MODE_SLEEP).await?;
         self.write_byte(reg::OP_MODE, OP_LORA | MODE_SLEEP).await?;
+        if self.read_byte(reg::OP_MODE).await? & OP_LORA == 0 {
+            return Err(Error::Chip);
+        }
         self.set_mode(MODE_STANDBY).await?;
         let hz = self.config.frequency_hz;
         self.set_carrier(hz).await?;
@@ -362,9 +369,8 @@ where
         self.set_mode(MODE_RX_CONTINUOUS).await
     }
 
-    async fn irq(&mut self) {
-        // An error here means the pin is gone; the task's watchdog is the reset.
-        let _gone = self.dio0.wait_for_high().await;
+    async fn irq(&mut self) -> Result<(), Error> {
+        self.dio0.wait_for_high().await.map_err(|_| Error::Pin)
     }
 
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Error> {
@@ -419,6 +425,8 @@ mod tests {
         log: Rc<RefCell<Vec<Write>>>,
         /// What a FIFO read returns.
         rx: Rc<RefCell<Vec<u8>>>,
+        /// The chip ignores the LoRa bit and stays in FSK.
+        fsk_only: Rc<std::cell::Cell<bool>>,
     }
 
     impl Default for Chip {
@@ -429,6 +437,7 @@ mod tests {
                 regs: Rc::new(RefCell::new(regs)),
                 log: Rc::default(),
                 rx: Rc::default(),
+                fsk_only: Rc::default(),
             }
         }
     }
@@ -466,8 +475,13 @@ mod tests {
                     self.set(reg::IRQ_FLAGS, IRQ_TX_DONE);
                 }
                 for (offset, byte) in bytes[1..].iter().enumerate() {
+                    let byte = if address == reg::OP_MODE && self.fsk_only.get() {
+                        byte & !OP_LORA
+                    } else {
+                        *byte
+                    };
                     if address != reg::FIFO {
-                        self.set(address + offset as u8, *byte);
+                        self.set(address + offset as u8, byte);
                     }
                 }
             }
@@ -731,6 +745,29 @@ mod tests {
             block_on(radio(&chip, true, config(7)).init()),
             Err(Error::NoChip)
         );
+    }
+
+    #[test]
+    fn a_chip_that_stays_in_fsk_fails_init() {
+        let chip = Chip::default();
+        chip.fsk_only.set(true);
+        assert_eq!(
+            block_on(radio(&chip, true, config(7)).init()),
+            Err(Error::Chip)
+        );
+    }
+
+    #[test]
+    fn init_enters_sleep_before_it_selects_lora() {
+        let chip = initialised();
+        let modes: Vec<Vec<u8>> = chip
+            .log
+            .borrow()
+            .iter()
+            .filter(|write| write.0 == reg::OP_MODE)
+            .map(|write| write.1.clone())
+            .collect();
+        assert_eq!(modes[..2], [[MODE_SLEEP], [OP_LORA | MODE_SLEEP]]);
     }
 
     #[test]

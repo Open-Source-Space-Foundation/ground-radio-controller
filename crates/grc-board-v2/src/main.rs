@@ -52,8 +52,8 @@ type V2Radio = Sx126x<
 >;
 
 #[embassy_executor::task]
-async fn radio(sx: V2Radio) -> ! {
-    grc_board::radio_task::run(sx, &TASK_BUS).await
+async fn radio(sx: V2Radio, boot_hz: u32) -> ! {
+    grc_board::radio_task::run(sx, &TASK_BUS, boot_hz).await
 }
 
 #[embassy_executor::main]
@@ -104,7 +104,10 @@ async fn main(spawner: Spawner) {
         rx_enable: Output::new(p.PIN_20, Level::Low),
     };
     let config = e22_400m30s::config(grc_board::board::PHY, BOOT_FREQUENCY_HZ);
-    spawner.spawn(unwrap!(radio(Sx126x::new(device, pins, Delay, config))));
+    spawner.spawn(unwrap!(radio(
+        Sx126x::new(device, pins, Delay, config),
+        config.frequency_hz
+    )));
 
     #[cfg(feature = "fault-test-panic")]
     {

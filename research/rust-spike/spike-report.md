@@ -260,13 +260,13 @@ The v3 port followed the go on #74 and is done (below). Not started: the v5e.
 
 ### The v3 port
 
-The v3 (STM32U575, SX1262) runs the same tasks and portable crates as the v2.
+The v3 (STM32U575, SX1268) runs the same tasks and portable crates as the v2.
 Passing on the bench with the v3 as stick one on Rust SF8 and the Zephyr v2 as
 the peer: `test1` 17, `test2-main` 12, `test2-long` 3, `test2-linux` 1, zero
 reboots. The v2 passes the same suites after the refactor.
 
 What carried over unchanged: `grc-ccsds`, `grc-fprime`, `grc-stick`,
-`grc-radio` (the SX126x driver, because the v3 has an SX1262, not the SX1276
+`grc-radio` (the SX126x driver, because the v3 has an SX1268, not the SX1276
 the plan assumed) and the tasks, which moved into `grc-board`.
 
 What the v3 needed: a board crate (clocks, pins, USB OTG FS, SPI1 with DMA,

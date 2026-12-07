@@ -46,8 +46,8 @@ type RadioSpi = SpiDevice<'static, NoopRawMutex, Spi<'static, SPI1, Async>, Outp
 type V1Radio = Sx127x<RadioSpi, Output<'static>, Input<'static>, Delay>;
 
 #[embassy_executor::task]
-async fn radio(sx: V1Radio) -> ! {
-    grc_board::radio_task::run(sx, &TASK_BUS).await
+async fn radio(sx: V1Radio, boot_hz: u32) -> ! {
+    grc_board::radio_task::run(sx, &TASK_BUS, boot_hz).await
 }
 
 #[embassy_executor::main]
@@ -91,7 +91,10 @@ async fn main(spawner: Spawner) {
         dio0: Input::new(p.PIN_14, Pull::Down),
     };
     let config = hope_rf::config(grc_board::board::PHY, BOOT_FREQUENCY_HZ);
-    spawner.spawn(unwrap!(radio(Sx127x::new(device, pins, Delay, config))));
+    spawner.spawn(unwrap!(radio(
+        Sx127x::new(device, pins, Delay, config),
+        config.frequency_hz
+    )));
 
     #[cfg(feature = "fault-test-panic")]
     {

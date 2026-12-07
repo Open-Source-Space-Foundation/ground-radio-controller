@@ -1,4 +1,4 @@
-//! What the v2 and v3 stick firmware share (architecture section 5): the
+//! What the stick firmware of every board (v1, v2, v3 and v5e) shares (architecture section 5): the
 //! channels between the tasks, the control and data port tasks, the radio
 //! task, and the USB identity. A board crate owns the chip: the clocks, the
 //! pins, the USB driver, the reset paths and the executor.

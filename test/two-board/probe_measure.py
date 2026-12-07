@@ -69,12 +69,15 @@ EXECUTOR_RUN = re.compile(r"^embassy_executor::.*Executor::run$")
 
 def _wfe_range(stick) -> tuple[int, int]:
     """The Rust port has no `arch_cpu_idle`: its executor sleeps on a `wfe`.
-    The core counts as idle anywhere in the executor's `run` function, because
-    PCSR may report the address after the `wfe` while the core sleeps. The
-    function is found by its name, not by being the only one with a `wfe`:
-    the reset and bootloader loops hold one too."""
+    The core counts as idle only on that `wfe` and the branch after it (PCSR
+    may report the address after the `wfe` while the core sleeps), not
+    anywhere in the executor's `run` function: its loop also pops the run
+    queue and calls the tasks, which is work. The function is found by its
+    name, not by being the only one with a `wfe`: the reset and bootloader
+    loops hold one too."""
+    elf = str(bench.elf(stick))
     sizes = subprocess.run(
-        ["arm-none-eabi-nm", "-S", "-C", "--defined-only", str(bench.elf(stick))],
+        ["arm-none-eabi-nm", "-S", "-C", "--defined-only", elf],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
     runs = []
@@ -87,7 +90,23 @@ def _wfe_range(stick) -> tuple[int, int]:
         f"expected one executor run function, found {len(runs)}: "
         "was it inlined into another function?"
     )
-    return runs[0]
+    start, end = runs[0]
+    listing = subprocess.run(
+        [
+            "arm-none-eabi-objdump", "-d",
+            f"--start-address={start:#x}", f"--stop-address={end:#x}", elf,
+        ],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    sleeps = [
+        int(m.group(1), 16)
+        for m in re.finditer(
+            r"^\s*([0-9a-f]+):\s+(?:[0-9a-f]{2,4} )+\s*wfe\b", listing, re.MULTILINE
+        )
+    ]
+    assert len(sleeps) == 1, f"expected one wfe in the executor, found {len(sleeps)}"
+    # The 2-byte `wfe` and the 2-byte branch back to the loop.
+    return sleeps[0], sleeps[0] + 4
 
 
 def _read_word(args: list[str]) -> int:

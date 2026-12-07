@@ -2,8 +2,8 @@
 //!
 //! The trait is the seam between the stick's policy (`grc-stick`) and a chip.
 //! The SX126x driver is the first adapter and the fake the second, so the
-//! radio task's tests run on the host. The v2, v3 and v5e carry an SX126x (an
-//! E22-400M30S), the v1 an SX1276, so each family has its driver.
+//! radio task's tests run on the host. The v2, v3 and v5e carry an SX1268 (in an
+//! E22-400M30S module), the v1 an SX1276, so each family has its driver.
 //!
 //! The driver is a thin one of our own rather than `lora-phy`, for the reasons
 //! step 1 found: `lora-phy` cannot idle in `STDBY_XOSC`, waits a fixed TCXO
@@ -145,9 +145,10 @@ pub trait Radio {
     /// the task could not handle does not wake it again at once.
     async fn start_rx(&mut self) -> Result<(), Self::Error>;
 
-    /// Waits until the chip signals an event: a packet, or a CRC error.
+    /// Waits until the chip signals an event: a packet, or a CRC error. An
+    /// error means the interrupt pin failed, so no event can be waited for.
     /// Cancel-safe.
-    async fn irq(&mut self);
+    async fn irq(&mut self) -> Result<(), Self::Error>;
 
     /// Reads what `irq` signalled. `Ok(None)` when it was not a good packet.
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Self::Error>;
