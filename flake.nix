@@ -79,12 +79,12 @@
               inherit (bundle) hash;
             };
             sourceRoot = "kani-${version}";
-            nativeBuildInputs = pkgs.lib.optional pkgs.stdenv.isLinux pkgs.autoPatchelfHook;
-            buildInputs = pkgs.lib.optionals pkgs.stdenv.isLinux [
+            nativeBuildInputs = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.autoPatchelfHook;
+            buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
               pkgs.stdenv.cc.cc.lib
               pkgs.zlib
             ];
-            dontFixup = pkgs.stdenv.isDarwin;
+            dontFixup = pkgs.stdenv.hostPlatform.isDarwin;
             installPhase = ''
               mkdir -p $out/bin $out/kani-${version}
               cp -r . $out/kani-${version}
