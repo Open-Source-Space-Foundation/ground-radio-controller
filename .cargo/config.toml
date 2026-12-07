@@ -1,6 +1,6 @@
 [target.thumbv8m.main-none-eabihf]
 # flip-link puts the stack below .bss, so an overflow faults instead of
-# corrupting memory. `make rust-run BOARD=v2|v3` flashes a stick over the probe
+# corrupting memory. `make rust-run BOARD=v1|v2|v3|v5e` flashes a stick over the probe
 # and shows RTT (the chip comes from crates/boards.toml; the runner below is the
 # v2's, for a bare `cargo run`).
 linker = "flip-link"

@@ -131,10 +131,15 @@ mod tests {
     }
 
     #[test]
-    fn an_id_longer_than_16_bytes_keeps_its_last_16_and_its_key() {
+    fn an_id_longer_than_16_bytes_keeps_its_last_16() {
         let long: std::vec::Vec<u8> = (0..20).collect();
         let id = ChipId::from_bytes(&long);
         assert_eq!(id.as_bytes(), (4..20).collect::<std::vec::Vec<u8>>());
-        assert_eq!(id.key(), 0x1011_1213);
+    }
+
+    #[test]
+    fn an_id_longer_than_16_bytes_keeps_its_key() {
+        let long: std::vec::Vec<u8> = (0..20).collect();
+        assert_eq!(ChipId::from_bytes(&long).key(), 0x1011_1213);
     }
 }

@@ -166,6 +166,7 @@
           board = common // {
             cargoExtraArgs = "--locked -p grc-board";
           };
+          boardArtifacts = craneLib.buildDepsOnly board;
           # The sticks (crates/boards.toml): the crate, the probe-rs chip and
           # the UF2 family of each.
           boards = builtins.fromTOML (builtins.readFile ./crates/boards.toml);
@@ -234,9 +235,21 @@
               }
             );
             rust-nextest = craneLib.cargoNextest (host // { inherit cargoArtifacts; });
-            rust-nextest-board = craneLib.cargoNextest (
-              board // { cargoArtifacts = craneLib.buildDepsOnly board; }
+            rust-clippy-board = craneLib.cargoClippy (
+              board
+              // {
+                cargoArtifacts = boardArtifacts;
+                cargoClippyExtraArgs = "-- -Dwarnings";
+              }
             );
+            rust-doc-board = craneLib.cargoDoc (
+              board
+              // {
+                cargoArtifacts = boardArtifacts;
+                env.RUSTDOCFLAGS = "-Dwarnings";
+              }
+            );
+            rust-nextest-board = craneLib.cargoNextest (board // { cargoArtifacts = boardArtifacts; });
           };
         };
 

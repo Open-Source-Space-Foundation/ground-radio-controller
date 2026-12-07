@@ -256,7 +256,8 @@ in #74):
 
 ## 11. Next steps
 
-The v3 port followed the go on #74 and is done (below). Not started: the v5e.
+The v3 port followed the go on #74 and is done (below). The v1 and v5e
+have board crates but have not run on hardware.
 
 ### The v3 port
 

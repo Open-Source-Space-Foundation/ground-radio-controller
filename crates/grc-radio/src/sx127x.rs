@@ -792,28 +792,45 @@ mod tests {
         assert!(chip.log.borrow().is_empty());
     }
 
-    #[test]
-    fn a_send_loads_the_fifo_and_returns_to_standby_when_tx_is_done() {
+    /// A chip that has sent `[1, 2, 3]`.
+    fn after_a_send() -> Chip {
         let chip = Chip::default();
         let mut radio = radio(&chip, true, config(7));
         block_on(radio.init()).unwrap();
         block_on(radio.send(&[1, 2, 3])).unwrap();
-        assert_eq!(chip.last_write(reg::FIFO).unwrap(), [1, 2, 3]);
-        assert_eq!(chip.get(reg::PAYLOAD_LENGTH), 3);
-        assert_eq!(chip.get(reg::DIO_MAPPING1), DIO0_TX_DONE);
-        assert_eq!(chip.get(reg::IRQ_MASK), !IRQ_TX_DONE);
-        let modes: Vec<u8> = chip
+        chip
+    }
+
+    #[test]
+    fn a_send_loads_the_payload_into_the_fifo() {
+        assert_eq!(after_a_send().last_write(reg::FIFO).unwrap(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_send_sets_the_payload_length() {
+        assert_eq!(after_a_send().get(reg::PAYLOAD_LENGTH), 3);
+    }
+
+    #[test]
+    fn a_send_maps_dio0_to_tx_done() {
+        assert_eq!(after_a_send().get(reg::DIO_MAPPING1), DIO0_TX_DONE);
+    }
+
+    #[test]
+    fn a_send_unmasks_only_tx_done() {
+        assert_eq!(after_a_send().get(reg::IRQ_MASK), !IRQ_TX_DONE);
+    }
+
+    #[test]
+    fn a_send_goes_standby_then_tx_then_standby() {
+        let modes: Vec<u8> = after_a_send()
             .log
             .borrow()
             .iter()
             .filter(|w| w.0 == reg::OP_MODE)
             .map(|w| w.1[0])
             .collect();
-        assert_eq!(
-            &modes[modes.len() - 3..],
-            [0x89, 0x8B, 0x89],
-            "std, tx, std"
-        );
+        assert_eq!(&modes[modes.len() - 3..], [0x89, 0x8B, 0x89]);
     }
 
     #[test]
@@ -825,15 +842,28 @@ mod tests {
         assert_eq!(chip.get(reg::OP_MODE), 0x89, "back in standby");
     }
 
-    #[test]
-    fn start_rx_unmasks_rx_done_and_crc_error_and_goes_continuous() {
+    /// A chip that has started receiving.
+    fn receiving() -> Chip {
         let chip = Chip::default();
         let mut radio = radio(&chip, true, config(7));
         block_on(radio.init()).unwrap();
         block_on(radio.start_rx()).unwrap();
-        assert_eq!(chip.get(reg::IRQ_MASK), !(IRQ_RX_DONE | IRQ_CRC_ERR));
-        assert_eq!(chip.get(reg::DIO_MAPPING1), DIO0_RX_DONE);
-        assert_eq!(chip.get(reg::OP_MODE), 0x8D);
+        chip
+    }
+
+    #[test]
+    fn start_rx_unmasks_rx_done_and_crc_error() {
+        assert_eq!(receiving().get(reg::IRQ_MASK), !(IRQ_RX_DONE | IRQ_CRC_ERR));
+    }
+
+    #[test]
+    fn start_rx_maps_dio0_to_rx_done() {
+        assert_eq!(receiving().get(reg::DIO_MAPPING1), DIO0_RX_DONE);
+    }
+
+    #[test]
+    fn start_rx_goes_continuous() {
+        assert_eq!(receiving().get(reg::OP_MODE), 0x8D);
     }
 
     /// A chip holding one packet of `[9, 8, 7]`, read back at `snr` (the raw

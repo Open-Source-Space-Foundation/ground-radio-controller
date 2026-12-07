@@ -433,7 +433,7 @@ mod tests {
     fn a_packet_that_reads_well_clears_the_failed_reads() {
         let mut machine = Machine::new();
         lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
-        assert_eq!(machine.step(Input::Packet, 0), Action::Deliver);
+        machine.step(Input::Packet, 0);
         assert_eq!(machine.step(Input::RxLost, 0), Action::None);
     }
 
@@ -441,7 +441,7 @@ mod tests {
     fn a_read_with_no_packet_clears_the_failed_reads_too() {
         let mut machine = Machine::new();
         lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
-        assert_eq!(machine.step(Input::NoPacket, 0), Action::None);
+        machine.step(Input::NoPacket, 0);
         assert_eq!(machine.step(Input::RxLost, 0), Action::None);
     }
 

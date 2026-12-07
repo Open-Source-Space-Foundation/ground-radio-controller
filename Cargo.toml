@@ -3,7 +3,13 @@ resolver = "3"
 members = ["crates/*"]
 # The board crate only builds for the stick, so a plain `cargo build` on a
 # host builds the portable crates. Build the firmware with `make rust-build`.
-default-members = ["crates/grc-ccsds", "crates/grc-fprime", "crates/grc-stick", "crates/grc-radio"]
+default-members = [
+  "crates/grc-ccsds",
+  "crates/grc-fprime",
+  "crates/grc-stick",
+  "crates/grc-radio",
+  "crates/grc-bench",
+]
 
 [workspace.package]
 version = "0.0.0"

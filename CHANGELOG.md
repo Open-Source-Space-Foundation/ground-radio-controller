@@ -53,10 +53,10 @@ Zephyr firmware is versioned by its commit hash and releases.
 
 - `grc-board` host tests against the fake radio, `ChipId`, `LoraPhy`, a
   `Board` value, and `fault_handlers!`, `version!` and `board_tasks!` macros.
-  `crates/boards.toml` and `make rust-run BOARD=v2|v3`.
+  `crates/boards.toml` and `make rust-run BOARD=v1|v2|v3|v5e`.
 - `grc-board-v3`, the v3 stick firmware (STM32U575, SX1268): the same tasks
   and portable crates as the v2, on `embassy-stm32`. `grc-board` holds what
-  the two boards share (the tasks, the USB identity, the `tracing`
+  the boards share (the tasks, the USB identity, the `tracing`
   subscriber). The v3 reports `BootloaderUnsupported` for a bootloader
   trigger, as the Zephyr v3 does. `nix build .#firmware-v3` (and
   `-v3-sf8`), and a `rust-v3` bench build.

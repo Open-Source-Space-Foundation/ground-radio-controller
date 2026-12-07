@@ -1,6 +1,6 @@
 [package]
 name = "grc-board"
-description = "What the v2 and v3 stick firmware share: the tasks, the USB identity and tracing"
+description = "What the stick firmware of every board shares: the tasks, the USB identity and tracing"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
