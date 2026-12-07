@@ -33,7 +33,7 @@ name what failed: a missing driver, a protocol gap, a rate shortfall. -->
 | Lost frames | None in 10 runs | None: every run received every byte intact, at both SFs | Yes |
 | Tests that need no change still pass; every changed test listed with its reason | §5 | | |
 | Flash, free RAM and lines of code reported against the v2 image | §4 | | |
-| `cargo bench` runs the criterion suite, baseline saved | Yes | Runs; the baseline is not saved yet (see below) | Partly |
+| `cargo bench` runs the criterion suite, baseline saved | Yes | Runs; the medians are saved in `criterion-baseline.json` (`cargo bench -p grc-bench --bench hot_paths -- --save-baseline spike`) | Yes |
 | Cycles per call on the stick for each benchmarked path, next to criterion | §6 | `bench-cycles` binary, numbers in §6 | Yes |
 | Events emitted as `tracing` with typed fields, visible over RTT; `tracing` cost reported separately | §4 | Visible over RTT (`boot version=...`); cost in §4 | Yes |
 | `cargo fmt --check`, `clippy -D warnings`, `cargo test`, `cargo doc` in CI | Green | Green locally; CI has not run (nothing is pushed) | Not yet |
