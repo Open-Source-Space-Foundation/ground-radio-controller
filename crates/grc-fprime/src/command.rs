@@ -1,0 +1,257 @@
+//! Decoding the commands the stick keeps.
+
+use crate::opcode;
+use crate::wire::Reader;
+
+/// The command response codes (`Fw.CmdResponse`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CmdResponse {
+    /// The command ran.
+    Ok = 0,
+    /// The opcode is not one the stick knows.
+    InvalidOpcode = 1,
+    /// An argument is out of range.
+    ValidationError = 2,
+    /// The arguments did not decode.
+    FormatError = 3,
+    /// The command was understood but failed.
+    ExecutionError = 4,
+}
+
+/// Why a packet did not decode (`Fw.DeserialStatus`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DeserialStatus {
+    /// The packet ended before it should have.
+    BufferEmpty = 3,
+    /// A value was not valid.
+    FormatError = 4,
+    /// The size did not match.
+    SizeMismatch = 5,
+}
+
+/// A command the stick runs.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Command {
+    /// `CMD_NO_OP`: do nothing, and answer.
+    NoOp,
+    /// `SET_FREQ`: retune the radio.
+    SetFreq {
+        /// The new frequency in hertz.
+        freq_hz: u32,
+    },
+    /// `SET_SPREADING_FACTOR`: change the LoRa spreading factor.
+    SetSpreadingFactor {
+        /// The new spreading factor.
+        sf: u8,
+    },
+    /// `ARM_BOOTLOADER`: start the arm window.
+    ArmBootloader {
+        /// The key, the last 4 bytes of the chip id.
+        key: u32,
+    },
+    /// `TRIGGER_BOOTLOADER`: reboot into BOOTSEL if armed.
+    TriggerBootloader {
+        /// The key, the last 4 bytes of the chip id.
+        key: u32,
+    },
+}
+
+impl Command {
+    /// The opcode the GDS addressed.
+    #[must_use]
+    pub const fn opcode(&self) -> u32 {
+        match self {
+            Self::NoOp => opcode::CMD_NO_OP,
+            Self::SetFreq { .. } => opcode::SET_FREQ,
+            Self::SetSpreadingFactor { .. } => opcode::SET_SPREADING_FACTOR,
+            Self::ArmBootloader { .. } => opcode::ARM_BOOTLOADER,
+            Self::TriggerBootloader { .. } => opcode::TRIGGER_BOOTLOADER,
+        }
+    }
+}
+
+/// Why a command packet was not run.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rejection {
+    /// The packet is not a command, or too short for a descriptor and opcode.
+    /// The GDS sees `MalformedCommand`.
+    Malformed(DeserialStatus),
+    /// The opcode is not one the stick keeps. The GDS sees `InvalidCommand`.
+    InvalidOpcode(u32),
+    /// The opcode is known but its arguments do not decode. The GDS sees
+    /// `OpCodeError` with `FORMAT_ERROR`.
+    BadArguments(u32),
+}
+
+/// Decodes the data of a command space packet: a 2-byte descriptor (0), a
+/// 4-byte opcode and the arguments.
+///
+/// # Errors
+///
+/// A [`Rejection`] saying which event the GDS should see.
+#[cfg_attr(feature = "no-panic", no_panic::no_panic)]
+pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
+    let mut reader = Reader::new(data);
+    let (Some(descriptor), Some(op)) = (reader.u16(), reader.u32()) else {
+        return Err(Rejection::Malformed(DeserialStatus::BufferEmpty));
+    };
+    if descriptor != crate::APID_COMMAND {
+        return Err(Rejection::Malformed(DeserialStatus::FormatError));
+    }
+    let command = match op {
+        opcode::CMD_NO_OP => Some(Command::NoOp),
+        opcode::SET_FREQ => reader.u32().map(|freq_hz| Command::SetFreq { freq_hz }),
+        opcode::SET_SPREADING_FACTOR => reader.u8().map(|sf| Command::SetSpreadingFactor { sf }),
+        opcode::ARM_BOOTLOADER => reader.u32().map(|key| Command::ArmBootloader { key }),
+        opcode::TRIGGER_BOOTLOADER => reader.u32().map(|key| Command::TriggerBootloader { key }),
+        _ => return Err(Rejection::InvalidOpcode(op)),
+    };
+    match command {
+        Some(command) if reader.remaining() == 0 => Ok(command),
+        _ => Err(Rejection::BadArguments(op)),
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::indexing_slicing)] // tests may panic
+mod tests {
+    use super::*;
+
+    fn packet_data(opcode: u32, args: &[u8]) -> Vec<u8> {
+        [&[0, 0][..], &opcode.to_be_bytes(), args].concat()
+    }
+
+    #[test]
+    fn a_command_knows_its_opcode() {
+        assert_eq!(Command::NoOp.opcode(), opcode::CMD_NO_OP);
+        assert_eq!(Command::SetFreq { freq_hz: 1 }.opcode(), opcode::SET_FREQ);
+        assert_eq!(
+            Command::SetSpreadingFactor { sf: 8 }.opcode(),
+            opcode::SET_SPREADING_FACTOR
+        );
+        assert_eq!(
+            Command::ArmBootloader { key: 1 }.opcode(),
+            opcode::ARM_BOOTLOADER
+        );
+        assert_eq!(
+            Command::TriggerBootloader { key: 1 }.opcode(),
+            opcode::TRIGGER_BOOTLOADER
+        );
+    }
+
+    #[test]
+    fn cmd_no_op_decodes() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::CMD_NO_OP, &[])),
+            Ok(Command::NoOp)
+        );
+    }
+
+    #[test]
+    fn set_freq_decodes_its_argument() {
+        let data = packet_data(opcode::SET_FREQ, &437_400_000_u32.to_be_bytes());
+        assert_eq!(
+            decode_command(&data),
+            Ok(Command::SetFreq {
+                freq_hz: 437_400_000
+            })
+        );
+    }
+
+    #[test]
+    fn set_spreading_factor_decodes_its_argument() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::SET_SPREADING_FACTOR, &[7])),
+            Ok(Command::SetSpreadingFactor { sf: 7 })
+        );
+    }
+
+    #[test]
+    fn a_set_spreading_factor_without_its_argument_is_a_bad_argument() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::SET_SPREADING_FACTOR, &[])),
+            Err(Rejection::BadArguments(opcode::SET_SPREADING_FACTOR))
+        );
+    }
+
+    #[test]
+    fn the_bootloader_commands_decode_their_key() {
+        let key = 0x1234_5678_u32.to_be_bytes();
+        assert_eq!(
+            decode_command(&packet_data(opcode::ARM_BOOTLOADER, &key)),
+            Ok(Command::ArmBootloader { key: 0x1234_5678 })
+        );
+        assert_eq!(
+            decode_command(&packet_data(opcode::TRIGGER_BOOTLOADER, &key)),
+            Ok(Command::TriggerBootloader { key: 0x1234_5678 })
+        );
+    }
+
+    #[test]
+    fn a_dropped_command_is_an_invalid_opcode() {
+        // CMD_NO_OP_STRING, which the stick no longer has.
+        assert_eq!(
+            decode_command(&packet_data(0x100_0001, &[])),
+            Err(Rejection::InvalidOpcode(0x100_0001))
+        );
+    }
+
+    #[test]
+    fn a_short_argument_is_a_bad_argument() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::SET_FREQ, &[1, 2])),
+            Err(Rejection::BadArguments(opcode::SET_FREQ))
+        );
+    }
+
+    #[test]
+    fn extra_bytes_after_the_arguments_are_a_bad_argument() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::CMD_NO_OP, &[1])),
+            Err(Rejection::BadArguments(opcode::CMD_NO_OP))
+        );
+    }
+
+    #[test]
+    fn a_packet_too_short_for_an_opcode_is_malformed() {
+        assert_eq!(
+            decode_command(&[0, 0, 1]),
+            Err(Rejection::Malformed(DeserialStatus::BufferEmpty))
+        );
+    }
+
+    #[test]
+    fn a_packet_that_is_not_a_command_is_malformed() {
+        let mut data = packet_data(opcode::CMD_NO_OP, &[]);
+        data[1] = 1;
+        assert_eq!(
+            decode_command(&data),
+            Err(Rejection::Malformed(DeserialStatus::FormatError))
+        );
+    }
+
+    #[test]
+    fn the_recorded_gds_commands_decode() {
+        // From research/bench/gds-session/tc-from-gds.bin: seven CMD_NO_OP, then
+        // CMD_NO_OP_STRING (dropped), then SET_FREQ.
+        let recorded = include_bytes!("../../../research/bench/gds-session/tc-from-gds.bin");
+        let mut decoded = Vec::new();
+        let mut at = 0;
+        while at + 5 <= recorded.len() {
+            let len = (usize::from(recorded[at + 2] & 3) << 8 | usize::from(recorded[at + 3])) + 1;
+            let packet = grc_ccsds::tc_frame_payload(&recorded[at..at + len]).unwrap();
+            let parsed = grc_ccsds::parse_tc_packet(packet).unwrap();
+            decoded.push(decode_command(parsed.data));
+            at += len;
+        }
+        assert_eq!(decoded.len(), 9);
+        assert!(decoded[..7].iter().all(|c| *c == Ok(Command::NoOp)));
+        assert_eq!(decoded[7], Err(Rejection::InvalidOpcode(0x100_0001)));
+        assert_eq!(
+            decoded[8],
+            Ok(Command::SetFreq {
+                freq_hz: 437_400_000
+            })
+        );
+    }
+}

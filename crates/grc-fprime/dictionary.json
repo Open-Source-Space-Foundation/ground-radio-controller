@@ -1,0 +1,863 @@
+{
+  "metadata" : {
+    "deploymentName" : "ReferenceDeployment.ReferenceDeployment",
+    "projectVersion" : "",
+    "frameworkVersion" : "",
+    "libraryVersions" : [
+    ],
+    "dictionarySpecVersion" : "1.0.0"
+  },
+  "typeDefinitions" : [
+    {
+      "kind" : "enum",
+      "qualifiedName" : "Fw.CmdResponse",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "OK",
+          "value" : 0,
+          "annotation" : "Command successfully executed"
+        },
+        {
+          "name" : "INVALID_OPCODE",
+          "value" : 1,
+          "annotation" : "Invalid opcode dispatched"
+        },
+        {
+          "name" : "VALIDATION_ERROR",
+          "value" : 2,
+          "annotation" : "Command failed validation"
+        },
+        {
+          "name" : "FORMAT_ERROR",
+          "value" : 3,
+          "annotation" : "Command failed to deserialize"
+        },
+        {
+          "name" : "EXECUTION_ERROR",
+          "value" : 4,
+          "annotation" : "Command had execution error"
+        },
+        {
+          "name" : "BUSY",
+          "value" : 5,
+          "annotation" : "Component busy"
+        },
+        {
+          "name" : "CLEARED",
+          "value" : 6,
+          "annotation" : "Command tracking was cleared before the command completed"
+        },
+        {
+          "name" : "DISPATCHED_UNTRACKED",
+          "value" : 7,
+          "annotation" : "Command was dispatched but the response tracking failed, indicating unknown state"
+        }
+      ],
+      "default" : "Fw.CmdResponse.OK",
+      "annotation" : "Enum representing a command response"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwPacketDescriptorType",
+      "type" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "enum",
+      "qualifiedName" : "Zephyr.LoRaMode",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "Transmit",
+          "value" : 0
+        },
+        {
+          "name" : "Receive",
+          "value" : 1
+        }
+      ],
+      "default" : "Zephyr.LoRaMode.Transmit"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwEventIdType",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwIdType",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "annotation" : "The id type."
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwDpIdType",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwSizeStoreType",
+      "type" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwOpcodeType",
+      "type" : {
+        "name" : "FwIdType",
+        "kind" : "qualifiedIdentifier"
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "annotation" : "The type of a command opcode"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwTimeBaseStoreType",
+      "type" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "enum",
+      "qualifiedName" : "Fw.DpCfg.ProcType",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "PROC_TYPE_ONE",
+          "value" : 0
+        }
+      ],
+      "default" : "Fw.DpCfg.ProcType.PROC_TYPE_ONE"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwSizeType",
+      "type" : {
+        "name" : "PlatformSizeType",
+        "kind" : "qualifiedIdentifier"
+      },
+      "underlyingType" : {
+        "name" : "U64",
+        "kind" : "integer",
+        "size" : 64,
+        "signed" : false
+      },
+      "annotation" : "The unsigned type of larger sizes internal to the software,\ne.g., memory buffer sizes, file sizes. Must be unsigned."
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwDpPriorityType",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwChanIdType",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "enum",
+      "qualifiedName" : "Fw.DeserialStatus",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "OK",
+          "value" : 0
+        },
+        {
+          "name" : "BUFFER_EMPTY",
+          "value" : 3,
+          "annotation" : "Deserialization buffer was empty when trying to read data"
+        },
+        {
+          "name" : "FORMAT_ERROR",
+          "value" : 4,
+          "annotation" : "Deserialization data had incorrect values (unexpected data types)"
+        },
+        {
+          "name" : "SIZE_MISMATCH",
+          "value" : 5,
+          "annotation" : "Data was left in in the buffer, but not enough to deserialize"
+        },
+        {
+          "name" : "TYPE_MISMATCH",
+          "value" : 6,
+          "annotation" : "Deserialized type ID didn't match"
+        }
+      ],
+      "default" : "Fw.DeserialStatus.OK",
+      "annotation" : "Deserialization status"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "PlatformSizeType",
+      "type" : {
+        "name" : "U64",
+        "kind" : "integer",
+        "size" : 64,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U64",
+        "kind" : "integer",
+        "size" : 64,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "enum",
+      "qualifiedName" : "Fw.DpState",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "UNTRANSMITTED",
+          "value" : 0
+        }
+      ],
+      "default" : "Fw.DpState.UNTRANSMITTED"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwTimeContextStoreType",
+      "type" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "array",
+      "qualifiedName" : "Svc.BuffQueueDepth",
+      "size" : 1,
+      "elementType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "default" : [
+        0
+      ],
+      "annotation" : "Array of queue depths for Fw::Buffer types"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwTlmPacketizeIdType",
+      "type" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : false
+      }
+    }
+  ],
+  "constants" : [
+    {
+      "kind" : "constant",
+      "qualifiedName" : "FW_FIXED_LENGTH_STRING_SIZE",
+      "type" : {
+        "name" : "U64",
+        "kind" : "integer",
+        "size" : 64,
+        "signed" : false
+      },
+      "value" : 256
+    },
+    {
+      "kind" : "constant",
+      "qualifiedName" : "Fw.DpCfg.CONTAINER_USER_DATA_SIZE",
+      "type" : {
+        "name" : "U64",
+        "kind" : "integer",
+        "size" : 64,
+        "signed" : false
+      },
+      "value" : 32
+    }
+  ],
+  "commands" : [
+    {
+      "name" : "CdhCore.cmdDisp.CMD_NO_OP",
+      "commandKind" : "async",
+      "opcode" : 16777216,
+      "formalParams" : [
+      ],
+      "queueFullBehavior" : "assert",
+      "annotation" : "No-op command"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.SET_FREQ",
+      "commandKind" : "sync",
+      "opcode" : 268529673,
+      "formalParams" : [
+        {
+          "name" : "freq_hz",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Set the LoRa frequency in Hz"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.SET_SPREADING_FACTOR",
+      "commandKind" : "sync",
+      "opcode" : 268529674,
+      "formalParams" : [
+        {
+          "name" : "sf",
+          "type" : {
+            "name" : "U8",
+            "kind" : "integer",
+            "size" : 8,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one."
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER",
+      "commandKind" : "sync",
+      "opcode" : 268558336,
+      "formalParams" : [
+        {
+          "name" : "key",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "First step: opens the arm window"
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER",
+      "commandKind" : "sync",
+      "opcode" : 268558337,
+      "formalParams" : [
+        {
+          "name" : "key",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Second step: reboot into the ROM USB bootloader (BOOTSEL)"
+    }
+  ],
+  "parameters" : [
+  ],
+  "events" : [
+    {
+      "name" : "CdhCore.cmdDisp.OpCodeDispatched",
+      "severity" : "COMMAND",
+      "formalParams" : [
+        {
+          "name" : "Opcode",
+          "type" : {
+            "name" : "FwOpcodeType",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false,
+          "annotation" : "The opcode dispatched"
+        },
+        {
+          "name" : "port",
+          "type" : {
+            "name" : "I32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : true
+          },
+          "ref" : false,
+          "annotation" : "The port dispatched to"
+        }
+      ],
+      "id" : 16777217,
+      "format" : "Opcode 0x{x} dispatched to port {}",
+      "annotation" : "Op code dispatched event"
+    },
+    {
+      "name" : "CdhCore.cmdDisp.OpCodeCompleted",
+      "severity" : "COMMAND",
+      "formalParams" : [
+        {
+          "name" : "Opcode",
+          "type" : {
+            "name" : "FwOpcodeType",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false,
+          "annotation" : "The I32 command argument"
+        }
+      ],
+      "id" : 16777218,
+      "format" : "Opcode 0x{x} completed",
+      "annotation" : "Op code completed event"
+    },
+    {
+      "name" : "CdhCore.cmdDisp.OpCodeError",
+      "severity" : "COMMAND",
+      "formalParams" : [
+        {
+          "name" : "Opcode",
+          "type" : {
+            "name" : "FwOpcodeType",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false,
+          "annotation" : "The opcode with the error"
+        },
+        {
+          "name" : "error",
+          "type" : {
+            "name" : "Fw.CmdResponse",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false,
+          "annotation" : "The error value"
+        }
+      ],
+      "id" : 16777219,
+      "format" : "Opcode 0x{x} completed with error {}",
+      "annotation" : "Op code completed with error event"
+    },
+    {
+      "name" : "CdhCore.cmdDisp.MalformedCommand",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+        {
+          "name" : "Status",
+          "type" : {
+            "name" : "Fw.DeserialStatus",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false,
+          "annotation" : "The deserialization error"
+        }
+      ],
+      "id" : 16777220,
+      "format" : "Received malformed command packet. Status: {}",
+      "annotation" : "Received a malformed command packet"
+    },
+    {
+      "name" : "CdhCore.cmdDisp.InvalidCommand",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+        {
+          "name" : "Opcode",
+          "type" : {
+            "name" : "FwOpcodeType",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false,
+          "annotation" : "Invalid opcode"
+        }
+      ],
+      "id" : 16777221,
+      "format" : "Invalid opcode 0x{x} received",
+      "annotation" : "Received an invalid opcode"
+    },
+    {
+      "name" : "CdhCore.cmdDisp.NoOpReceived",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+      ],
+      "id" : 16777223,
+      "format" : "Received a NO-OP command",
+      "annotation" : "The command dispatcher has successfully received a NO-OP command"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.ConfigurationFailed",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+        {
+          "name" : "mode",
+          "type" : {
+            "name" : "Zephyr.LoRaMode",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268529664,
+      "format" : "Failed to configure LoRa into mode: {}",
+      "annotation" : "Event to indicate configuration failure",
+      "throttle" : {
+        "count" : 2,
+        "every" : null
+      }
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.SendFailed",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+        {
+          "name" : "status",
+          "type" : {
+            "name" : "I32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : true
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268529665,
+      "format" : "Failed to send LoRa message: {}",
+      "annotation" : "Event to indicate configuration failure",
+      "throttle" : {
+        "count" : 2,
+        "every" : null
+      }
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.AllocationFailed",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+        {
+          "name" : "allocation_size",
+          "type" : {
+            "name" : "FwSizeType",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268529666,
+      "format" : "Failed to allocate buffer of: {} bytes",
+      "annotation" : "Event to indicate allocation failure",
+      "throttle" : {
+        "count" : 2,
+        "every" : null
+      }
+    },
+    {
+      "name" : "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+      ],
+      "id" : 268541952,
+      "format" : "Could not allocate a valid buffer to fit the detected frame",
+      "annotation" : "An error occurred while deserializing a packet"
+    },
+    {
+      "name" : "ReferenceDeployment.dataFrameAccumulator.FrameDetectionSizeError",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+        {
+          "name" : "size_out",
+          "type" : {
+            "name" : "FwSizeType",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268541953,
+      "format" : "Reported size_out={} exceeds accumulation buffer capacity",
+      "annotation" : "A frame was detected whose size exceeds the internal accumulation buffer\ncapacity. No choice but to drop the frame."
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.BootloaderArmed",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "window_s",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268558336,
+      "format" : "Bootloader entry armed for {} s; send TRIGGER_BOOTLOADER to reboot into BOOTSEL",
+      "annotation" : "TRIGGER_BOOTLOADER is allowed for the next window_s seconds"
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.BootloaderKeyRejected",
+      "severity" : "WARNING_LO",
+      "formalParams" : [
+        {
+          "name" : "key",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        },
+        {
+          "name" : "expected",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268558337,
+      "format" : "Bootloader command rejected: key 0x{x} is not this board's 0x{x}",
+      "annotation" : "A bootloader command carried another board's key"
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.BootloaderNotArmed",
+      "severity" : "WARNING_LO",
+      "formalParams" : [
+      ],
+      "id" : 268558338,
+      "format" : "TRIGGER_BOOTLOADER rejected: send ARM_BOOTLOADER first",
+      "annotation" : "TRIGGER_BOOTLOADER arrived without a live arm"
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.EnteringBootloader",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+      ],
+      "id" : 268558339,
+      "format" : "Rebooting into the ROM USB bootloader",
+      "annotation" : "Rebooting into the ROM bootloader now"
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.BootloaderUnsupported",
+      "severity" : "WARNING_LO",
+      "formalParams" : [
+      ],
+      "id" : 268558340,
+      "format" : "This board cannot enter its bootloader remotely",
+      "annotation" : "This board has no remote bootloader entry"
+    }
+  ],
+  "telemetryChannels" : [
+    {
+      "name" : "CdhCore.cmdDisp.CommandsDispatched",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "id" : 16777216,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Number of commands dispatched"
+    },
+    {
+      "name" : "ReferenceDeployment.uplinkComQueue.buffQueueDepth",
+      "type" : {
+        "name" : "Svc.BuffQueueDepth",
+        "kind" : "qualifiedIdentifier"
+      },
+      "id" : 268451841,
+      "telemetryUpdate" : "always",
+      "annotation" : "Depth of queues of Fw::Buffer type"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.BytesReceived",
+      "type" : {
+        "name" : "FwSizeType",
+        "kind" : "qualifiedIdentifier"
+      },
+      "id" : 268529664,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Bytes received"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.BytesSent",
+      "type" : {
+        "name" : "FwSizeType",
+        "kind" : "qualifiedIdentifier"
+      },
+      "id" : 268529665,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Bytes received"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.SendFailures",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "id" : 268529666,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Sends the radio reported as failed, such as a TX-done timeout"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.LastRssi",
+      "type" : {
+        "name" : "I16",
+        "kind" : "integer",
+        "size" : 16,
+        "signed" : true
+      },
+      "id" : 268529667,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Last received RSSI"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.LastSnr",
+      "type" : {
+        "name" : "I8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : true
+      },
+      "id" : 268529668,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Last received SNR"
+    }
+  ],
+  "records" : [
+  ],
+  "containers" : [
+  ],
+  "telemetryPacketSets" : [
+  ]
+}

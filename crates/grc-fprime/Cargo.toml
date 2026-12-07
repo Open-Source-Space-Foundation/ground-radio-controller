@@ -1,0 +1,31 @@
+[package]
+name = "grc-fprime"
+description = "F Prime packet encoding and decoding, and the dictionary IDs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+no-panic = { workspace = true, optional = true }
+
+[dev-dependencies]
+grc-ccsds.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Marks the command decoder with `#[no_panic]`: `make rust-no-panic`.
+no-panic = ["dep:no-panic"]
+
+[[example]]
+name = "no_panic_fprime"
+required-features = ["no-panic"]

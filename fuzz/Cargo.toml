@@ -1,0 +1,27 @@
+[package]
+name = "grc-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+grc-ccsds = { path = "../crates/grc-ccsds" }
+grc-fprime = { path = "../crates/grc-fprime" }
+
+[[bin]]
+name = "tc_detector"
+path = "fuzz_targets/tc_detector.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "decode_command"
+path = "fuzz_targets/decode_command.rs"
+test = false
+doc = false
+
+[workspace]

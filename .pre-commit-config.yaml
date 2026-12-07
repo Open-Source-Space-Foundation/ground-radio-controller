@@ -145,6 +145,20 @@ repos:
         always_run: true
         pass_filenames: false
 
+      # Rust and TOML. cargo fmt reads rustfmt.toml; taplo reads taplo.toml.
+      - id: cargo-fmt
+        name: cargo fmt
+        entry: cargo fmt --all
+        language: system
+        types: [rust]
+        pass_filenames: false
+
+      - id: taplo
+        name: taplo fmt
+        entry: taplo fmt
+        language: system
+        files: ^(Cargo\.toml|crates/.*Cargo\.toml|rust-toolchain\.toml|deny\.toml|taplo\.toml)$
+
       - id: clang-format
         name: clang-format
         entry: clang-format -i --Werror
@@ -174,6 +188,15 @@ repos:
         entry: ansible-lint --offline --strict ansible/hil-runner.yml
         language: system
         files: ^ansible/
+        pass_filenames: false
+
+      # Regenerates crates/grc-fprime/dictionary.json from dictionary/*.fpp; the
+      # commit fails when the committed file was stale or edited by hand.
+      - id: fpp-dictionary
+        name: fpp dictionary
+        entry: dictionary/generate.sh
+        language: system
+        files: ^(dictionary/|crates/grc-fprime/dictionary\.json$)
         pass_filenames: false
 
       # Regenerates the HIL bench plate files; fails if a committed one is stale.

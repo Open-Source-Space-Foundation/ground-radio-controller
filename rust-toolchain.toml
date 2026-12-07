@@ -1,0 +1,8 @@
+# Pins the compiler that builds the stick firmware. A pinned nightly for Miri
+# and cargo-fuzz is separate (see CONTRIBUTING.md) and never builds the
+# shipped binary.
+[toolchain]
+channel = "1.96.0"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-src", "llvm-tools"]
+targets = ["thumbv8m.main-none-eabihf"]

@@ -1,0 +1,39 @@
+[package]
+name = "grc-board"
+description = "What the stick firmware of every board shares: the tasks, the USB identity and tracing"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+defmt.workspace = true
+embassy-time.workspace = true
+embassy-sync.workspace = true
+embassy-futures.workspace = true
+embassy-usb.workspace = true
+static_cell.workspace = true
+tracing-core = { workspace = true, optional = true }
+grc-ccsds.workspace = true
+grc-fprime.workspace = true
+grc-stick.workspace = true
+grc-radio.workspace = true
+
+[dev-dependencies]
+critical-section = { version = "1", features = ["std"] }
+embassy-time = { workspace = true, features = ["mock-driver", "generic-queue-8"] }
+futures-executor.workspace = true
+
+[features]
+# The boards turn `tracing` on; it installs a global allocator, which a host
+# test must not get.
+default = []
+# The `tracing` subscriber over RTT (architecture section 12).
+tracing = ["dep:tracing-core"]
+# `fault::overflow_stack`, for the boards' `fault-test-overflow` features.
+fault-test-overflow = []
+
+[lints]
+workspace = true

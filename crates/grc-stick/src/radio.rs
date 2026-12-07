@@ -1,0 +1,529 @@
+//! The radio task's state machine (architecture section 6.1).
+//!
+//! It is a pure function of the state, an input and the time. The task awaits
+//! the real events, feeds them in, and carries out the action it gets back, so
+//! the policy is tested without a radio and without a clock.
+//!
+//! The behavior is today's, plus one change: a failed RX re-arm is retried
+//! every 5 ms, up to 10 times, and then the stick resets. Today a failed
+//! re-arm leaves the radio deaf until the next send or command.
+
+use crate::config::{RX_REARM_DELAY_MS, RX_REARM_RETRIES};
+
+/// Where the radio task is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum State {
+    /// Receiving, waiting for an uplink frame or a command.
+    Listening,
+    /// A send is in progress (one await in the task).
+    Sending,
+    /// A send finished; RX is re-armed at `deadline_ms` unless a frame or a
+    /// command comes first.
+    ReArmWait {
+        /// When to re-arm, in the task's milliseconds.
+        deadline_ms: u64,
+    },
+    /// The radio did not start at boot. Frames are dropped and `SET_FREQ`
+    /// fails, each reported when it happens.
+    Failed,
+}
+
+/// What happened.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Input {
+    /// An uplink frame is ready.
+    Uplink,
+    /// `SET_FREQ` with a range-checked frequency.
+    SetFreq(u32),
+    /// `SET_SPREADING_FACTOR` with a range-checked spreading factor.
+    SetSpreadingFactor(u8),
+    /// The radio received a packet.
+    Packet,
+    /// The send finished.
+    TxDone,
+    /// The send failed or timed out.
+    TxError,
+    /// The time passed; the task feeds this when a deadline is due.
+    Tick,
+    /// RX started.
+    RxStarted,
+    /// RX failed to start.
+    RxStartFailed,
+    /// The boot-time radio setup gave up.
+    InitFailed,
+    /// A retune failed, so RX is not running: retry the start.
+    RetuneFailed,
+    /// A packet could not be read from the chip, so RX cannot be trusted:
+    /// retry the start.
+    RxLost,
+    /// The chip was read well but held no packet to deliver (a CRC error, or
+    /// a wake-up with nothing in it).
+    NoPacket,
+}
+
+/// What the task does next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Action {
+    /// Nothing.
+    None,
+    /// Stop RX, prepend the link header, send the frame.
+    Send,
+    /// Stop RX, set the frequency, start RX, reply to the command.
+    Retune(u32),
+    /// Stop RX, set the spreading factor, start RX, reply to the command.
+    SetSpreadingFactor(u8),
+    /// Handle the received packet: strip the header, hand it to the downlink.
+    Deliver,
+    /// A send finished: count the bytes and clear the event throttles.
+    SentOk,
+    /// A send failed: drop the frame, count it, report `SendFailed` (throttled).
+    SentFailed,
+    /// Configure and start RX.
+    StartRx,
+    /// RX did not start: report `ConfigurationFailed(Receive)` (throttled). The
+    /// state is ReArmWait with a new deadline.
+    RxRetry,
+    /// Too many RX start or packet read failures in a row: log and reset.
+    Reset,
+    /// Drop the frame, count it and report `ConfigurationFailed` (throttled).
+    DropFrame,
+    /// Reply `EXECUTION_ERROR` to `SET_FREQ` or `SET_SPREADING_FACTOR`.
+    RejectRetune,
+}
+
+/// The radio task's policy.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Machine {
+    state: State,
+    /// RX starts that failed in a row.
+    rx_failures: u8,
+    /// Packet reads that failed in a row. A restart that works does not clear
+    /// it: only a packet that reads well does.
+    rx_lost: u8,
+}
+
+impl Default for Machine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Machine {
+    /// A machine that has just started RX.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            state: State::Listening,
+            rx_failures: 0,
+            rx_lost: 0,
+        }
+    }
+
+    /// The current state.
+    #[must_use]
+    pub const fn state(&self) -> State {
+        self.state
+    }
+
+    /// Takes `input` at `now_ms` and returns what to do.
+    pub fn step(&mut self, input: Input, now_ms: u64) -> Action {
+        match (self.state, input) {
+            (_, Input::InitFailed) => {
+                self.state = State::Failed;
+                Action::None
+            }
+            (State::Failed, Input::Uplink) => Action::DropFrame,
+            (State::Failed, Input::SetFreq(_) | Input::SetSpreadingFactor(_)) => {
+                Action::RejectRetune
+            }
+            (State::Failed, _) => Action::None,
+
+            (State::Listening | State::ReArmWait { .. }, Input::Uplink) => {
+                self.state = State::Sending;
+                Action::Send
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::SetFreq(freq_hz)) => {
+                self.state = State::Listening;
+                Action::Retune(freq_hz)
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::SetSpreadingFactor(sf)) => {
+                self.state = State::Listening;
+                Action::SetSpreadingFactor(sf)
+            }
+            (State::Listening, Input::Packet) => {
+                self.rx_lost = 0;
+                Action::Deliver
+            }
+            (State::Listening, Input::NoPacket) => {
+                self.rx_lost = 0;
+                Action::None
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::RxLost) => {
+                self.rx_lost = self.rx_lost.saturating_add(1);
+                if self.rx_lost >= RX_REARM_RETRIES {
+                    return Action::Reset;
+                }
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::None
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::RetuneFailed) => {
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::None
+            }
+
+            (State::Sending, Input::TxDone) => {
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::SentOk
+            }
+            (State::Sending, Input::TxError) => {
+                self.state = State::ReArmWait {
+                    deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                };
+                Action::SentFailed
+            }
+
+            (State::ReArmWait { deadline_ms }, Input::Tick) if now_ms >= deadline_ms => {
+                Action::StartRx
+            }
+            (State::ReArmWait { .. }, Input::RxStarted) => {
+                self.state = State::Listening;
+                self.rx_failures = 0;
+                Action::None
+            }
+            (State::ReArmWait { .. }, Input::RxStartFailed) => {
+                self.rx_failures = self.rx_failures.saturating_add(1);
+                if self.rx_failures >= RX_REARM_RETRIES {
+                    Action::Reset
+                } else {
+                    self.state = State::ReArmWait {
+                        deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
+                    };
+                    Action::RxRetry
+                }
+            }
+
+            // A send is one await, so nothing else arrives while Sending, and
+            // anything else in another state has nothing to do.
+            _ => Action::None,
+        }
+    }
+}
+
+/// Kani proofs of the policy: `cargo kani -p grc-stick`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    fn any_state() -> State {
+        match kani::any::<u8>() % 4 {
+            0 => State::Listening,
+            1 => State::Sending,
+            2 => State::ReArmWait {
+                deadline_ms: kani::any(),
+            },
+            _ => State::Failed,
+        }
+    }
+
+    fn any_input() -> Input {
+        match kani::any::<u8>() % 13 {
+            0 => Input::Uplink,
+            1 => Input::SetFreq(kani::any()),
+            2 => Input::Packet,
+            3 => Input::TxDone,
+            4 => Input::TxError,
+            5 => Input::Tick,
+            6 => Input::RxStarted,
+            7 => Input::RxStartFailed,
+            8 => Input::InitFailed,
+            9 => Input::RetuneFailed,
+            10 => Input::NoPacket,
+            11 => Input::SetSpreadingFactor(kani::any()),
+            _ => Input::RxLost,
+        }
+    }
+
+    fn any_machine() -> Machine {
+        let rx_failures: u8 = kani::any();
+        kani::assume(rx_failures < RX_REARM_RETRIES);
+        let rx_lost: u8 = kani::any();
+        kani::assume(rx_lost < RX_REARM_RETRIES);
+        Machine {
+            state: any_state(),
+            rx_failures,
+            rx_lost,
+        }
+    }
+
+    /// Whatever the state, input and time, a step returns.
+    #[kani::proof]
+    fn step_never_panics() {
+        let mut machine = any_machine();
+        let _ = machine.step(any_input(), kani::any());
+    }
+
+    /// A radio that failed at boot stays failed and never sends or retunes.
+    #[kani::proof]
+    fn failed_is_absorbing() {
+        let mut machine = Machine {
+            state: State::Failed,
+            rx_failures: kani::any(),
+            rx_lost: kani::any(),
+        };
+        let action = machine.step(any_input(), kani::any());
+        assert_eq!(machine.state(), State::Failed);
+        assert!(matches!(
+            action,
+            Action::None | Action::DropFrame | Action::RejectRetune
+        ));
+    }
+
+    /// A send starts only from a state that is receiving or waiting to, and a
+    /// send is never started while one is in progress.
+    #[kani::proof]
+    fn a_send_never_starts_while_sending() {
+        let mut machine = any_machine();
+        let before = machine.state();
+        let action = machine.step(any_input(), kani::any());
+        if action == Action::Send {
+            assert!(matches!(before, State::Listening | State::ReArmWait { .. }));
+            assert_eq!(machine.state(), State::Sending);
+        }
+    }
+
+    /// A reset is asked for only once the retries are used up.
+    #[kani::proof]
+    fn reset_only_after_the_retries() {
+        let mut machine = any_machine();
+        let action = machine.step(Input::RxStartFailed, kani::any());
+        if action == Action::Reset {
+            assert!(machine.rx_failures >= RX_REARM_RETRIES);
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::arithmetic_side_effects)] // tests may panic
+mod tests {
+    use super::*;
+
+    fn after_a_send(machine: &mut Machine, now_ms: u64) {
+        assert_eq!(machine.step(Input::Uplink, now_ms), Action::Send);
+        assert_eq!(machine.step(Input::TxDone, now_ms), Action::SentOk);
+    }
+
+    #[test]
+    fn an_uplink_frame_while_listening_starts_a_send() {
+        let mut machine = Machine::new();
+        assert_eq!(machine.step(Input::Uplink, 0), Action::Send);
+        assert_eq!(machine.state(), State::Sending);
+    }
+
+    #[test]
+    fn a_packet_while_listening_is_delivered() {
+        assert_eq!(Machine::new().step(Input::Packet, 0), Action::Deliver);
+    }
+
+    #[test]
+    fn a_finished_send_waits_five_ms_then_re_arms() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 100);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 105 });
+        assert_eq!(machine.step(Input::Tick, 104), Action::None);
+        assert_eq!(machine.step(Input::Tick, 105), Action::StartRx);
+        assert_eq!(machine.step(Input::RxStarted, 105), Action::None);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_send_is_dropped_and_still_re_arms() {
+        let mut machine = Machine::new();
+        machine.step(Input::Uplink, 0);
+        assert_eq!(machine.step(Input::TxError, 10), Action::SentFailed);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 15 });
+    }
+
+    #[test]
+    fn back_to_back_frames_skip_the_re_arm() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 0);
+        assert_eq!(machine.step(Input::Uplink, 1), Action::Send);
+    }
+
+    #[test]
+    fn set_freq_while_listening_or_waiting_retunes_and_listens() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::SetFreq(437_000_000), 0),
+            Action::Retune(437_000_000)
+        );
+        assert_eq!(machine.state(), State::Listening);
+        after_a_send(&mut machine, 0);
+        assert_eq!(
+            machine.step(Input::SetFreq(437_100_000), 1),
+            Action::Retune(437_100_000)
+        );
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_new_spreading_factor_while_listening_or_waiting_is_set_and_listens() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::SetSpreadingFactor(7), 0),
+            Action::SetSpreadingFactor(7)
+        );
+        assert_eq!(machine.state(), State::Listening);
+        after_a_send(&mut machine, 0);
+        assert_eq!(
+            machine.step(Input::SetSpreadingFactor(8), 1),
+            Action::SetSpreadingFactor(8)
+        );
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_re_arm_is_retried_every_five_ms() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 0);
+        assert_eq!(machine.step(Input::Tick, 5), Action::StartRx);
+        assert_eq!(machine.step(Input::RxStartFailed, 5), Action::RxRetry);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 10 });
+        assert_eq!(machine.step(Input::Tick, 10), Action::StartRx);
+        assert_eq!(machine.step(Input::RxStarted, 10), Action::None);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn ten_failed_re_arms_in_a_row_reset_the_stick() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 0);
+        for attempt in 1..=9_u64 {
+            machine.step(Input::Tick, attempt * 5);
+            assert_eq!(
+                machine.step(Input::RxStartFailed, attempt * 5),
+                Action::RxRetry
+            );
+        }
+        machine.step(Input::Tick, 50);
+        assert_eq!(machine.step(Input::RxStartFailed, 50), Action::Reset);
+    }
+
+    #[test]
+    fn a_success_clears_the_failure_count() {
+        let mut machine = Machine::new();
+        for round in 0..3_u64 {
+            after_a_send(&mut machine, round * 100);
+            for attempt in 1..=9_u64 {
+                machine.step(Input::Tick, round * 100 + attempt * 5);
+                assert_eq!(
+                    machine.step(Input::RxStartFailed, round * 100 + attempt * 5),
+                    Action::RxRetry
+                );
+            }
+            machine.step(Input::Tick, round * 100 + 50);
+            machine.step(Input::RxStarted, round * 100 + 50);
+        }
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_retune_leaves_the_re_arm_to_the_retry_loop() {
+        let mut machine = Machine::new();
+        assert_eq!(machine.step(Input::RetuneFailed, 10), Action::None);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 15 });
+    }
+
+    /// A failed read and the restart that works, `times` times.
+    fn lose_and_restart(machine: &mut Machine, times: u8) {
+        for _ in 0..times {
+            assert_eq!(machine.step(Input::RxLost, 0), Action::None);
+            assert_eq!(machine.step(Input::Tick, 5), Action::StartRx);
+            assert_eq!(machine.step(Input::RxStarted, 5), Action::None);
+        }
+    }
+
+    #[test]
+    fn reads_that_keep_failing_reset_the_stick_although_rx_restarts() {
+        let mut machine = Machine::new();
+        lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
+        assert_eq!(machine.step(Input::RxLost, 0), Action::Reset);
+    }
+
+    #[test]
+    fn a_packet_that_reads_well_clears_the_failed_reads() {
+        let mut machine = Machine::new();
+        lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
+        machine.step(Input::Packet, 0);
+        assert_eq!(machine.step(Input::RxLost, 0), Action::None);
+    }
+
+    #[test]
+    fn a_read_with_no_packet_clears_the_failed_reads_too() {
+        let mut machine = Machine::new();
+        lose_and_restart(&mut machine, RX_REARM_RETRIES - 1);
+        machine.step(Input::NoPacket, 0);
+        assert_eq!(machine.step(Input::RxLost, 0), Action::None);
+    }
+
+    #[test]
+    fn a_failed_radio_ignores_everything_else() {
+        let mut machine = Machine::new();
+        machine.step(Input::InitFailed, 0);
+        for input in [
+            Input::Packet,
+            Input::Tick,
+            Input::TxDone,
+            Input::RxStarted,
+            Input::RetuneFailed,
+        ] {
+            assert_eq!(machine.step(input, 10), Action::None);
+            assert_eq!(machine.state(), State::Failed);
+        }
+    }
+
+    #[test]
+    fn a_failed_radio_drops_frames_and_rejects_retunes() {
+        let mut machine = Machine::new();
+        assert_eq!(machine.step(Input::InitFailed, 0), Action::None);
+        assert_eq!(machine.step(Input::Uplink, 1), Action::DropFrame);
+        assert_eq!(
+            machine.step(Input::SetFreq(437_000_000), 2),
+            Action::RejectRetune
+        );
+        assert_eq!(machine.state(), State::Failed);
+    }
+
+    #[test]
+    fn every_retune_gets_exactly_one_answering_action() {
+        for start in [
+            State::Listening,
+            State::ReArmWait { deadline_ms: 9 },
+            State::Failed,
+        ] {
+            let mut machine = Machine {
+                state: start,
+                rx_failures: 0,
+                rx_lost: 0,
+            };
+            let action = machine.step(Input::SetFreq(437_000_000), 0);
+            assert!(matches!(action, Action::Retune(_) | Action::RejectRetune));
+        }
+    }
+
+    #[test]
+    fn a_failed_radio_rejects_a_spreading_factor_change() {
+        let mut machine = Machine::new();
+        machine.step(Input::InitFailed, 0);
+        assert_eq!(
+            machine.step(Input::SetSpreadingFactor(7), 1),
+            Action::RejectRetune
+        );
+    }
+}

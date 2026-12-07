@@ -1,0 +1,4 @@
+include = ["Cargo.toml", "crates/*/Cargo.toml", "rust-toolchain.toml", "deny.toml", "taplo.toml"]
+
+[formatting]
+column_width = 100

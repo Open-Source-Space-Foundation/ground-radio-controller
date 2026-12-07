@@ -1,0 +1,44 @@
+{
+  "crc16_248_bytes": {
+    "median_ns": 409.03,
+    "median_ci_ns": [
+      408.65,
+      409.12
+    ]
+  },
+  "decode_set_freq": {
+    "median_ns": 1.21,
+    "median_ci_ns": [
+      1.15,
+      1.22
+    ]
+  },
+  "detector_junk_byte": {
+    "median_ns": 73.69,
+    "median_ci_ns": [
+      73.4,
+      73.84
+    ]
+  },
+  "detector_max_size_frame": {
+    "median_ns": 412.25,
+    "median_ci_ns": [
+      412.03,
+      412.58
+    ]
+  },
+  "encode_event": {
+    "median_ns": 16.79,
+    "median_ci_ns": [
+      16.66,
+      16.93
+    ]
+  },
+  "tm_frame_finish_with_one_packet": {
+    "median_ns": 1962.01,
+    "median_ci_ns": [
+      1960.63,
+      1963.86
+    ]
+  }
+}

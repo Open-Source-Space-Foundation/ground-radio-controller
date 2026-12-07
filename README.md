@@ -160,7 +160,7 @@ after changing boards.
 | Board | `BOARD` value | MCU | LoRa radio |
 | --- | --- | --- | --- |
 | Ground Radio Controller (default) | `ground_radio_controller/rp2350a/m33` | RP2350A | SX1276 |
-| PROVES Flight Control Board v5e | `proves_flight_control_board_v5e/rp2350a/m33` | RP2350A | SX1262 (E22-400M30S) |
+| PROVES Flight Control Board v5e | `proves_flight_control_board_v5e/rp2350a/m33` | RP2350A | SX1268 (E22-400M30S) |
 | PROVES Radio Stick V2 | `proves_radio_stick_v2/rp2350a/m33` | RP2350A | SX1268 (E22-400M30S) |
 | PROVES Radio Stick V3 | `proves_radio_stick_v3` | STM32U575 | SX1268 (E22-400M30S) |
 
@@ -235,7 +235,7 @@ and change:
 +BOARD=proves_flight_control_board_v5e/rp2350a/m33
 ```
 
-The v5e board carries an SX1262-based E22-400M30S LoRa module.
+The v5e board carries an SX1268-based E22-400M30S LoRa module.
 The right LoRa driver is picked automatically from the board devicetree.
 Select it with
 `BOARD=proves_flight_control_board_v5e/rp2350a/m33 nix run .#generate`,

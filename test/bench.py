@@ -161,6 +161,11 @@ def _problem(stick: Stick) -> str | None:
         return f"family {stick.family!r} must be one of {FAMILIES}"
     if not BUILD_PATTERN.fullmatch(stick.build):
         return f"build {stick.build!r} must be a CI build name such as proves_radio_stick_v2"
+    if is_rust_build(stick) and rust_board_name(stick) not in rust_boards():
+        return (
+            f"build {stick.build!r} must name a board in crates/boards.toml, "
+            f"one of {sorted(rust_boards())}, such as rust-v2 or rust-v3"
+        )
     if stick.probe is None and stick.family != "rp2350":
         return "only an RP2350 stick can be flashed without a probe (over USB)"
     if stick.chip is not None and stick.probe is None:
@@ -229,8 +234,55 @@ def _existing(path: Path) -> Path:
     return path
 
 
-def build_images(sticks: dict[str, Stick]) -> None:
+RUST_BUILD_PREFIX = "rust-"  # a build name like rust-v2 is the Rust port, not F Prime
+
+
+def is_rust_build(stick: Stick) -> bool:
+    """Whether the stick's image is the Rust port (built with nix, not fprime-util)."""
+    return stick.build.startswith(RUST_BUILD_PREFIX)
+
+
+def rust_boards() -> dict[str, dict]:
+    """What crates/boards.toml says about each board the Rust port builds."""
+    with (ROOT / "crates" / "boards.toml").open("rb") as file:
+        return tomllib.load(file)
+
+
+def rust_board_name(stick: Stick) -> str:
+    """The board of a `rust-v2` build: `v2`."""
+    return stick.build.removeprefix(RUST_BUILD_PREFIX)
+
+
+def _build_rust_image(stick: Stick) -> None:
+    """Build the Rust firmware with nix and copy it to today's file names, so
+    flashing, attach, gdb and the tests need no other change."""
+    # rust-v2 builds .#firmware-v2, and likewise for the other boards. The
+    # board crate and its files are named for the board.
+    kind = stick.build.removeprefix(RUST_BUILD_PREFIX)
+    package = "firmware-" + kind
+    # crates/boards.toml names the board's crate and says whether it has a UF2.
+    board = rust_boards()[rust_board_name(stick)]
+    crate = board["crate"]
+    command = ["nix", "build", f".#{package}", "--no-link", "--print-out-paths"]
+    print("+", " ".join(command), flush=True)
+    out = subprocess.run(
+        command, check=True, capture_output=True, text=True, cwd=ROOT
+    ).stdout.strip()
+    target = image_dir(stick)
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    shutil.copy(Path(out) / f"{crate}.elf", target / "zephyr.elf")
+    if "uf2_family" in board:
+        shutil.copy(Path(out) / f"{crate}.uf2", target / "zephyr.uf2")
+    dictionary_path = target / DICTIONARY
+    dictionary_path.parent.mkdir(parents=True)
+    shutil.copy(Path(out) / "dictionary.json", dictionary_path)
+
+
+def build_images(sticks: dict[str, Stick], rust_only: bool = False) -> None:
     """Build each distinct image the bench needs and copy it into hil-images/.
+    `rust_only` leaves out the F Prime images, for a bench that downloads them.
 
     Each build keeps its own build cache, so a rebuild is incremental. A
     cache that never finished generating, or was generated for another
@@ -238,6 +290,11 @@ def build_images(sticks: dict[str, Stick]) -> None:
     build-artifacts/ install directory, so they run in turn.
     """
     for stick in {stick.build: stick for stick in sticks.values()}.values():
+        if is_rust_build(stick):
+            _build_rust_image(stick)
+            continue
+        if rust_only:
+            continue
         cache = ROOT / f"build-hil-{stick.build}"
         stamp = cache / GENERATED_STAMP
         if not (stamp.is_file() and stamp.read_text(encoding="utf-8") == stick.board):
@@ -882,7 +939,12 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
         help="make the stick with this CI build stick one (default: the bench file's roles)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("build")
+    build = commands.add_parser("build")
+    build.add_argument(
+        "--rust-only",
+        action="store_true",
+        help="build only the Rust images (the F Prime ones are downloaded)",
+    )
     commands.add_parser("gds")
     commands.add_parser("recover")
     for name in ("flash", "elf", "probe-args"):
@@ -905,7 +967,7 @@ def main(argv: list[str]) -> int:
     sticks = load(args.bench, args.near)
     match args.command:
         case "build":
-            build_images(sticks)
+            build_images(sticks, rust_only=args.rust_only)
         case "recover":
             recover(sticks)
         case "flash":

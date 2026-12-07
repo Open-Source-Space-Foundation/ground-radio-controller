@@ -1,0 +1,17 @@
+[package]
+name = "grc-stick"
+description = "The stick behavior: relay policy, command dispatch and the bootloader state machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+grc-ccsds.workspace = true
+grc-fprime.workspace = true
+
+[lints]
+workspace = true

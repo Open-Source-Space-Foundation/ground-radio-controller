@@ -22,6 +22,72 @@ clean: ## Remove all gitignored files except bench.toml
 fmt: ## Lint and format files
 	@pre-commit run --all-files
 
+##@ Rust (see research/rust-spike)
+
+# The firmware version is the commit hash, or <hash>-dirty for a tree with
+# uncommitted changes (architecture section 10).
+GRC_VERSION ?= $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD -- . || echo -dirty)
+export GRC_VERSION
+
+.PHONY: rust-check rust-test rust-build rust-run rust-repro rust-no-panic rust-miri rust-fuzz rust-kani
+rust-check: ## Format, lint and document the Rust workspace
+	cargo fmt --check
+	# A plain cargo command runs the portable crates (`default-members` in
+	# Cargo.toml); each crate that needs its own run is named below.
+	cargo clippy --all-targets -- -Dwarnings
+	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
+	# Its own run too: criterion turns on serde's `std`, which `ssmarshal` (in
+	# embassy-usb) cannot build with.
+	cargo clippy -p grc-board --all-targets -- -Dwarnings
+	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps -p grc-board
+	# One run per chip: the RP2350 and STM32 HALs set different interrupt
+	# priority features, which cargo would unify in a single run.
+	GRC_VERSION=check cargo clippy -p grc-board-v1 --target thumbv8m.main-none-eabihf -- -Dwarnings
+	GRC_VERSION=check cargo clippy -p grc-board-v2 --target thumbv8m.main-none-eabihf -- -Dwarnings
+	GRC_VERSION=check cargo clippy -p grc-board-v3 --target thumbv8m.main-none-eabihf -- -Dwarnings
+	GRC_VERSION=check cargo clippy -p grc-board-v5e --target thumbv8m.main-none-eabihf -- -Dwarnings
+
+# `no-panic` needs unwinding: with `panic = abort` its guard never fires.
+rust-no-panic: ## Link the input-handling functions with a no-panic proof
+	cargo build --release --examples --features no-panic -p grc-ccsds -p grc-fprime \
+		--config 'profile.release.panic="unwind"'
+
+rust-miri: ## Run the Rust tests under Miri (pinned nightly from the flake)
+	nix develop .#nightly -c cargo miri test --locked
+
+# Each target for FUZZ_SECONDS, default 60.
+rust-fuzz: ## Fuzz the TC detector and the command decoder
+	cd fuzz && for target in tc_detector decode_command; do \
+		nix develop ..#nightly -c cargo fuzz run $$target -- -max_total_time=$${FUZZ_SECONDS:-60} || exit 1; \
+	done
+
+rust-kani: ## Run the Kani proofs (Kani from the flake)
+	cargo-kani -p grc-stick
+
+rust-test: ## Run the Rust tests on the host
+	cargo nextest run
+	cargo nextest run -p grc-board
+	cargo test --doc
+
+rust-build: ## Build the firmware of every stick (needs flip-link)
+	cargo build --release -p grc-board-v2 --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-board-v3 --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-board-v5e --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-board-v1 --target thumbv8m.main-none-eabihf
+
+# The crate and the probe-rs chip come from crates/boards.toml.
+BOARD ?= v2
+rust-run: ## Flash a stick over the probe and show RTT: make rust-run BOARD=v1|v2|v3|v5e
+	@set -e; \
+	field() { python3 -c 'import sys, tomllib; print(tomllib.load(open("crates/boards.toml", "rb"))[sys.argv[1]][sys.argv[2]])' $(BOARD) $$1; }; \
+	GRC_VERSION=dev CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUNNER="probe-rs run --chip $$(field chip)" \
+	cargo run --release -p $$(field crate) --target thumbv8m.main-none-eabihf
+
+rust-repro: ## Check that a second Nix build of each stick's firmware is identical
+	for kind in v1 v2 v3 v5e; do \
+		nix build ".#firmware-$$kind" --no-link && nix build ".#firmware-$$kind" --rebuild --no-link || exit 1; \
+	done
+
 # Tooling lives in the flake: `nix run .#setup`, `.#generate`, `.#build`, `.#flash`.
 .PHONY: build
 build:
@@ -48,7 +114,7 @@ check-no-gds:
 
 .PHONY: images
 images: ## Build every bench stick's image into hil-images/
-	$(BENCH_PY) build
+	$(BENCH_PY) build$(if $(RUST_ONLY), --rust-only)
 
 .PHONY: gds
 gds: check-no-gds ## Run a GDS with the web UI on stick one

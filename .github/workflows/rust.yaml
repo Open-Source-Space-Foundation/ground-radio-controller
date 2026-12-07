@@ -1,0 +1,168 @@
+name: rust
+
+# The Rust spike (research/rust-spike). The basics job gates the rest.
+on:
+  pull_request:
+    paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - "rustfmt.toml"
+      - "taplo.toml"
+      - "deny.toml"
+      - ".cargo/**"
+      - "crates/**"
+      - "fuzz/**"
+      - "flake.nix"
+      - "flake.lock"
+      - ".github/workflows/rust.yaml"
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  basics:
+    name: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # fmt, taplo, clippy, rustdoc and the tests, in the Nix sandbox.
+      - name: nix flake check
+        run: nix flake check
+      - name: no-panic
+        run: nix develop -c make rust-no-panic
+      - name: unused dependencies
+        run: nix develop -c cargo machete
+
+  msrv:
+    name: msrv
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: portable crates on the lowest supported compiler
+        run: |
+          msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$msrv" --profile minimal
+          RUSTUP_TOOLCHAIN="$msrv" cargo check --locked
+
+  test:
+    name: test
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-test
+
+  miri:
+    name: miri
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # The pinned nightly comes from the flake and never builds the firmware.
+      - run: nix develop .#nightly -c cargo miri test --locked
+
+  kani:
+    name: kani
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-kani
+
+  fuzz:
+    name: fuzz
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # Thirty seconds a target; the nightly run goes longer.
+      - run: nix develop -c make rust-fuzz FUZZ_SECONDS=30
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+
+  firmware:
+    name: firmware
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: portable crates build without std
+        run: |
+          nix develop -c cargo check --locked --target thumbv8m.main-none-eabihf \
+            -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio
+      - name: firmware build and size
+        run: |
+          for kind in v2 v3 v1 v5e; do
+            nix build ".#firmware-$kind" -L
+          done
+          for board in v2 v3; do
+            out="$(nix build ".#firmware-$board" --no-link --print-out-paths)"
+            nix develop -c rust-size -A "$out/grc-board-$board.elf"
+          done
+      # A second build of each stick's firmware must give the same bytes.
+      - name: builds are reproducible
+        run: nix develop -c make rust-repro
+
+  deny:
+    name: deny
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c cargo deny check

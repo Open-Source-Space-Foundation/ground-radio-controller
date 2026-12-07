@@ -1,10 +1,23 @@
 {
   description = "Dev environment for the F Prime / Zephyr ground radio controller";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    rust-overlay = {
+      url = "github:oxalica/rust-overlay";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+    crane.url = "github:ipetkov/crane";
+  };
 
   outputs =
-    { nixpkgs, ... }:
+    {
+      self,
+      nixpkgs,
+      rust-overlay,
+      crane,
+      ...
+    }:
     let
       systems = [
         "aarch64-darwin"
@@ -12,10 +25,277 @@
         "aarch64-linux"
         "x86_64-linux"
       ];
-      forAll = f: nixpkgs.lib.genAttrs systems (s: f nixpkgs.legacyPackages.${s});
+      forAll =
+        f:
+        nixpkgs.lib.genAttrs systems (
+          system:
+          f (
+            import nixpkgs {
+              inherit system;
+              overlays = [ rust-overlay.overlays.default ];
+            }
+          )
+        );
+
+      # The compiler the firmware builds with, read from rust-toolchain.toml.
+      rustToolchain = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+
+      # Kani is not in nixpkgs. This unpacks the release bundle the way
+      # `cargo kani setup` would, and links the nightly it was built against,
+      # so nothing is downloaded or installed outside the store. Built on
+      # aarch64-darwin and by CI on x86_64-linux.
+      kani =
+        pkgs:
+        let
+          version = "0.68.0";
+          bundles = {
+            aarch64-darwin = {
+              target = "aarch64-apple-darwin";
+              hash = "sha256-pdOaXV50glOlU6pi8pXGw5coeSeijl4yaR1/8u2gw5g=";
+            };
+            x86_64-linux = {
+              target = "x86_64-unknown-linux-gnu";
+              hash = "sha256-MuK0hNc+3gu/ZKLPCHnEJZQiSX2K7E7mfUSN6a54Q9M=";
+            };
+          };
+          bundle = bundles.${pkgs.stdenv.hostPlatform.system} or null;
+          # The nightly named in the bundle's `rust-toolchain-version`.
+          toolchain = pkgs.rust-bin.nightly."2026-08-21".default.override {
+            extensions = [
+              "rustc-dev"
+              "llvm-tools"
+              "rust-src"
+            ];
+          };
+        in
+        if bundle == null then
+          null
+        else
+          pkgs.stdenv.mkDerivation {
+            pname = "kani";
+            inherit version;
+            src = pkgs.fetchurl {
+              url = "https://github.com/model-checking/kani/releases/download/kani-${version}/kani-${version}-${bundle.target}.tar.gz";
+              inherit (bundle) hash;
+            };
+            sourceRoot = "kani-${version}";
+            nativeBuildInputs = pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.autoPatchelfHook;
+            buildInputs = pkgs.lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+              pkgs.stdenv.cc.cc.lib
+              pkgs.zlib
+            ];
+            dontFixup = pkgs.stdenv.hostPlatform.isDarwin;
+            # kani-compiler links librustc_driver, which the nightly carries.
+            preFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              addAutoPatchelfSearchPath ${toolchain}/lib
+            '';
+            installPhase = ''
+              mkdir -p $out/bin $out/kani-${version}
+              cp -r . $out/kani-${version}
+              ln -s ${toolchain} $out/kani-${version}/toolchain
+              # goto-cc preprocesses with a tool named gcc.
+              ln -s ${pkgs.stdenv.cc}/bin/cc $out/kani-${version}/bin/gcc
+              for name in cargo-kani kani; do
+                cat > $out/bin/$name <<EOF
+              #!${pkgs.runtimeShell}
+              export KANI_HOME=$out
+              export PATH=$out/kani-${version}/bin:${toolchain}/bin:\$PATH
+              exec -a $name $out/kani-${version}/bin/kani-driver "\$@"
+              EOF
+                chmod +x $out/bin/$name
+              done
+            '';
+          };
+
+      # fpp-to-dict, the FPP tool that writes dictionary.json from dictionary/.
+      # It is not in nixpkgs. The release is a jar in the fprime-fpp wheel, so
+      # this unpacks the wheel and runs the jar on a JDK.
+      fpp =
+        pkgs:
+        pkgs.stdenvNoCC.mkDerivation rec {
+          pname = "fpp";
+          version = "3.4.0";
+          src = pkgs.fetchurl {
+            url = "https://files.pythonhosted.org/packages/py3/f/fprime-fpp/fprime_fpp-${version}-py3-none-any.whl";
+            sha256 = "3412bfed70362e75b2db5b0b6e50640e4d72784870bf85c1140ca859c224ecc1";
+          };
+          nativeBuildInputs = [
+            pkgs.unzip
+            pkgs.makeWrapper
+          ];
+          unpackCmd = "unzip -q $curSrc";
+          sourceRoot = ".";
+          installPhase = ''
+            mkdir -p $out/share/fpp $out/bin
+            cp fprime_fpp/fpp.jar $out/share/fpp/fpp.jar
+            # The wheel's launcher names the subcommand after the executable.
+            for tool in to-dict; do
+              makeWrapper ${pkgs.jdk25_headless}/bin/java $out/bin/fpp-$tool \
+                --add-flags "--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED -jar $out/share/fpp/fpp.jar $tool"
+            done
+          '';
+        };
+
+      # The pinned nightly for Miri and cargo-fuzz. It never builds the
+      # firmware, and only the `nightly` dev shell has it.
+      rustNightly =
+        pkgs:
+        pkgs.rust-bin.nightly."2026-12-01".default.override {
+          extensions = [
+            "miri"
+            "rust-src"
+          ];
+        };
+
+      rustTools =
+        pkgs:
+        with pkgs;
+        [
+          (rustToolchain pkgs)
+          flip-link
+          taplo
+          cargo-nextest
+          cargo-deny
+          cargo-machete
+          cargo-mutants
+          cargo-bloat
+          cargo-binutils
+          cargo-spellcheck
+          cargo-llvm-cov
+        ]
+        ++ [ (fpp pkgs) ]
+        ++ pkgs.lib.optional (kani pkgs != null) (kani pkgs);
+
+      # The Rust workspace: a build of the portable crates for the host, the
+      # checks CI runs, and the v2 firmware. The commit hash is the firmware
+      # version (architecture section 10); evaluation fails without one.
+      rustBuild =
+        pkgs:
+        let
+          craneLib = (crane.mkLib pkgs).overrideToolchain (rustToolchain pkgs);
+          src = pkgs.lib.fileset.toSource {
+            root = ./.;
+            fileset = pkgs.lib.fileset.unions [
+              ./Cargo.toml
+              ./Cargo.lock
+              ./rust-toolchain.toml
+              ./rustfmt.toml
+              ./taplo.toml
+              ./deny.toml
+              ./.cargo
+              ./crates
+              # Read by a test in grc-ccsds.
+              ./research/bench/gds-session
+            ];
+          };
+          common = {
+            inherit src;
+            strictDeps = true;
+          };
+          # The portable crates: a plain cargo command runs `default-members`
+          # of Cargo.toml.
+          host = common;
+          cargoArtifacts = craneLib.buildDepsOnly host;
+          # The shared board code on the host, its own run as in `make rust-test`.
+          board = common // {
+            cargoExtraArgs = "--locked -p grc-board";
+            # The debug profile, as `make rust-test` runs it. The release
+            # profile is the firmware's (fat LTO), which puts every defmt
+            # string of the test binary into one object: past the 255
+            # sections a Mach-O binary can have, so it fails on a Mac.
+            CARGO_PROFILE = "dev";
+          };
+          boardArtifacts = craneLib.buildDepsOnly board;
+          # The sticks (crates/boards.toml): the crate, the probe-rs chip and
+          # the UF2 family of each.
+          boards = builtins.fromTOML (builtins.readFile ./crates/boards.toml);
+          firmwareArgs =
+            board:
+            common
+            // {
+              pname = board.crate;
+              version = "0.0.0";
+              cargoExtraArgs = "-p ${board.crate} --target thumbv8m.main-none-eabihf";
+              nativeBuildInputs = [ pkgs.flip-link ] ++ pkgs.lib.optional (board ? uf2_family) pkgs.picotool;
+              doCheck = false;
+              GRC_VERSION = self.rev or self.dirtyRev;
+              # The build directory differs from one build to the next on a
+              # Mac, and it ends up in the debug info. Remapped, two builds
+              # give the same ELF. Cargo adds these to .cargo/config.toml's flags.
+              preBuild = ''
+                export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="--remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo"
+              '';
+            };
+          # The image the HIL bench flashes: the `rust-v2` and `rust-v3` build
+          # kinds in test/bench.py. The spreading factor is set at run time
+          # (ADR 0007), so there is one image per board.
+          firmware =
+            board:
+            craneLib.buildPackage (
+              firmwareArgs boards.${board}
+              // {
+                # No dependency cache: crane's dummy sources drop memory.x, so
+                # the deps-only link step fails.
+                cargoArtifacts = null;
+                doInstallCargoArtifacts = false;
+                installPhaseCommand = ''
+                  mkdir -p $out
+                  cp target/thumbv8m.main-none-eabihf/release/${boards.${board}.crate} $out/${boards.${board}.crate}.elf
+                  ${pkgs.lib.optionalString (boards.${board} ? uf2_family)
+                    "picotool uf2 convert $out/${boards.${board}.crate}.elf $out/${boards.${board}.crate}.uf2 --family ${boards.${board}.uf2_family}"
+                  }
+                  cp crates/grc-fprime/dictionary.json $out/dictionary.json
+                '';
+              }
+            );
+        in
+        {
+          packages = {
+            firmware-v2 = firmware "v2";
+            firmware-v3 = firmware "v3";
+            firmware-v1 = firmware "v1";
+            firmware-v5e = firmware "v5e";
+          };
+          checks = {
+            rust-fmt = craneLib.cargoFmt { inherit src; };
+            rust-taplo = craneLib.taploFmt { inherit src; };
+            rust-clippy = craneLib.cargoClippy (
+              host
+              // {
+                inherit cargoArtifacts;
+                cargoClippyExtraArgs = "-- -Dwarnings";
+              }
+            );
+            rust-doc = craneLib.cargoDoc (
+              host
+              // {
+                inherit cargoArtifacts;
+                env.RUSTDOCFLAGS = "-Dwarnings";
+              }
+            );
+            rust-nextest = craneLib.cargoNextest (host // { inherit cargoArtifacts; });
+            rust-clippy-board = craneLib.cargoClippy (
+              board
+              // {
+                cargoArtifacts = boardArtifacts;
+                cargoClippyExtraArgs = "-- -Dwarnings";
+              }
+            );
+            rust-doc-board = craneLib.cargoDoc (
+              board
+              // {
+                cargoArtifacts = boardArtifacts;
+                env.RUSTDOCFLAGS = "-Dwarnings";
+              }
+            );
+            rust-nextest-board = craneLib.cargoNextest (board // { cargoArtifacts = boardArtifacts; });
+          };
+        };
 
       tools =
-        pkgs: with pkgs; [
+        pkgs:
+        with pkgs;
+        [
           uv
           python314
           git
@@ -51,7 +331,8 @@
           # Checks commit messages are conventional commits (commit-msg hook).
           cocogitto
           (writeShellScriptBin "pre-commit" ''exec ${pre-commit}/bin/pre-commit "$@"'')
-        ];
+        ]
+        ++ rustTools pkgs;
 
       env =
         pkgs:
@@ -126,6 +407,9 @@
       };
     in
     {
+      packages = forAll (pkgs: (rustBuild pkgs).packages);
+      checks = forAll (pkgs: (rustBuild pkgs).checks);
+
       devShells = forAll (pkgs: {
         default = pkgs.mkShell (
           {
@@ -148,6 +432,14 @@
           }
           // env pkgs
         );
+
+        # Miri and cargo-fuzz: `nix develop .#nightly -c cargo miri test`.
+        nightly = pkgs.mkShell {
+          packages = [
+            (rustNightly pkgs)
+            pkgs.cargo-fuzz
+          ];
+        };
       });
 
       apps = forAll (

@@ -1,0 +1,48 @@
+[package]
+name = "grc-board-v3"
+description = "The v3 stick firmware: pins, USB, Embassy tasks and the panic handler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+# The chip has no critical-section provider of its own; one core, so masking
+# interrupts is enough.
+cortex-m = { workspace = true, features = ["critical-section-single-core"] }
+cortex-m-rt.workspace = true
+defmt.workspace = true
+defmt-rtt.workspace = true
+embassy-executor.workspace = true
+embassy-stm32.workspace = true
+embassy-time.workspace = true
+embassy-sync.workspace = true
+embassy-embedded-hal.workspace = true
+static_cell.workspace = true
+tracing = { workspace = true, optional = true }
+grc-board.workspace = true
+grc-ccsds.workspace = true
+grc-fprime.workspace = true
+grc-stick.workspace = true
+grc-radio.workspace = true
+
+[features]
+default = ["tracing"]
+# The `tracing` subscriber over RTT; see `grc-board`.
+tracing = ["dep:tracing", "grc-board/tracing"]
+# Makes the stick overflow its stack a few seconds after boot, to check the
+# recovery on hardware.
+fault-test-overflow = ["grc-board/fault-test-overflow"]
+fault-test-panic = []
+
+# `link.x` comes from cortex-m-rt, so the crate is needed without being named.
+[package.metadata.cargo-machete]
+# `grc-ccsds` and `grc-fprime` are used by `bench-cycles-body.rs`, which
+# the bench binary includes with `include!`.
+ignored = ["cortex-m-rt", "grc-ccsds", "grc-fprime"]
+
+[lints]
+workspace = true

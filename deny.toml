@@ -1,0 +1,31 @@
+# cargo-deny: advisories, licenses, wildcard versions and unknown sources.
+[graph]
+targets = ["thumbv8m.main-none-eabihf", "aarch64-apple-darwin", "x86_64-unknown-linux-gnu"]
+
+[advisories]
+version = 2
+# Unmaintained notices with no fix, all pulled in by the HAL crates. They are
+# build-time or `no_std` code that handles no input from outside. Drop each
+# entry when the HAL moves off the crate.
+ignore = [
+  # `pio-proc` (a proc macro that assembles the PIO programs at build time).
+  "RUSTSEC-2024-0436",
+  "RUSTSEC-2026-0173",
+  # `cortex-m` 0.7, pulled in by `stm32-metapac`.
+  "RUSTSEC-2026-0110",
+]
+
+[licenses]
+version = 2
+allow = ["Apache-2.0", "MIT", "Unicode-3.0", "BSD-3-Clause", "ISC", "Zlib"]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+# The workspace crates are path dependencies without a version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

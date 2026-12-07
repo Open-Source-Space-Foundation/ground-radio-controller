@@ -20,10 +20,12 @@ from common import (
 def test_downlinks_telemetry(fprime_test_api, data_port_one):
     # Every TM frame on the control port is 1024 bytes, far more than one
     # CDC ACM transfer; a TX path that truncates frames leaves the GDS blind.
-    fprime_test_api.send_and_assert_command("CdhCore.cmdDisp.CMD_NO_OP", timeout=2)
-
-    assert fprime_test_api.await_telemetry(
-        "CdhCore.cmdDisp.CommandsDispatched", timeout=5
+    # The channel may ride in the same frame as the command's events, so the
+    # search starts before the command is sent.
+    assert fprime_test_api.send_and_assert_telemetry(
+        "CdhCore.cmdDisp.CMD_NO_OP",
+        channels="CdhCore.cmdDisp.CommandsDispatched",
+        timeout=5,
     )
 
 
@@ -81,6 +83,46 @@ def test_bootloader_rejects_another_boards_key(fprime_test_api, data_port_one, s
 
     assert fprime_test_api.await_event(
         "ReferenceDeployment.bootloaderTrigger.BootloaderKeyRejected", timeout=2
+    )
+
+
+@pytest.mark.rust_only  # the Zephyr driver (a submodule) accepts any frequency
+def test_set_freq_outside_the_band_is_rejected(fprime_test_api, data_port_one):
+    fprime_test_api.send_command("ReferenceDeployment.uhf.SET_FREQ", [1])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.cmdDisp.OpCodeError",
+        args=[
+            fprime_test_api.translate_command_name("ReferenceDeployment.uhf.SET_FREQ"),
+            "VALIDATION_ERROR",
+        ],
+        timeout=2,
+    )
+
+
+@pytest.mark.rust_only  # the Zephyr firmware has no SET_SPREADING_FACTOR
+def test_set_spreading_factor_is_accepted(fprime_test_api, data_port_one):
+    # The stick boots at SF8, and the next test resets it.
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [7], timeout=2
+    )
+
+
+@pytest.mark.rust_only
+def test_set_spreading_factor_outside_7_and_8_is_rejected(
+    fprime_test_api, data_port_one
+):
+    fprime_test_api.send_command("ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [9])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.cmdDisp.OpCodeError",
+        args=[
+            fprime_test_api.translate_command_name(
+                "ReferenceDeployment.uhf.SET_SPREADING_FACTOR"
+            ),
+            "VALIDATION_ERROR",
+        ],
+        timeout=2,
     )
 
 

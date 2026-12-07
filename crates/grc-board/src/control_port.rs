@@ -1,0 +1,296 @@
+//! The control port (`if00`): the GDS's commands in, TM frames out.
+
+use crate::board::Board;
+use crate::bus::{Bus, RadioCommand, now_ms};
+use embassy_futures::select::{Either3, select3};
+use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
+use embassy_usb::class::cdc_acm::{Receiver, Sender};
+use embassy_usb::driver::Driver;
+use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
+use grc_fprime::{Command, decode_command};
+use grc_stick::config::{RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS};
+use grc_stick::control::{Control, Effect, Report};
+use grc_stick::downlink::Downlink;
+
+const PACKET: usize = 64;
+
+/// The SCID in a TC frame's first two header bytes.
+fn scid_of(frame: &[u8]) -> Option<u16> {
+    let [a, b, ..] = frame else { return None };
+    Some(u16::from_be_bytes([*a, *b]) & 0x03FF)
+}
+
+/// Reads GDS commands and runs them. The board gives the key, the `SET_FREQ`
+/// range of its radio module, and whether it can reboot into its bootloader.
+pub async fn receive<D: Driver<'static>>(
+    mut port: Receiver<'static, D>,
+    bus: &Bus,
+    board: Board,
+) -> ! {
+    let mut detector = TcFrameDetector::new();
+    let control = Control::new(board.chip_id.key(), board.frequency_range_hz);
+    let mut seq = 0u32;
+    let mut control = if board.bootloader.is_some() {
+        control
+    } else {
+        control.without_bootloader_entry()
+    };
+    let mut chunk = [0_u8; PACKET];
+    loop {
+        port.wait_connection().await;
+        while let Ok(len) = port.read_packet(&mut chunk).await {
+            let Some(bytes) = chunk.get(..len) else {
+                continue;
+            };
+            let mut rest = bytes;
+            while !rest.is_empty() {
+                let taken = detector.feed(rest);
+                rest = rest.get(taken..).unwrap_or(&[]);
+                run_frames(&mut detector, &mut control, &mut seq, bus).await;
+            }
+        }
+    }
+}
+
+async fn run_frames(
+    detector: &mut TcFrameDetector,
+    control: &mut Control,
+    seq: &mut u32,
+    bus: &Bus,
+) {
+    loop {
+        match detector.step() {
+            Step::NeedMore => return,
+            Step::Oversize(_) => {}
+            Step::Frame(len) => {
+                // Only frames for this spacecraft are commands; others are dropped.
+                let command = {
+                    let frame = detector.frame(len);
+                    (scid_of(frame) == Some(SCID))
+                        .then(|| {
+                            tc_frame_payload(frame)
+                                .and_then(parse_tc_packet)
+                                .map(|p| decode_command(p.data))
+                        })
+                        .flatten()
+                };
+                detector.consume(len);
+                if let Some(decoded) = command {
+                    dispatch(control, seq, bus, decoded).await;
+                }
+            }
+        }
+    }
+}
+
+async fn dispatch(
+    control: &mut Control,
+    seq: &mut u32,
+    bus: &Bus,
+    decoded: Result<Command, grc_fprime::Rejection>,
+) {
+    let effect = control.handle(decoded, now_ms(), &mut |r| bus.report(r));
+    match effect {
+        Effect::None => {}
+        Effect::SetFreq { freq_hz } => {
+            let retuned = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::SetFrequency {
+                seq,
+                hz: freq_hz,
+                deadline_ms,
+            })
+            .await;
+            control.set_freq_done(retuned, &mut |r| bus.report(r));
+        }
+        Effect::SetSpreadingFactor { sf } => {
+            let changed = ask_radio(bus, seq, |seq, deadline_ms| {
+                RadioCommand::SetSpreadingFactor {
+                    seq,
+                    sf,
+                    deadline_ms,
+                }
+            })
+            .await;
+            control.set_spreading_factor_done(changed, &mut |r| bus.report(r));
+        }
+        Effect::EnterBootsel => bus.bootsel.signal(()),
+    }
+}
+
+/// Sends the radio task a command and waits for its answer: whether it did it.
+/// `make` builds the command from its sequence number and the deadline.
+async fn ask_radio(bus: &Bus, seq: &mut u32, make: impl FnOnce(u32, u64) -> RadioCommand) -> bool {
+    *seq = seq.wrapping_add(1);
+    let seq = *seq;
+    bus.radio_reply.reset();
+    // One deadline, handed to the radio and used for the wait, so the two
+    // cannot differ. The wait covers the send too: the radio may be busy with
+    // an earlier command.
+    let deadline = Instant::now() + Duration::from_millis(SET_FREQ_REPLY_MS);
+    let command = make(seq, deadline.as_millis());
+    with_deadline(deadline, async {
+        bus.radio_command.send(command).await;
+        // Replies to earlier commands are skipped. Each one is consumed, so
+        // the loop ends by reply or by the deadline.
+        loop {
+            let (reply_seq, ok) = bus.radio_reply.wait().await;
+            if reply_seq == seq {
+                break ok;
+            }
+        }
+    })
+    .await
+    .unwrap_or(false)
+}
+
+async fn write_frame<D: Driver<'static>>(
+    port: &mut Sender<'static, D>,
+    frame: &[u8; TM_FRAME_LEN],
+) -> bool {
+    for chunk in frame.chunks(PACKET) {
+        if port.write_packet(chunk).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
+
+/// Moves what is queued into the frame, so the frame carries
+/// `EnteringBootloader`. At most what is queued now: a busy producer cannot
+/// hold the reset.
+fn drain_reports(downlink: &mut Downlink, bus: &Bus, now_ms: u64) {
+    for _ in 0..bus.reports.len() {
+        match bus.reports.try_receive() {
+            Ok(Report::Event(event)) => {
+                // A frame this full is sent as it is: the reset must not wait.
+                let _full: Result<(), grc_stick::downlink::Full> =
+                    downlink.record_event(&event, now_ms);
+            }
+            Ok(Report::Telemetry(value)) => downlink.record_telemetry(value, now_ms),
+            Err(_) => break,
+        }
+    }
+}
+
+/// Packs reports into TM frames and writes them out. Also the one place that
+/// reboots into the chip's bootloader (`board.bootloader`), after the frame
+/// carrying `EnteringBootloader` is out.
+pub async fn transmit<D: Driver<'static>>(
+    mut port: Sender<'static, D>,
+    bus: &Bus,
+    board: Board,
+) -> ! {
+    let mut downlink = Downlink::new();
+    // The one clock the whole frame is timed by: milliseconds since boot, as
+    // everywhere else.
+    let now = now_ms;
+    port.wait_connection().await;
+    loop {
+        let deadline = downlink
+            .deadline_ms()
+            .map_or(Instant::MAX, Instant::from_millis);
+        match select3(
+            bus.reports.receive(),
+            Timer::at(deadline),
+            bus.bootsel.wait(),
+        )
+        .await
+        {
+            Either3::First(Report::Event(event)) => {
+                if downlink.record_event(&event, now()).is_err() {
+                    if let Some(frame) = downlink.take_frame(now()) {
+                        // The host is gone or not reading: the frame is dropped, never half-sent twice.
+                        let _dropped = write_frame(&mut port, frame).await;
+                    }
+                    // The frame is empty now, so this fits.
+                    let _retry = downlink.record_event(&event, now());
+                }
+            }
+            Either3::First(Report::Telemetry(value)) => downlink.record_telemetry(value, now()),
+            Either3::Second(()) => {
+                if let Some(frame) = downlink.take_frame(now()) {
+                    // The host is gone or not reading: the frame is dropped, never half-sent twice.
+                    let _dropped = write_frame(&mut port, frame).await;
+                }
+            }
+            Either3::Third(()) => {
+                // A board without a bootloader never raises this; if it did,
+                // the stick must not reboot on a request it cannot honour.
+                let Some(reboot) = board.bootloader else {
+                    continue;
+                };
+                // Drain what is queued so `EnteringBootloader` is in the frame.
+                drain_reports(&mut downlink, bus, now());
+                let flush = async {
+                    if let Some(frame) = downlink.take_frame(now()) {
+                        // The host is gone or not reading: the frame is dropped, never half-sent twice.
+                        let _dropped = write_frame(&mut port, frame).await;
+                    }
+                };
+                // An unread port must not block the reset the operator asked for.
+                let _timed_out =
+                    with_timeout(Duration::from_millis(RESET_FLUSH_DEADLINE_MS), flush).await;
+                reboot();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embassy_futures::join::join;
+    use embassy_futures::yield_now;
+    use futures_executor::block_on;
+    use grc_fprime::Event;
+
+    /// `defmt` needs a logger to link; the tests log nowhere.
+    #[defmt::global_logger]
+    struct NoLogger;
+
+    // SAFETY: it does nothing, so there is nothing to race on.
+    unsafe impl defmt::Logger for NoLogger {
+        fn acquire() {}
+        unsafe fn flush() {}
+        unsafe fn release() {}
+        unsafe fn write(_bytes: &[u8]) {}
+    }
+
+    #[test]
+    fn the_bootsel_drain_reads_past_a_telemetry_report() {
+        let bus = Bus::new();
+        bus.report(Report::Telemetry(grc_fprime::Telemetry::LastRssi(-80)));
+        bus.report(Report::Event(Event::EnteringBootloader));
+        drain_reports(&mut Downlink::new(), &bus, 0);
+        assert_eq!(bus.reports.len(), 0);
+    }
+
+    #[test]
+    fn a_late_reply_to_an_earlier_set_freq_is_not_taken_for_the_new_one() {
+        let bus = Bus::new();
+        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut seq = 1;
+        let command = Ok(Command::SetFreq {
+            freq_hz: 437_000_000,
+        });
+        // The radio answers the earlier command (an old `seq`, success) before
+        // it answers this one (failure).
+        let radio = async {
+            let (RadioCommand::SetFrequency { seq: this, .. }
+            | RadioCommand::SetSpreadingFactor { seq: this, .. }) =
+                bus.radio_command.receive().await;
+            bus.radio_reply.signal((this - 1, true));
+            yield_now().await;
+            bus.radio_reply.signal((this, false));
+        };
+        block_on(join(dispatch(&mut control, &mut seq, &bus, command), radio));
+        let mut failed = false;
+        while let Ok(report) = bus.reports.try_receive() {
+            failed |= matches!(report, Report::Event(Event::OpCodeError { .. }));
+            assert!(!matches!(
+                report,
+                Report::Event(Event::OpCodeCompleted { .. })
+            ));
+        }
+        assert!(failed);
+    }
+}
