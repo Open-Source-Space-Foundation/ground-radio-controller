@@ -103,6 +103,17 @@
             '';
           };
 
+      # The pinned nightly for Miri and cargo-fuzz. It never builds the
+      # firmware, and only the `nightly` dev shell has it.
+      rustNightly =
+        pkgs:
+        pkgs.rust-bin.nightly."2026-12-01".default.override {
+          extensions = [
+            "miri"
+            "rust-src"
+          ];
+        };
+
       rustTools =
         pkgs:
         with pkgs;
@@ -114,7 +125,6 @@
           cargo-deny
           cargo-machete
           cargo-mutants
-          cargo-fuzz
           cargo-bloat
           cargo-binutils
           cargo-spellcheck
@@ -349,6 +359,14 @@
           }
           // env pkgs
         );
+
+        # Miri and cargo-fuzz: `nix develop .#nightly -c cargo miri test`.
+        nightly = pkgs.mkShell {
+          packages = [
+            (rustNightly pkgs)
+            pkgs.cargo-fuzz
+          ];
+        };
       });
 
       apps = forAll (

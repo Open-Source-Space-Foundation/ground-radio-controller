@@ -29,7 +29,7 @@ fmt: ## Lint and format files
 GRC_VERSION ?= $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD -- . || echo -dirty)
 export GRC_VERSION
 
-.PHONY: rust-check rust-test rust-build rust-repro rust-no-panic
+.PHONY: rust-check rust-test rust-build rust-repro rust-no-panic rust-miri rust-fuzz rust-kani
 rust-check: ## Format, lint and document the Rust workspace
 	cargo fmt --check
 	cargo clippy --workspace --exclude grc-board-v2 --all-targets -- -Dwarnings
@@ -40,6 +40,18 @@ rust-check: ## Format, lint and document the Rust workspace
 rust-no-panic: ## Link the input-handling functions with a no-panic proof
 	cargo build --release --examples --features no-panic -p grc-ccsds -p grc-fprime \
 		--config 'profile.release.panic="unwind"'
+
+rust-miri: ## Run the Rust tests under Miri (pinned nightly from the flake)
+	nix develop .#nightly -c cargo miri test --locked
+
+# Each target for FUZZ_SECONDS, default 60.
+rust-fuzz: ## Fuzz the TC detector and the command decoder
+	cd fuzz && for target in tc_detector decode_command; do \
+		nix develop ..#nightly -c cargo fuzz run $$target -- -max_total_time=$${FUZZ_SECONDS:-60} || exit 1; \
+	done
+
+rust-kani: ## Run the Kani proofs (Kani from the flake)
+	cargo-kani -p grc-stick
 
 rust-test: ## Run the Rust tests on the host
 	cargo nextest run

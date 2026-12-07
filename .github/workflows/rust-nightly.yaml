@@ -1,7 +1,7 @@
 name: rust-nightly
 
-# Slow checks for the Rust spike. Kani and cargo-fuzz jobs arrive with the
-# first code they can check (step 4 of the implementation plan).
+# Slow checks for the Rust spike: advisories, mutation testing, coverage,
+# fuzzing and Kani proofs.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -49,3 +49,35 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
       - run: nix develop -c cargo llvm-cov nextest --summary-only
+
+  fuzz:
+    name: fuzz
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # Ten minutes a target; a crash fails the job.
+      - run: nix develop -c make rust-fuzz FUZZ_SECONDS=600
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+
+  kani:
+    name: kani
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-kani

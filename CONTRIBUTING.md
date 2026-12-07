@@ -35,10 +35,10 @@ flash a stick on a probe and show RTT.
   a comment at the site.
 - **Nightly.** A pinned nightly runs Miri and `cargo-fuzz`. It never builds the
   firmware.
-  `cargo +nightly miri test -p grc-ccsds -p grc-fprime -p grc-stick` runs the
-  portable tests under Miri. `cd fuzz && cargo +nightly fuzz run tc_detector`
-  (or `decode_command`) runs a fuzz target. `cargo kani -p grc-stick` runs the
-  Kani proofs; Kani comes from the flake.
+  It comes from the flake's `nightly` dev shell, not from rustup:
+  `make rust-miri` runs the tests under Miri, `make rust-fuzz` runs each fuzz
+  target (`FUZZ_SECONDS`, default 60), and `make rust-kani` runs the Kani
+  proofs (Kani comes from the flake too).
   `make rust-no-panic` links the detector, the CRC and the command decoder
   with `#[no_panic]`; the build fails if a panic path remains.
 - **Dependencies.** Add versions in `[workspace.dependencies]`, then inherit
