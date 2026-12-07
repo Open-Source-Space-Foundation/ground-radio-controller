@@ -1150,7 +1150,11 @@ name = "grc-rp2350"
 version = "0.0.0"
 dependencies = [
  "cortex-m",
+ "defmt 1.2.0",
  "embassy-rp",
+ "grc-board",
+ "grc-stick",
+ "static_cell",
 ]
 
 [[package]]
