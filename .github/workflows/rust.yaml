@@ -13,7 +13,6 @@ on:
       - ".cargo/**"
       - "crates/**"
       - "fuzz/**"
-      - "scripts/rust-repro.sh"
       - "flake.nix"
       - "flake.lock"
       - ".github/workflows/rust.yaml"
@@ -40,12 +39,11 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - name: fmt, taplo, clippy, docs
-        run: nix develop -c make rust-check
+      # fmt, taplo, clippy, rustdoc and the tests, in the Nix sandbox.
+      - name: nix flake check
+        run: nix flake check
       - name: no-panic
         run: nix develop -c make rust-no-panic
-      - name: taplo
-        run: nix develop -c taplo check
       - name: unused dependencies
         run: nix develop -c cargo machete
 
@@ -142,26 +140,18 @@ jobs:
         run: |
           nix develop -c cargo check --locked --target thumbv8m.main-none-eabihf \
             -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio
-      - name: nix flake check
-        run: nix flake check
       - name: firmware build and size
         run: |
-          nix build .#firmware-v2 -L
-          nix build .#firmware-v2-sf8 -L
-          nix build .#firmware-v3 -L
-          nix build .#firmware-v3-sf8 -L
-          nix build .#firmware-v1 -L
-          nix build .#firmware-v5e -L
-          nix develop -c cargo size --release -p grc-board-v2 --bin grc-board-v2 \
-            --target thumbv8m.main-none-eabihf -- -A
-          nix develop -c cargo size --release -p grc-board-v3 --bin grc-board-v3 \
-            --target thumbv8m.main-none-eabihf -- -A
-        env:
-          GRC_VERSION: ${{ github.sha }}
-      - name: two builds in different directories are identical
-        env:
-          GRC_VERSION: ${{ github.sha }}
-        run: nix develop -c scripts/rust-repro.sh
+          for kind in v2 v2-sf8 v3 v3-sf8 v1 v5e; do
+            nix build ".#firmware-$kind" -L
+          done
+          for board in v2 v3; do
+            out="$(nix build ".#firmware-$board" --no-link --print-out-paths)"
+            nix develop -c rust-size -A "$out/grc-board-$board.elf"
+          done
+      # A second build of each stick's firmware must give the same bytes.
+      - name: builds are reproducible
+        run: make rust-repro
 
   deny:
     name: deny

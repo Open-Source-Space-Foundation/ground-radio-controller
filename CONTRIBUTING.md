@@ -16,7 +16,8 @@ shell has the pinned toolchain (`rust-toolchain.toml`) and the cargo tools.
   own, against the fake radio.
 - `make rust-build`: build the firmware of every stick (the commit hash is
   its version).
-- `make rust-repro`: build twice in different directories and compare.
+- `make rust-repro`: build each stick's firmware a second time with Nix and
+  compare.
 - `nix flake check`: the same checks as CI, in the Nix sandbox.
 - `make fmt`: all hooks, including `cargo fmt` and `taplo`.
 

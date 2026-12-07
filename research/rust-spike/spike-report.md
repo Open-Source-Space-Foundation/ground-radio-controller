@@ -184,7 +184,7 @@ The cycle counter works under Embassy on the RP2350 (`DWT::cycle_count` after
 | Fuzzing: targets, total time, crashes found | Two targets in `fuzz/`: `tc_detector` (any bytes in any chunk size; every reported frame fits the limit and has a valid CRC) and `decode_command`. 60 s each: 7.4 million and 86 million runs, no crash |
 | `cargo-mutants`: surviving mutants and why | 325 mutants, 241 caught, 37 unviable, 6 timeouts, 41 missed. Missed ones are `\|` against `^` on disjoint bits, the fake radio, pin helpers that cannot fail in the mock, and an arm the catch-all repeats |
 | Miri | `cargo miri test` on `grc-ccsds`, `grc-fprime` and `grc-stick`: 104 passed, no undefined behaviour |
-| Reproducibility check: two builds identical | Identical at `31b659c` (`scripts/rust-repro.sh`, two directories) |
+| Reproducibility check: two builds identical | Identical at `31b659c` (`scripts/rust-repro.sh`, two directories; since replaced by `nix build --rebuild`) |
 | Host simulation tests: ordering bugs found | No task-level simulation tests were written; the state machines are tested in isolation. The bench found the ordering bugs instead (telemetry before the search, idle packet) |
 
 <!-- markdownlint-enable MD013 MD060 -->

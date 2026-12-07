@@ -189,6 +189,12 @@
               nativeBuildInputs = [ pkgs.flip-link ] ++ pkgs.lib.optional (board ? uf2_family) pkgs.picotool;
               doCheck = false;
               GRC_VERSION = self.rev or self.dirtyRev;
+              # The build directory differs from one build to the next on a
+              # Mac, and it ends up in the debug info. Remapped, two builds
+              # give the same ELF. Cargo adds these to .cargo/config.toml's flags.
+              preBuild = ''
+                export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="--remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo"
+              '';
             };
           # The image the HIL bench flashes: the `rust-v2`, `rust-v2-sf8`,
           # `rust-v3` and `rust-v3-sf8` build kinds in test/bench.py. The

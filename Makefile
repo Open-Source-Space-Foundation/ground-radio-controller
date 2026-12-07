@@ -83,8 +83,10 @@ rust-run: ## Flash a stick over the probe and show RTT: make rust-run BOARD=v1|v
 	GRC_VERSION=dev CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUNNER="probe-rs run --chip $$(field chip)" \
 	cargo run --release -p $$(field crate) --target thumbv8m.main-none-eabihf
 
-rust-repro: ## Check that two builds in different directories are identical
-	scripts/rust-repro.sh
+rust-repro: ## Check that a second Nix build of each stick's firmware is identical
+	for kind in v1 v2 v3 v5e; do \
+		nix build ".#firmware-$$kind" --no-link && nix build ".#firmware-$$kind" --rebuild --no-link || exit 1; \
+	done
 
 # Tooling lives in the flake: `nix run .#setup`, `.#generate`, `.#build`, `.#flash`.
 .PHONY: build

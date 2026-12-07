@@ -7,6 +7,12 @@ Zephyr firmware is versioned by its commit hash and releases.
 
 ### Fixed
 
+- `make rust-repro` and CI now check reproducibility with `nix build
+  --rebuild` instead of cargo outside Nix, and `scripts/rust-repro.sh` is
+  gone. The firmware build remaps its build directory, because on a Mac it
+  differed per build and ended up in the debug info. The `firmware` job no
+  longer repeats `nix flake check` (now in `basics`, in place of the plain
+  cargo checks) or builds v2 and v3 again for `cargo size`.
 - CI found four faults. The root workspace now excludes `lib/`, because
   cargo took the F Prime Wasm sequencer for a member and broke the Zephyr
   builds. `rust-version` is 1.88, which the let chains need. `serde_json` is
