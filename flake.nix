@@ -42,8 +42,8 @@
 
       # Kani is not in nixpkgs. This unpacks the release bundle the way
       # `cargo kani setup` would, and links the nightly it was built against,
-      # so nothing is downloaded or installed outside the store. Checked on
-      # aarch64-darwin only; the Linux hash is prefetched but not built here.
+      # so nothing is downloaded or installed outside the store. Built on
+      # aarch64-darwin and by CI on x86_64-linux.
       kani =
         pkgs:
         let
@@ -85,6 +85,10 @@
               pkgs.zlib
             ];
             dontFixup = pkgs.stdenv.hostPlatform.isDarwin;
+            # kani-compiler links librustc_driver, which the nightly carries.
+            preFixup = pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+              addAutoPatchelfSearchPath ${toolchain}/lib
+            '';
             installPhase = ''
               mkdir -p $out/bin $out/kani-${version}
               cp -r . $out/kani-${version}
