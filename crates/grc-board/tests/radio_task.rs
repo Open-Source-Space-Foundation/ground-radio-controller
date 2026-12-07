@@ -7,12 +7,17 @@ use core::future::poll_fn;
 use core::pin::pin;
 use core::task::Poll;
 use embassy_futures::poll_once;
+use embassy_time::{Duration, MockDriver};
 use futures_executor::block_on;
 use grc_board::bus::{Bus, Packet, RadioCommand};
 use grc_board::radio_task::run;
 use grc_fprime::Event;
-use grc_radio::fake::{Failure, FakeRadio};
+use grc_fprime::{LoRaMode, Telemetry};
+use grc_radio::fake::{Call, Failure, FakeRadio};
 use grc_radio::{Radio, RxMeta};
+use grc_stick::config::{
+    RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS, RX_REARM_DELAY_MS, RX_REARM_RETRIES,
+};
 use grc_stick::control::Report;
 
 /// `defmt` needs a logger to link; the tests log nowhere.
@@ -51,6 +56,7 @@ fn a_retune_is_answered_with_the_commands_own_sequence_number() {
     block_on(bus.radio_command.send(RadioCommand::SetFrequency {
         seq: 7,
         hz: 437_000_000,
+        deadline_ms: u64::MAX,
     }));
     settle(FakeRadio::new(), &bus);
     assert_eq!(bus.radio_reply.try_take(), Some((7, true)));
@@ -156,4 +162,131 @@ fn a_delivery_to_the_host_lets_the_next_drops_be_reported() {
 #[test]
 fn without_a_delivery_the_drops_stay_silent() {
     assert_eq!(drops_after_the_host_reads(false), 0);
+}
+
+/// Runs the task over a shared fake until it waits on something that is not
+/// there, advancing the clock `step_ms` between polls, `polls` times.
+fn run_shared(radio: &RefCell<FakeRadio>, bus: &Bus, polls: u32, step_ms: u64) {
+    let mut task = pin!(run(Shared(radio), bus));
+    for _ in 0..polls {
+        assert!(poll_once(task.as_mut()).is_pending());
+        MockDriver::get().advance(Duration::from_millis(step_ms));
+    }
+}
+
+fn queue_frame(bus: &Bus) {
+    let handle = bus
+        .pool
+        .lock(|pool| pool.borrow_mut().store(&[1, 2, 3]))
+        .unwrap();
+    block_on(bus.uplink.send(handle));
+}
+
+fn count(bus: &Bus, wanted: fn(&Report) -> bool) -> usize {
+    core::iter::from_fn(|| bus.reports.try_receive().ok())
+        .filter(wanted)
+        .count()
+}
+
+#[test]
+fn a_retune_the_sender_gave_up_on_is_refused_and_never_runs() {
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    // The sender's deadline passed (the clock is now 1 ms) before the radio
+    // reached the command.
+    MockDriver::get().advance(Duration::from_millis(1));
+    block_on(bus.radio_command.send(RadioCommand::SetFrequency {
+        seq: 3,
+        hz: 437_000_000,
+        deadline_ms: 0,
+    }));
+    run_shared(&radio, &bus, 1, 0);
+    assert_eq!(bus.radio_reply.try_take(), Some((3, false)));
+    assert!(
+        !radio
+            .borrow()
+            .calls
+            .contains(&Some(Call::SetFrequency(437_000_000)))
+    );
+}
+
+#[test]
+fn a_failed_send_is_counted_and_reported() {
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_send = true;
+    let radio = RefCell::new(fake);
+    queue_frame(&bus);
+    run_shared(&radio, &bus, 1, 0);
+    let mut failures = 0;
+    let mut events = 0;
+    while let Ok(report) = bus.reports.try_receive() {
+        match report {
+            Report::Telemetry(Telemetry::SendFailures(n)) => failures = n,
+            Report::Event(Event::SendFailed { .. }) => events += 1,
+            _ => {}
+        }
+    }
+    assert_eq!((failures, events), (1, 1));
+}
+
+#[test]
+fn a_send_that_works_lets_the_next_failure_be_reported() {
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus));
+    // Two failures use up the throttle; a third would be silent.
+    for fail in [true, true, false, true] {
+        radio.borrow_mut().fail_send = fail;
+        queue_frame(&bus);
+        assert!(poll_once(task.as_mut()).is_pending());
+        // A failed send waits out the re-arm delay before the next frame.
+        MockDriver::get().advance(Duration::from_millis(RX_REARM_DELAY_MS));
+        assert!(poll_once(task.as_mut()).is_pending());
+    }
+    let failed = |r: &Report| matches!(r, Report::Event(Event::SendFailed { .. }));
+    assert_eq!(count(&bus, failed), 3);
+}
+
+#[test]
+fn a_radio_that_never_starts_drops_frames_and_frees_their_buffers() {
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_init = RADIO_INIT_ATTEMPTS;
+    let radio = RefCell::new(fake);
+    queue_frame(&bus);
+    run_shared(
+        &radio,
+        &bus,
+        u32::from(RADIO_INIT_ATTEMPTS) + 1,
+        RADIO_INIT_RETRY_MS,
+    );
+    let refused = |r: &Report| {
+        matches!(
+            r,
+            Report::Event(Event::ConfigurationFailed {
+                mode: LoRaMode::Transmit
+            })
+        )
+    };
+    assert_eq!(count(&bus, refused), 1);
+    assert_eq!(bus.pool.lock(|pool| pool.borrow().in_use()), 0);
+}
+
+#[test]
+#[should_panic(expected = "radio did not restart RX")]
+fn a_radio_that_cannot_restart_receiving_resets_the_stick() {
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus));
+    // Start cleanly, then fail the send and every restart after it.
+    assert!(poll_once(task.as_mut()).is_pending());
+    radio.borrow_mut().fail_send = true;
+    radio.borrow_mut().fail_start_rx = u8::MAX;
+    queue_frame(&bus);
+    // One retry per poll; the budget is spent within a few more.
+    for _ in 0..=u32::from(RX_REARM_RETRIES) + 2 {
+        assert!(poll_once(task.as_mut()).is_pending());
+        MockDriver::get().advance(Duration::from_millis(RX_REARM_DELAY_MS));
+    }
 }

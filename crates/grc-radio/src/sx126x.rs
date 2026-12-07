@@ -6,7 +6,7 @@
 //! between a send and the next receive; `irq` waits for DIO1 and nothing else,
 //! so the task can cancel it; and every wait on BUSY has a deadline.
 
-use crate::{Radio, RxMeta};
+use crate::{Bandwidth, CodingRate, LoraPhy, Radio, RxMeta};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
 use embedded_hal_async::delay::DelayNs;
@@ -78,6 +78,30 @@ pub enum Error {
     Chip,
 }
 
+/// The chip's bandwidth register code.
+const fn bandwidth_code(bandwidth: Bandwidth) -> u8 {
+    match bandwidth {
+        Bandwidth::Khz125 => 4,
+        Bandwidth::Khz250 => 5,
+        Bandwidth::Khz500 => 6,
+    }
+}
+
+/// The chip's coding rate register code.
+const fn coding_rate_code(coding_rate: CodingRate) -> u8 {
+    match coding_rate {
+        CodingRate::Cr4_5 => 1,
+        CodingRate::Cr4_6 => 2,
+        CodingRate::Cr4_7 => 3,
+        CodingRate::Cr4_8 => 4,
+    }
+}
+
+/// The chip's sync word: the public LoRaWAN one or the private network's.
+const fn sync_word(phy: LoraPhy) -> u16 {
+    if phy.public_network { 0x3444 } else { 0x1424 }
+}
+
 /// How the board wires the chip and what PHY it uses.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
@@ -90,16 +114,8 @@ pub struct Config {
     pub rx_boosted: bool,
     /// Transmit power in dBm (the SX1262 PA, up to 22).
     pub tx_power_dbm: i8,
-    /// Spreading factor, 5 to 12.
-    pub spreading_factor: u8,
-    /// Bandwidth code: 4 is 125 kHz.
-    pub bandwidth: u8,
-    /// Coding rate code: 1 is 4/5.
-    pub coding_rate: u8,
-    /// Preamble length in symbols.
-    pub preamble: u16,
-    /// Sync word: 0x1424 is the private network.
-    pub sync_word: u16,
+    /// The link's LoRa settings; the driver turns them into register codes.
+    pub phy: LoraPhy,
     /// Carrier frequency in hertz.
     pub frequency_hz: u32,
 }
@@ -214,7 +230,7 @@ where
         }
         self.command(&[op::SET_PACKET_TYPE, PACKET_TYPE_LORA])
             .await?;
-        let [hi, lo] = self.config.sync_word.to_be_bytes();
+        let [hi, lo] = sync_word(self.config.phy).to_be_bytes();
         self.write_register(reg::LORA_SYNC_WORD, &[hi, lo]).await?;
         self.command(&[op::SET_BUFFER_BASE, 0, 0]).await?;
         self.configure().await?;
@@ -226,32 +242,24 @@ where
     /// sets what changes per packet.
     async fn configure(&mut self) -> Result<(), Error> {
         let c = self.config;
+        let (sf, bandwidth, coding_rate) = (
+            c.phy.spreading_factor,
+            bandwidth_code(c.phy.bandwidth),
+            coding_rate_code(c.phy.coding_rate),
+        );
         // Low data rate optimization is on when a symbol lasts over 16.38 ms.
-        let bandwidth_hz: u64 = match c.bandwidth {
-            0x00 => 7_810,
-            0x08 => 10_420,
-            0x01 => 15_630,
-            0x09 => 20_830,
-            0x02 => 31_250,
-            0x0A => 41_670,
-            0x03 => 62_500,
-            0x04 => 125_000,
-            0x05 => 250_000,
-            _ => 500_000,
+        let bandwidth_hz: u64 = match c.phy.bandwidth {
+            Bandwidth::Khz125 => 125_000,
+            Bandwidth::Khz250 => 250_000,
+            Bandwidth::Khz500 => 500_000,
         };
-        let symbol_us = (1_u64 << c.spreading_factor).saturating_mul(1_000_000) / bandwidth_hz;
+        let symbol_us = (1_u64 << sf).saturating_mul(1_000_000) / bandwidth_hz;
         let ldro = u8::from(symbol_us > 16_380);
-        self.command(&[
-            op::SET_MODULATION_PARAMS,
-            c.spreading_factor,
-            c.bandwidth,
-            c.coding_rate,
-            ldro,
-        ])
-        .await?;
+        self.command(&[op::SET_MODULATION_PARAMS, sf, bandwidth, coding_rate, ldro])
+            .await?;
         // Modulation quality: the bit is set for every bandwidth but 500 kHz.
         self.update_register(reg::TX_MODULATION, |v| {
-            if c.bandwidth == 6 {
+            if c.phy.bandwidth == Bandwidth::Khz500 {
                 v & !0x04
             } else {
                 v | 0x04
@@ -356,7 +364,7 @@ where
     }
 
     async fn packet_params(&mut self, length: u8) -> Result<(), Error> {
-        let [hi, lo] = self.config.preamble.to_be_bytes();
+        let [hi, lo] = self.config.phy.preamble.to_be_bytes();
         // Explicit header, payload CRC on, standard IQ.
         self.command(&[op::SET_PACKET_PARAMS, hi, lo, 0, length, 1, 0])
             .await
@@ -601,11 +609,13 @@ mod tests {
             dcdc: true,
             rx_boosted: true,
             tx_power_dbm: 22,
-            spreading_factor: 7,
-            bandwidth: 4,
-            coding_rate: 1,
-            preamble: 8,
-            sync_word: 0x1424,
+            phy: LoraPhy {
+                spreading_factor: 7,
+                bandwidth: Bandwidth::Khz125,
+                coding_rate: CodingRate::Cr4_5,
+                preamble: 8,
+                public_network: false,
+            },
             frequency_hz: 437_400_000,
         }
     }
@@ -673,7 +683,7 @@ mod tests {
     fn sf8_turns_on_nothing_extra_but_sf12_turns_low_data_rate_optimization_on() {
         let bus = Bus::default();
         let mut cfg = config();
-        cfg.spreading_factor = 12;
+        cfg.phy.spreading_factor = 12;
         block_on(Sx126x::new(bus.clone(), pins(), NoDelay, cfg).init()).unwrap();
         assert!(
             written(&bus)
@@ -809,34 +819,32 @@ mod tests {
         let bus = Bus::default();
         *bus.registers.borrow_mut() = vec![(reg::TX_MODULATION, 0x05)];
         let mut cfg = config();
-        cfg.bandwidth = 6;
+        cfg.phy.bandwidth = Bandwidth::Khz500;
         block_on(Sx126x::new(bus.clone(), pins(), NoDelay, cfg).init()).unwrap();
         assert!(written(&bus).iter().any(|w| w == &[0x0D, 0x08, 0x89, 0x01]));
     }
 
     #[test]
     fn low_data_rate_optimization_follows_the_symbol_time() {
-        // (spreading factor, bandwidth code, expected flag): symbol over 16.38 ms.
-        for (sf, bw, ldro) in [
-            (7, 4, 0),
-            (11, 4, 1),
-            (10, 4, 0),
-            (12, 5, 1),
-            (11, 5, 0),
-            (12, 3, 1),
-            (5, 0, 0),
-            (9, 0, 1),
+        // (spreading factor, bandwidth, its register code, expected flag):
+        // symbol over 16.38 ms.
+        for (sf, bw, code, ldro) in [
+            (7, Bandwidth::Khz125, 4, 0),
+            (11, Bandwidth::Khz125, 4, 1),
+            (10, Bandwidth::Khz125, 4, 0),
+            (12, Bandwidth::Khz250, 5, 1),
+            (11, Bandwidth::Khz250, 5, 0),
         ] {
             let bus = Bus::default();
             let mut cfg = config();
-            cfg.spreading_factor = sf;
-            cfg.bandwidth = bw;
+            cfg.phy.spreading_factor = sf;
+            cfg.phy.bandwidth = bw;
             block_on(Sx126x::new(bus.clone(), pins(), NoDelay, cfg).init()).unwrap();
             assert!(
                 written(&bus)
                     .iter()
-                    .any(|w| w == &[0x8B, sf, bw, 0x01, ldro]),
-                "SF{sf} bandwidth code {bw}"
+                    .any(|w| w == &[0x8B, sf, code, 0x01, ldro]),
+                "SF{sf} {bw:?}"
             );
         }
     }
@@ -847,5 +855,21 @@ mod tests {
         *bus.irq_status.borrow_mut() = IRQ_RX_DONE | IRQ_CRC_ERR;
         let mut buf = [0; 255];
         assert_eq!(block_on(radio(&bus).read_packet(&mut buf)), Ok(None));
+    }
+
+    #[test]
+    fn the_public_network_has_its_own_sync_word() {
+        let public = LoraPhy {
+            public_network: true,
+            ..config().phy
+        };
+        assert_eq!(sync_word(public), 0x3444);
+        assert_eq!(sync_word(config().phy), 0x1424);
+    }
+
+    #[test]
+    fn the_link_phy_becomes_the_register_codes_the_v2_ran_with() {
+        assert_eq!(bandwidth_code(Bandwidth::Khz125), 4);
+        assert_eq!(coding_rate_code(CodingRate::Cr4_5), 1);
     }
 }

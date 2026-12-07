@@ -37,6 +37,10 @@ pub enum RadioCommand {
         seq: u32,
         /// The frequency in Hz.
         hz: u32,
+        /// When the sender stops waiting, in `now_ms` time. A command the
+        /// radio reaches later is refused, not run: the operator was told it
+        /// failed.
+        deadline_ms: u64,
     },
 }
 

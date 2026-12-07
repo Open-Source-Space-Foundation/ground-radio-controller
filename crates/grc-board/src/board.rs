@@ -21,8 +21,11 @@ pub struct Board {
 /// The spreading factor, from the build: `GRC_SF=7` or `8`. The CI images run
 /// SF8 and the local builds SF7; the spike targets both (ADR 0007).
 const SPREADING_FACTOR: u8 = match option_env!("GRC_SF") {
+    None => 7,
+    Some(sf) if sf.len() == 1 && sf.as_bytes()[0] == b'7' => 7,
     Some(sf) if sf.len() == 1 && sf.as_bytes()[0] == b'8' => 8,
-    _ => 7,
+    // A typo must not build an image that cannot talk to its peer.
+    Some(_) => panic!("GRC_SF must be 7 or 8"),
 };
 
 /// The link's LoRa settings. Both sticks must agree, so every board takes

@@ -9,6 +9,8 @@ Zephyr firmware is versioned by its commit hash and releases.
 
 - A `SET_FREQ` that timed out could have its late reply taken as the next
   `SET_FREQ`'s answer; replies now carry the command's sequence number.
+- A `SET_FREQ` that timed out was still run when the radio reached it; the
+  command now carries its deadline and the radio refuses it once it has passed.
 
 ### Added
 

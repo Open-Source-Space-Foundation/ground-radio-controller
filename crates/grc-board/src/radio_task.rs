@@ -87,9 +87,11 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus) -> ! {
             Either4::First(handle) => {
                 uplink(&mut radio, &mut machine, &mut stats, bus, handle).await
             }
-            Either4::Second(RadioCommand::SetFrequency { seq, hz }) => {
-                retune(&mut radio, &mut machine, bus, seq, hz).await
-            }
+            Either4::Second(RadioCommand::SetFrequency {
+                seq,
+                hz,
+                deadline_ms,
+            }) => retune(&mut radio, &mut machine, bus, (seq, hz, deadline_ms)).await,
             Either4::Third(()) => packet(&mut radio, &mut machine, &mut stats, bus).await,
             Either4::Fourth(()) => rearm(&mut radio, &mut machine, &mut stats, bus).await,
         }
@@ -162,7 +164,17 @@ async fn uplink<R: Radio>(
     }
 }
 
-async fn retune<R: Radio>(radio: &mut R, machine: &mut Machine, bus: &Bus, seq: u32, hz: u32) {
+async fn retune<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    bus: &Bus,
+    (seq, hz, deadline_ms): (u32, u32, u64),
+) {
+    // The sender gave up and told the operator it failed: do not run it now.
+    if now_ms() > deadline_ms {
+        bus.radio_reply.signal((seq, false));
+        return;
+    }
     match machine.step(Input::SetFreq(hz), now_ms()) {
         Action::Retune(hz) => {
             let retuned = radio.set_frequency(hz).await.is_ok() && radio.start_rx().await.is_ok();

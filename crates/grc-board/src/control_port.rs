@@ -96,11 +96,16 @@ async fn dispatch(
             *seq = seq.wrapping_add(1);
             let seq = *seq;
             bus.radio_reply.reset();
+            let deadline_ms = now_ms().saturating_add(SET_FREQ_REPLY_MS);
             // The wait covers the send too: the radio may be busy with an
             // earlier command, and one deadline bounds the whole exchange.
             let retuned = with_timeout(Duration::from_millis(SET_FREQ_REPLY_MS), async {
                 bus.radio_command
-                    .send(RadioCommand::SetFrequency { seq, hz: freq_hz })
+                    .send(RadioCommand::SetFrequency {
+                        seq,
+                        hz: freq_hz,
+                        deadline_ms,
+                    })
                     .await;
                 // Replies to earlier commands are skipped. Each one is
                 // consumed, so the loop ends by reply or by the deadline.

@@ -40,6 +40,8 @@ pub struct FakeRadio {
     pub fail_start_rx: u8,
     /// Fail the next `send`.
     pub fail_send: bool,
+    /// Fail the next `init` this many times.
+    pub fail_init: u8,
 }
 
 impl Default for FakeRadio {
@@ -62,6 +64,7 @@ impl FakeRadio {
             queued_count: 0,
             fail_start_rx: 0,
             fail_send: false,
+            fail_init: 0,
         }
     }
 
@@ -111,6 +114,10 @@ impl Radio for FakeRadio {
 
     async fn init(&mut self) -> Result<(), Failure> {
         self.note(Call::Init);
+        if self.fail_init > 0 {
+            self.fail_init = self.fail_init.saturating_sub(1);
+            return Err(Failure);
+        }
         Ok(())
     }
 

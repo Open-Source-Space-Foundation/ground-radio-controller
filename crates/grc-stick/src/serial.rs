@@ -33,12 +33,14 @@ pub struct ChipId {
 }
 
 impl ChipId {
-    /// An id of up to 16 bytes; a longer one is cut.
+    /// An id of up to 16 bytes. A longer one keeps its last 16, so the
+    /// bootloader key is still taken from the id's real last four bytes.
     #[must_use]
     pub fn from_bytes(id: &[u8]) -> Self {
         let mut bytes = [0; 16];
         let len = id.len().min(bytes.len());
-        if let (Some(dst), Some(src)) = (bytes.get_mut(..len), id.get(..len)) {
+        let tail = id.get(id.len().saturating_sub(len)..);
+        if let (Some(dst), Some(src)) = (bytes.get_mut(..len), tail) {
             dst.copy_from_slice(src);
         }
         Self { bytes, len }
@@ -129,7 +131,10 @@ mod tests {
     }
 
     #[test]
-    fn an_id_longer_than_16_bytes_is_cut() {
-        assert_eq!(ChipId::from_bytes(&[0xAB; 20]).as_bytes().len(), 16);
+    fn an_id_longer_than_16_bytes_keeps_its_last_16_and_its_key() {
+        let long: std::vec::Vec<u8> = (0..20).collect();
+        let id = ChipId::from_bytes(&long);
+        assert_eq!(id.as_bytes(), (4..20).collect::<std::vec::Vec<u8>>());
+        assert_eq!(id.key(), 0x1011_1213);
     }
 }
