@@ -76,6 +76,7 @@ impl TcFrameDetector {
     }
 
     /// Copies as many of `bytes` as fit, and returns how many it took.
+    #[cfg_attr(feature = "no-panic", no_panic::no_panic)]
     pub fn feed(&mut self, bytes: &[u8]) -> usize {
         let take = bytes.len().min(self.free());
         if self.end.saturating_add(take) > TC_RING_LEN {
@@ -97,6 +98,7 @@ impl TcFrameDetector {
     }
 
     /// Discards junk and reports the next frame, if one is complete.
+    #[cfg_attr(feature = "no-panic", no_panic::no_panic)]
     pub fn step(&mut self) -> Step {
         loop {
             let Some(&[a, b, c, d, _sequence]) = self.pending().first_chunk::<HEADER_LEN>() else {

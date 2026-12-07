@@ -22,6 +22,9 @@ grc-fprime = { path = "crates/grc-fprime" }
 grc-stick = { path = "crates/grc-stick" }
 grc-radio = { path = "crates/grc-radio" }
 
+# Link-time proof that input never panics (architecture section 14.3).
+no-panic = "0.1"
+
 # Radio.
 embedded-hal = "1"
 embedded-hal-async = "1"

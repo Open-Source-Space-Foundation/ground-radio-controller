@@ -6,9 +6,9 @@ report are in `spike-report.md`.
 
 **State of the bench:** reachable again. Steps 3 to 9 have been run on the v2
 with the v3 as peer; the numbers are below and in `spike-report.md`. Not yet
-done: the `no-panic` link check, most Kani proofs (#79), and a CI run
-(nothing is pushed). Fuzzing, Miri and the radio state machine proofs ran on
-2026-12-06 (see `spike-report.md`).
+done: most Kani proofs (#79) and a CI run (nothing is pushed). Fuzzing, Miri,
+`no-panic` and the radio state machine proofs ran on 2026-12-06 (see
+`spike-report.md`).
 
 ## Step status
 

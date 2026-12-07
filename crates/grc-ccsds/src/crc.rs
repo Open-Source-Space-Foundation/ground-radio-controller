@@ -34,6 +34,7 @@ const TABLE: [u16; 256] = {
 
 /// The CRC-16 of `data`.
 #[must_use]
+#[cfg_attr(feature = "no-panic", no_panic::no_panic)]
 pub fn crc16(data: &[u8]) -> u16 {
     let mut crc: u16 = 0xFFFF;
     for byte in data {

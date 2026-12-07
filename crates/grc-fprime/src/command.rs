@@ -83,6 +83,7 @@ pub enum Rejection {
 /// # Errors
 ///
 /// A [`Rejection`] saying which event the GDS should see.
+#[cfg_attr(feature = "no-panic", no_panic::no_panic)]
 pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
     let mut reader = Reader::new(data);
     let (Some(descriptor), Some(op)) = (reader.u16(), reader.u32()) else {

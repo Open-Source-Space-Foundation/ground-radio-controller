@@ -914,12 +914,16 @@ dependencies = [
 [[package]]
 name = "grc-ccsds"
 version = "0.0.0"
+dependencies = [
+ "no-panic",
+]
 
 [[package]]
 name = "grc-fprime"
 version = "0.0.0"
 dependencies = [
  "grc-ccsds",
+ "no-panic",
  "serde_json",
 ]
 
@@ -1156,6 +1160,17 @@ name = "new_debug_unreachable"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "650eef8c711430f1a879fdd01d4745a7deea475becfb90269c06775983bbf086"
+
+[[package]]
+name = "no-panic"
+version = "0.1.37"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fc80370b4544f28ffa317e3c3474ee3ecbfe269196c01ae657d9f837a7d944a1"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
 
 [[package]]
 name = "nu-ansi-term"

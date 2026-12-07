@@ -41,6 +41,8 @@ jobs:
             experimental-features = nix-command flakes
       - name: fmt, taplo, clippy, docs
         run: nix develop -c make rust-check
+      - name: no-panic
+        run: nix develop -c make rust-no-panic
       - name: taplo
         run: nix develop -c taplo check
       - name: unused dependencies

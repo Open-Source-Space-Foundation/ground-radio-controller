@@ -39,6 +39,8 @@ flash a stick on a probe and show RTT.
   portable tests under Miri. `cd fuzz && cargo +nightly fuzz run tc_detector`
   (or `decode_command`) runs a fuzz target. `cargo kani -p grc-stick` runs the
   Kani proofs; Kani comes from the flake.
+  `make rust-no-panic` links the detector, the CRC and the command decoder
+  with `#[no_panic]`; the build fails if a panic path remains.
 - **Dependencies.** Add versions in `[workspace.dependencies]`, then inherit
   them with `.workspace = true`. `cargo deny check` and `cargo machete` must
   pass.

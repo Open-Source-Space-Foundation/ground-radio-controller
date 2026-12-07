@@ -29,12 +29,17 @@ fmt: ## Lint and format files
 GRC_VERSION ?= $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD -- . || echo -dirty)
 export GRC_VERSION
 
-.PHONY: rust-check rust-test rust-build rust-repro
+.PHONY: rust-check rust-test rust-build rust-repro rust-no-panic
 rust-check: ## Format, lint and document the Rust workspace
 	cargo fmt --check
 	cargo clippy --workspace --exclude grc-board-v2 --all-targets -- -Dwarnings
 	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
 	GRC_VERSION=check cargo clippy -p grc-board-v2 --target thumbv8m.main-none-eabihf -- -Dwarnings
+
+# `no-panic` needs unwinding: with `panic = abort` its guard never fires.
+rust-no-panic: ## Link the input-handling functions with a no-panic proof
+	cargo build --release --examples --features no-panic -p grc-ccsds -p grc-fprime \
+		--config 'profile.release.panic="unwind"'
 
 rust-test: ## Run the Rust tests on the host
 	cargo nextest run

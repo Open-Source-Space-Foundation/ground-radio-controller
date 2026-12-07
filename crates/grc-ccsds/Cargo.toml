@@ -11,3 +11,15 @@ readme = "README.md"
 
 [lints]
 workspace = true
+
+[dependencies]
+no-panic = { workspace = true, optional = true }
+
+[features]
+# Marks the functions that take outside input with `#[no_panic]`. The link
+# fails if a panic path remains: `make rust-no-panic`.
+no-panic = ["dep:no-panic"]
+
+[[example]]
+name = "no_panic_ccsds"
+required-features = ["no-panic"]
