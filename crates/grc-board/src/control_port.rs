@@ -136,6 +136,23 @@ async fn write_frame<D: Driver<'static>>(
     true
 }
 
+/// Moves what is queued into the frame, so the frame carries
+/// `EnteringBootloader`. At most what is queued now: a busy producer cannot
+/// hold the reset.
+fn drain_reports(downlink: &mut Downlink, bus: &Bus) {
+    for _ in 0..bus.reports.len() {
+        match bus.reports.try_receive() {
+            Ok(Report::Event(event)) => {
+                // A frame this full is sent as it is: the reset must not wait.
+                let _full: Result<(), grc_stick::downlink::Full> =
+                    downlink.record_event(&event, now_ms());
+            }
+            Ok(Report::Telemetry(value)) => downlink.record_telemetry(value, now_ms()),
+            Err(_) => break,
+        }
+    }
+}
+
 /// Packs reports into TM frames and writes them out. Also the one place that
 /// reboots into the chip's bootloader (`board.bootloader`), after the frame
 /// carrying `EnteringBootloader` is out.
@@ -183,11 +200,7 @@ pub async fn transmit<D: Driver<'static>>(
                     continue;
                 };
                 // Drain what is queued so `EnteringBootloader` is in the frame.
-                while let Ok(Report::Event(event)) = bus.reports.try_receive() {
-                    // A frame this full is sent as it is: the reset must not wait.
-                    let _full: Result<(), grc_stick::downlink::Full> =
-                        downlink.record_event(&event, now());
-                }
+                drain_reports(&mut downlink, bus);
                 let flush = async {
                     if let Some(frame) = downlink.take_frame(now()) {
                         // The host is gone or not reading: the frame is dropped, never half-sent twice.
@@ -221,6 +234,15 @@ mod tests {
         unsafe fn flush() {}
         unsafe fn release() {}
         unsafe fn write(_bytes: &[u8]) {}
+    }
+
+    #[test]
+    fn the_bootsel_drain_reads_past_a_telemetry_report() {
+        let bus = Bus::new();
+        bus.report(Report::Telemetry(grc_fprime::Telemetry::LastRssi(-80)));
+        bus.report(Report::Event(Event::EnteringBootloader));
+        drain_reports(&mut Downlink::new(), &bus);
+        assert_eq!(bus.reports.len(), 0);
     }
 
     #[test]

@@ -177,8 +177,19 @@ async fn retune<R: Radio>(
     }
     match machine.step(Input::SetFreq(hz), now_ms()) {
         Action::Retune(hz) => {
-            let retuned = radio.set_frequency(hz).await.is_ok() && radio.start_rx().await.is_ok();
-            if !retuned {
+            let previous = radio.frequency_hz();
+            let mut retuned =
+                radio.set_frequency(hz).await.is_ok() && radio.start_rx().await.is_ok();
+            // The sender gave up while the radio was busy and told the operator
+            // it failed: put the old carrier back, so the report is true.
+            if retuned && now_ms() > deadline_ms {
+                retuned = false;
+                let restored =
+                    radio.set_frequency(previous).await.is_ok() && radio.start_rx().await.is_ok();
+                if !restored {
+                    machine.step(Input::RetuneFailed, now_ms());
+                }
+            } else if !retuned {
                 machine.step(Input::RetuneFailed, now_ms());
             }
             bus.radio_reply.signal((seq, retuned));
@@ -189,8 +200,21 @@ async fn retune<R: Radio>(
 
 async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
     let mut buf = [0_u8; 255];
-    let Ok(Some(meta)) = radio.read_packet(&mut buf).await else {
-        return;
+    let meta = match radio.read_packet(&mut buf).await {
+        Ok(Some(meta)) => meta,
+        Ok(None) => return,
+        Err(_) => {
+            // The chip may still hold its interrupt line high, so waiting on
+            // it again would spin: leave the listening state, restart RX
+            // after the delay (which clears the flags) and say so.
+            machine.step(Input::RetuneFailed, now_ms());
+            if stats.config_failed.allow() {
+                bus.report(Report::Event(Event::ConfigurationFailed {
+                    mode: LoRaMode::Receive,
+                }));
+            }
+            return;
+        }
     };
     if machine.step(Input::Packet, now_ms()) != Action::Deliver {
         return;

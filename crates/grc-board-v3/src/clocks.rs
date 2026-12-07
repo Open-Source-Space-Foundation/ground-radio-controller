@@ -32,11 +32,10 @@ pub(crate) fn clocks() -> embassy_stm32::Config {
 /// from flash at about 2.3 times the cycles per call; Zephyr turns it on.
 /// Idempotent: setting the enable bit again changes nothing.
 pub(crate) fn enable_instruction_cache() {
-    /// `ICACHE_CR`; bit 0 is `EN`.
-    const ICACHE_CR: *mut u32 = 0x4003_0400 as *mut u32;
-    #[allow(unsafe_code)]
-    // SAFETY: a valid, aligned peripheral register that nothing else touches.
-    unsafe {
-        core::ptr::write_volatile(ICACHE_CR, 1);
-    }
+    // Direct mapped (one way), as the measurements ran: the write of `1` used
+    // to clear `WAYSEL`, whose reset value is n-way, so it is now explicit.
+    embassy_stm32::pac::ICACHE.cr().modify(|cr| {
+        cr.set_waysel(embassy_stm32::pac::icache::vals::Waysel::DIRECT_MAPPED);
+        cr.set_en(true);
+    });
 }

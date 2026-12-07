@@ -32,7 +32,7 @@ export GRC_VERSION
 .PHONY: rust-check rust-test rust-build rust-run rust-repro rust-no-panic rust-miri rust-fuzz rust-kani
 rust-check: ## Format, lint and document the Rust workspace
 	cargo fmt --check
-	cargo clippy --workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e --all-targets -- -Dwarnings
+	cargo clippy --workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e --exclude grc-rp2350 --all-targets -- -Dwarnings
 	RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
 	# Its own run too: criterion turns on serde's `std`, which `ssmarshal` (in
 	# embassy-usb) cannot build with.

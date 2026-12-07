@@ -12,6 +12,17 @@ Zephyr firmware is versioned by its commit hash and releases.
 - A `SET_FREQ` that timed out was still run when the radio reached it; the
   command now carries its deadline and the radio refuses it once it has passed.
 
+- A `SET_FREQ` that finished after its deadline left the radio on the new
+  carrier although the operator was told it failed; the radio now puts the old
+  carrier back.
+- A failed packet read was dropped silently and could leave the radio task
+  spinning on a stuck interrupt line; it now reports `ConfigurationFailed` and
+  restarts RX.
+- The bootloader drain stopped at the first telemetry report and could leave
+  `EnteringBootloader` out of the last frame.
+- The SX1276 driver wrote 0x03 to `RegDetectOptimize`, which turned automatic
+  IF off; it now writes the reset value 0xC3.
+
 ### Added
 
 - `grc-board` host tests against the fake radio, `ChipId`, `LoraPhy`, a
@@ -23,6 +34,8 @@ Zephyr firmware is versioned by its commit hash and releases.
   subscriber). The v3 reports `BootloaderUnsupported` for a bootloader
   trigger, as the Zephyr v3 does. `nix build .#firmware-v3` (and
   `-v3-sf8`), and a `rust-v3` bench build.
+- `grc-rp2350`: the watchdog reset, BOOTSEL reboot, USB interrupt and
+  `memory.x` the three RP2350 board crates share.
 - `grc-board-v5e` (the flight control board v5e as a ground station: the v2's
   SX126x driver on its own pins and a 10 ms TCXO start) and `grc-board-v1`
   (the v1 stick: an SX1276, with a new `grc_radio::sx127x` driver and the

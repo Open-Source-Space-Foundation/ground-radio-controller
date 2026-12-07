@@ -1,0 +1,16 @@
+[package]
+name = "grc-rp2350"
+description = "What the RP2350 boards share: the watchdog reset, the BOOTSEL reboot, the USB interrupt and the linker script"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+cortex-m.workspace = true
+embassy-rp.workspace = true
+
+[lints]
+workspace = true

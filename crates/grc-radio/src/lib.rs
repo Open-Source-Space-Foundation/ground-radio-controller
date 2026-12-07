@@ -62,6 +62,39 @@ pub struct LoraPhy {
     pub public_network: bool,
 }
 
+impl Bandwidth {
+    /// The bandwidth in hertz.
+    #[must_use]
+    pub const fn hz(self) -> u32 {
+        match self {
+            Self::Khz125 => 125_000,
+            Self::Khz250 => 250_000,
+            Self::Khz500 => 500_000,
+        }
+    }
+}
+
+/// A symbol longer than this needs low data rate optimization (16 ms; the
+/// SX126x datasheet's 16.38 ms differs only for a PHY no board runs).
+const LDRO_SYMBOL_US: u32 = 16_000;
+
+impl LoraPhy {
+    /// How long one symbol lasts, in microseconds.
+    #[must_use]
+    pub fn symbol_us(&self) -> u32 {
+        let symbols = 1_u64 << self.spreading_factor.min(16);
+        let us = symbols.saturating_mul(1_000_000) / u64::from(self.bandwidth.hz());
+        u32::try_from(us).unwrap_or(u32::MAX)
+    }
+
+    /// Whether the chip must use low data rate optimization: both drivers
+    /// follow this one rule.
+    #[must_use]
+    pub fn low_data_rate_optimize(&self) -> bool {
+        self.symbol_us() > LDRO_SYMBOL_US
+    }
+}
+
 /// What the radio reported about a received packet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct RxMeta {
@@ -90,6 +123,9 @@ pub trait Radio {
     /// Sends one packet and waits until it is on the air. Not cancel-safe
     /// except while waiting for the chip; the task wraps it in a timeout.
     async fn send(&mut self, payload: &[u8]) -> Result<(), Self::Error>;
+
+    /// The carrier the radio is set to now.
+    fn frequency_hz(&self) -> u32;
 
     /// Retunes and keeps the PHY settings.
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Self::Error>;

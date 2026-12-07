@@ -26,6 +26,7 @@ grc-ccsds.workspace = true
 grc-fprime.workspace = true
 grc-stick.workspace = true
 grc-radio.workspace = true
+grc-rp2350.workspace = true
 
 
 [features]

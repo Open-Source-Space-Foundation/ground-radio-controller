@@ -12,6 +12,7 @@
 use crate::{Bandwidth, CodingRate, LoraPhy, Radio, RxMeta};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
+use embedded_hal::spi::Operation;
 use embedded_hal_async::delay::DelayNs;
 use embedded_hal_async::digital::Wait;
 use embedded_hal_async::spi::SpiDevice;
@@ -23,6 +24,8 @@ const VERSION: u8 = 0x12;
 /// How long a send may wait for TX done, in milliseconds: well over the
 /// airtime of a full frame at the slowest PHY the driver accepts.
 const TX_TIMEOUT_MS: u32 = 10_000;
+/// `RegDetectOptimize` for SF7 to SF12: its reset value 0xC3.
+const DETECT_OPTIMIZE_SF7_12: u8 = 0xC3;
 /// Below this frequency the chip uses its low-frequency port.
 const LOW_BAND_LIMIT_HZ: u32 = 525_000_000;
 
@@ -193,15 +196,8 @@ where
     }
 
     async fn write(&mut self, address: u8, data: &[u8]) -> Result<(), Error> {
-        let mut frame = [0_u8; 1 + 255];
-        let (head, body) = frame.split_at_mut(1);
-        head.copy_from_slice(&[address | 0x80]);
-        body.get_mut(..data.len())
-            .ok_or(Error::Spi)?
-            .copy_from_slice(data);
-        let end = 1_usize.saturating_add(data.len());
         self.spi
-            .write(frame.get(..end).ok_or(Error::Spi)?)
+            .transaction(&mut [Operation::Write(&[address | 0x80]), Operation::Write(data)])
             .await
             .map_err(|_| Error::Spi)
     }
@@ -268,20 +264,15 @@ where
         let modem2 = (phy.spreading_factor << 4) | 0x04;
         self.write_byte(reg::MODEM_CONFIG2, modem2).await?;
         self.write_byte(reg::SYMB_TIMEOUT_LSB, 0x64).await?;
-        // Low data rate optimization is on when a symbol lasts over 16 ms; the
-        // AGC follows the LNA.
-        let bandwidth_hz: u64 = match phy.bandwidth {
-            Bandwidth::Khz125 => 125_000,
-            Bandwidth::Khz250 => 250_000,
-            Bandwidth::Khz500 => 500_000,
-        };
-        let symbol_us = (1_u64 << phy.spreading_factor).saturating_mul(1_000_000) / bandwidth_hz;
-        let ldro = u8::from(symbol_us > 16_000) << 3;
+        // The AGC follows the LNA.
+        let ldro = u8::from(phy.low_data_rate_optimize()) << 3;
         self.write_byte(reg::MODEM_CONFIG3, ldro | 0x04).await?;
         let [hi, lo] = phy.preamble.to_be_bytes();
         self.write(reg::PREAMBLE_MSB, &[hi, lo]).await?;
-        // The detection settings for SF7 to SF12.
-        self.write_byte(reg::DETECT_OPTIMIZE, 0x03).await?;
+        // The detection settings for SF7 to SF12. The reset value keeps
+        // automatic IF on (bit 7) and the reserved bits as they are.
+        self.write_byte(reg::DETECT_OPTIMIZE, DETECT_OPTIMIZE_SF7_12)
+            .await?;
         self.write_byte(reg::DETECTION_THRESHOLD, 0x0A).await?;
         self.write_byte(reg::SYNC_WORD, sync_word(phy)).await?;
         self.write_byte(reg::MAX_PAYLOAD_LENGTH, 0xFF).await?;
@@ -324,6 +315,10 @@ where
             Either::First(Err(_)) => Err(Error::Pin),
             Either::First(Ok(())) | Either::Second(()) => Err(Error::Chip),
         }
+    }
+
+    fn frequency_hz(&self) -> u32 {
+        self.config.frequency_hz
     }
 
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {
@@ -386,7 +381,7 @@ where
 mod tests {
     use super::*;
     use core::convert::Infallible;
-    use embedded_hal::spi::{ErrorType, Operation};
+    use embedded_hal::spi::ErrorType;
     use futures_executor::block_on;
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -435,6 +430,29 @@ mod tests {
         }
     }
 
+    impl Chip {
+        fn apply_write(&self, bytes: &[u8]) {
+            assert_ne!(bytes[0] & 0x80, 0, "a write sets the top bit");
+            let address = bytes[0] & 0x7F;
+            self.log.borrow_mut().push((address, bytes[1..].to_vec()));
+            // Writing a one clears an IRQ flag.
+            if address == reg::IRQ_FLAGS {
+                let flags = self.get(address) & !bytes[1];
+                self.set(address, flags);
+            } else {
+                // Transmitting finishes at once.
+                if address == reg::OP_MODE && bytes[1] & 7 == MODE_TX {
+                    self.set(reg::IRQ_FLAGS, IRQ_TX_DONE);
+                }
+                for (offset, byte) in bytes[1..].iter().enumerate() {
+                    if address != reg::FIFO {
+                        self.set(address + offset as u8, *byte);
+                    }
+                }
+            }
+        }
+    }
+
     impl ErrorType for Chip {
         type Error = Infallible;
     }
@@ -444,28 +462,15 @@ mod tests {
             &mut self,
             operations: &mut [Operation<'_, u8>],
         ) -> Result<(), Infallible> {
+            // A write is the address byte and the data as two operations.
+            if let [Operation::Write(address), Operation::Write(data)] = operations {
+                let bytes = [*address, *data].concat();
+                self.apply_write(&bytes);
+                return Ok(());
+            }
             for operation in operations {
                 match operation {
-                    Operation::Write(bytes) => {
-                        assert_ne!(bytes[0] & 0x80, 0, "a write sets the top bit");
-                        let address = bytes[0] & 0x7F;
-                        self.log.borrow_mut().push((address, bytes[1..].to_vec()));
-                        // Writing a one clears an IRQ flag.
-                        if address == reg::IRQ_FLAGS {
-                            let flags = self.get(address) & !bytes[1];
-                            self.set(address, flags);
-                        } else {
-                            // Transmitting finishes at once.
-                            if address == reg::OP_MODE && bytes[1] & 7 == MODE_TX {
-                                self.set(reg::IRQ_FLAGS, IRQ_TX_DONE);
-                            }
-                            for (offset, byte) in bytes[1..].iter().enumerate() {
-                                if address != reg::FIFO {
-                                    self.set(address + offset as u8, *byte);
-                                }
-                            }
-                        }
-                    }
+                    Operation::Write(bytes) => self.apply_write(bytes),
                     Operation::TransferInPlace(frame) => {
                         let address = frame[0];
                         assert_eq!(address & 0x80, 0, "a read clears the top bit");
@@ -585,6 +590,13 @@ mod tests {
     }
 
     #[test]
+    fn init_keeps_automatic_if_on_in_the_detection_register() {
+        let chip = Chip::default();
+        block_on(radio(&chip, true, config(8)).init()).unwrap();
+        assert_eq!(chip.get(reg::DETECT_OPTIMIZE), 0xC3);
+    }
+
+    #[test]
     fn sf12_turns_low_data_rate_optimization_on() {
         let chip = Chip::default();
         block_on(radio(&chip, true, config(12)).init()).unwrap();
@@ -601,11 +613,23 @@ mod tests {
     }
 
     #[test]
-    fn power_up_to_17_dbm_uses_the_normal_pa_and_above_it_the_dac() {
+    fn up_to_17_dbm_uses_the_normal_pa() {
         assert_eq!(power_registers(17), (0x8F, 0x84, 0x2B));
+    }
+
+    #[test]
+    fn the_lowest_power_is_2_dbm() {
         assert_eq!(power_registers(2), (0x80, 0x84, 0x2B));
+    }
+
+    #[test]
+    fn above_17_dbm_the_dac_and_a_higher_over_current_limit_are_on() {
         assert_eq!(power_registers(20), (0x8F, 0x87, 0x32));
-        assert_eq!(power_registers(30), (0x8F, 0x87, 0x32), "clamped to 20");
+    }
+
+    #[test]
+    fn a_power_above_20_dbm_is_clamped_to_20() {
+        assert_eq!(power_registers(30), power_registers(20));
     }
 
     #[test]
@@ -619,12 +643,18 @@ mod tests {
     }
 
     #[test]
-    fn a_phy_the_driver_does_not_run_is_refused_before_the_chip_is_touched() {
+    fn sf6_is_refused_before_the_chip_is_touched() {
         let chip = Chip::default();
         assert_eq!(
             block_on(radio(&chip, true, config(6)).init()),
             Err(Error::Unsupported)
         );
+        assert!(chip.log.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_500_khz_bandwidth_is_refused_before_the_chip_is_touched() {
+        let chip = Chip::default();
         let mut cfg = config(7);
         cfg.phy.bandwidth = Bandwidth::Khz500;
         assert_eq!(

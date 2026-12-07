@@ -159,7 +159,7 @@
             strictDeps = true;
           };
           host = common // {
-            cargoExtraArgs = "--workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e";
+            cargoExtraArgs = "--workspace --exclude grc-board --exclude grc-board-v1 --exclude grc-board-v2 --exclude grc-board-v3 --exclude grc-board-v5e --exclude grc-rp2350";
           };
           cargoArtifacts = craneLib.buildDepsOnly host;
           # The sticks (crates/boards.toml): the crate, the probe-rs chip and

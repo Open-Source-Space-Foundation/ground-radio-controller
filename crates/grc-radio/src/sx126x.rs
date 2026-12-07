@@ -247,14 +247,7 @@ where
             bandwidth_code(c.phy.bandwidth),
             coding_rate_code(c.phy.coding_rate),
         );
-        // Low data rate optimization is on when a symbol lasts over 16.38 ms.
-        let bandwidth_hz: u64 = match c.phy.bandwidth {
-            Bandwidth::Khz125 => 125_000,
-            Bandwidth::Khz250 => 250_000,
-            Bandwidth::Khz500 => 500_000,
-        };
-        let symbol_us = (1_u64 << sf).saturating_mul(1_000_000) / bandwidth_hz;
-        let ldro = u8::from(symbol_us > 16_380);
+        let ldro = u8::from(c.phy.low_data_rate_optimize());
         self.command(&[op::SET_MODULATION_PARAMS, sf, bandwidth, coding_rate, ldro])
             .await?;
         // Modulation quality: the bit is set for every bandwidth but 500 kHz.
@@ -417,6 +410,10 @@ where
         } else {
             Err(Error::Chip)
         }
+    }
+
+    fn frequency_hz(&self) -> u32 {
+        self.config.frequency_hz
     }
 
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {

@@ -63,17 +63,42 @@ def _idle_range(stick) -> tuple[int, int]:
     return start, start + int(match.group(2), 16)
 
 
+# Functions that halt on a `wfe` for another reason than waiting for work.
+NOT_IDLE = re.compile(r"reset|bootsel|panic|halt|fault|abort|park", re.IGNORECASE)
+
+
 def _wfe_range(stick) -> tuple[int, int]:
-    """The Rust port has no `arch_cpu_idle`: its executor sleeps on one `wfe`,
-    so the core is idle while the program counter is on that instruction."""
-    out = subprocess.run(
-        ["arm-none-eabi-objdump", "-d", str(bench.elf(stick))],
+    """The Rust port has no `arch_cpu_idle`: its executor sleeps on a `wfe`.
+    The core counts as idle anywhere in the whole function that holds it,
+    because PCSR may report the address after the `wfe` while the core
+    sleeps. The reset and bootloader loops hold a `wfe` too and are left out
+    by name."""
+    elf = str(bench.elf(stick))
+    sizes = subprocess.run(
+        ["arm-none-eabi-nm", "-S", "--defined-only", elf],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
-    found = re.findall(r"^\s*([0-9a-f]+):\s+\S+\s+wfe\b", out, re.MULTILINE)
-    assert len(found) == 1, f"expected one wfe in the image, found {len(found)}"
-    start = int(found[0], 16)
-    return start, start + 2
+    symbols = []  # (start, end, name) of every function
+    for line in sizes.splitlines():
+        parts = line.split()
+        if len(parts) == 4 and parts[2] in "Tt":
+            start = int(parts[0], 16)
+            symbols.append((start, start + int(parts[1], 16), parts[3]))
+    listing = subprocess.run(
+        ["arm-none-eabi-objdump", "-d", elf],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    holders = {
+        symbol
+        for address in re.findall(
+            r"^\s*([0-9a-f]+):\s+\S+\s+wfe\b", listing, re.MULTILINE
+        )
+        for symbol in symbols
+        if symbol[0] <= int(address, 16) < symbol[1] and not NOT_IDLE.search(symbol[2])
+    }
+    assert len(holders) == 1, f"idle functions with a wfe: {sorted(holders)}"
+    ((start, end, _name),) = holders
+    return start, end
 
 
 def _read_word(args: list[str]) -> int:

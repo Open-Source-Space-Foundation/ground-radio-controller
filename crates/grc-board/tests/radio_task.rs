@@ -104,7 +104,13 @@ impl Radio for Shared<'_> {
         self.0.borrow_mut().send(payload).await
     }
 
+    fn frequency_hz(&self) -> u32 {
+        self.0.borrow().frequency_hz()
+    }
+
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Failure> {
+        // A retune takes time: long enough to pass a short deadline.
+        MockDriver::get().advance(Duration::from_millis(10));
         self.0.borrow_mut().set_frequency(hz).await
     }
 
@@ -289,4 +295,40 @@ fn a_radio_that_cannot_restart_receiving_resets_the_stick() {
         assert!(poll_once(task.as_mut()).is_pending());
         MockDriver::get().advance(Duration::from_millis(RX_REARM_DELAY_MS));
     }
+}
+
+#[test]
+fn a_retune_that_ends_after_its_deadline_is_put_back() {
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.frequency_hz = 433_000_000;
+    let radio = RefCell::new(fake);
+    // The deadline falls inside the retune (it takes 10 ms).
+    block_on(bus.radio_command.send(RadioCommand::SetFrequency {
+        seq: 4,
+        hz: 437_000_000,
+        deadline_ms: 5,
+    }));
+    run_shared(&radio, &bus, 1, 0);
+    assert_eq!(bus.radio_reply.try_take(), Some((4, false)));
+    assert_eq!(radio.borrow().frequency_hz(), 433_000_000);
+}
+
+#[test]
+fn a_packet_read_that_fails_is_reported_and_rx_restarts() {
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_read = true;
+    fake.inject(&lora(&[1]));
+    let radio = RefCell::new(fake);
+    run_shared(&radio, &bus, 2, RX_REARM_DELAY_MS);
+    let reported = core::iter::from_fn(|| bus.reports.try_receive().ok()).any(|r| {
+        matches!(
+            r,
+            Report::Event(Event::ConfigurationFailed {
+                mode: LoRaMode::Receive
+            })
+        )
+    });
+    assert!(reported);
 }
