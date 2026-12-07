@@ -40,6 +40,10 @@ Zephyr firmware is versioned by its commit hash and releases.
   board. The CPU-idle measure counts only the executor's `wfe`, not its poll
   loop. A `bench.toml` build naming no known board is a clear error, not a
   `KeyError`.
+- The `rust-nextest-board` flake check failed on a Mac ("Too many sections"):
+  the release profile's fat LTO puts every defmt string of the test binary in
+  one object, past the 255 sections macOS allows. The `grc-board` checks now
+  use the debug profile, as `make rust-test` does.
 - The bootloader drain stopped at the first telemetry report and could leave
   `EnteringBootloader` out of the last frame.
 - The SX1276 driver wrote 0x03 to `RegDetectOptimize` without programming the

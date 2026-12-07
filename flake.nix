@@ -165,6 +165,11 @@
           # The shared board code on the host, its own run as in `make rust-test`.
           board = common // {
             cargoExtraArgs = "--locked -p grc-board";
+            # The debug profile, as `make rust-test` runs it. The release
+            # profile is the firmware's (fat LTO), which puts every defmt
+            # string of the test binary into one object: past the 255
+            # sections a Mach-O binary can have, so it fails on a Mac.
+            CARGO_PROFILE = "dev";
           };
           boardArtifacts = craneLib.buildDepsOnly board;
           # The sticks (crates/boards.toml): the crate, the probe-rs chip and
