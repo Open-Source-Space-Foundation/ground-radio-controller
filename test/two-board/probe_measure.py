@@ -63,42 +63,31 @@ def _idle_range(stick) -> tuple[int, int]:
     return start, start + int(match.group(2), 16)
 
 
-# Functions that halt on a `wfe` for another reason than waiting for work.
-NOT_IDLE = re.compile(r"reset|bootsel|panic|halt|fault|abort|park", re.IGNORECASE)
+# The executor's thread-mode loop: the one place the Rust port waits for work.
+EXECUTOR_RUN = re.compile(r"^embassy_executor::.*Executor::run$")
 
 
 def _wfe_range(stick) -> tuple[int, int]:
     """The Rust port has no `arch_cpu_idle`: its executor sleeps on a `wfe`.
-    The core counts as idle anywhere in the whole function that holds it,
-    because PCSR may report the address after the `wfe` while the core
-    sleeps. The reset and bootloader loops hold a `wfe` too and are left out
-    by name."""
-    elf = str(bench.elf(stick))
+    The core counts as idle anywhere in the executor's `run` function, because
+    PCSR may report the address after the `wfe` while the core sleeps. The
+    function is found by its name, not by being the only one with a `wfe`:
+    the reset and bootloader loops hold one too."""
     sizes = subprocess.run(
-        ["arm-none-eabi-nm", "-S", "--defined-only", elf],
+        ["arm-none-eabi-nm", "-S", "-C", "--defined-only", str(bench.elf(stick))],
         capture_output=True, text=True, check=True,
     ).stdout  # fmt: skip
-    symbols = []  # (start, end, name) of every function
+    runs = []
     for line in sizes.splitlines():
-        parts = line.split()
-        if len(parts) == 4 and parts[2] in "Tt":
+        parts = line.split(maxsplit=3)
+        if len(parts) == 4 and parts[2] in "Tt" and EXECUTOR_RUN.match(parts[3]):
             start = int(parts[0], 16)
-            symbols.append((start, start + int(parts[1], 16), parts[3]))
-    listing = subprocess.run(
-        ["arm-none-eabi-objdump", "-d", elf],
-        capture_output=True, text=True, check=True,
-    ).stdout  # fmt: skip
-    holders = {
-        symbol
-        for address in re.findall(
-            r"^\s*([0-9a-f]+):\s+\S+\s+wfe\b", listing, re.MULTILINE
-        )
-        for symbol in symbols
-        if symbol[0] <= int(address, 16) < symbol[1] and not NOT_IDLE.search(symbol[2])
-    }
-    assert len(holders) == 1, f"idle functions with a wfe: {sorted(holders)}"
-    ((start, end, _name),) = holders
-    return start, end
+            runs.append((start, start + int(parts[1], 16)))
+    assert len(runs) == 1, (
+        f"expected one executor run function, found {len(runs)}: "
+        "was it inlined into another function?"
+    )
+    return runs[0]
 
 
 def _read_word(args: list[str]) -> int:

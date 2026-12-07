@@ -9,6 +9,7 @@
 
 pub mod board;
 #[doc(hidden)]
+pub use defmt;
 pub use embassy_usb;
 pub mod bus;
 pub mod control_port;

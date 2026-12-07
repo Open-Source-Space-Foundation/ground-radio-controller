@@ -12,16 +12,20 @@ Zephyr firmware is versioned by its commit hash and releases.
 - A `SET_FREQ` that timed out was still run when the radio reached it; the
   command now carries its deadline and the radio refuses it once it has passed.
 
-- A `SET_FREQ` that finished after its deadline left the radio on the new
-  carrier although the operator was told it failed; the radio now puts the old
-  carrier back.
+- A `SET_FREQ` that finished after its deadline, or whose RX start failed,
+  left the radio on the new carrier although the operator was told it failed;
+  the radio now puts the old carrier back. A driver records a new carrier
+  only once the chip is on it.
 - A failed packet read was dropped silently and could leave the radio task
   spinning on a stuck interrupt line; it now reports `ConfigurationFailed` and
   restarts RX.
 - The bootloader drain stopped at the first telemetry report and could leave
   `EnteringBootloader` out of the last frame.
-- The SX1276 driver wrote 0x03 to `RegDetectOptimize`, which turned automatic
-  IF off; it now writes the reset value 0xC3.
+- The SX1276 driver wrote 0x03 to `RegDetectOptimize` without programming the
+  intermediate frequency; it now applies the errata 2.3 workaround (automatic
+  IF off, `RegIfFreq` 0x4000). It also uses the right RSSI offset above
+  525 MHz, treats 525 MHz as the low band, waits 20 s for TX done, and the v1
+  pulls DIO0 down.
 
 ### Added
 

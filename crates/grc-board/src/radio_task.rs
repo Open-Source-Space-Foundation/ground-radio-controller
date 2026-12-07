@@ -171,28 +171,27 @@ async fn retune<R: Radio>(
     (seq, hz, deadline_ms): (u32, u32, u64),
 ) {
     // The sender gave up and told the operator it failed: do not run it now.
-    if now_ms() > deadline_ms {
+    // Its own timer fires at the deadline, so the deadline itself is late.
+    if now_ms() >= deadline_ms {
         bus.radio_reply.signal((seq, false));
         return;
     }
     match machine.step(Input::SetFreq(hz), now_ms()) {
         Action::Retune(hz) => {
             let previous = radio.frequency_hz();
-            let mut retuned =
-                radio.set_frequency(hz).await.is_ok() && radio.start_rx().await.is_ok();
-            // The sender gave up while the radio was busy and told the operator
-            // it failed: put the old carrier back, so the report is true.
-            if retuned && now_ms() > deadline_ms {
-                retuned = false;
+            let retuned = radio.set_frequency(hz).await.is_ok() && radio.start_rx().await.is_ok();
+            // One that failed, or that ended after the sender gave up and told
+            // the operator it failed, must leave the old carrier in place: the
+            // report is the truth.
+            let kept = retuned && now_ms() < deadline_ms;
+            if !kept {
                 let restored =
                     radio.set_frequency(previous).await.is_ok() && radio.start_rx().await.is_ok();
                 if !restored {
                     machine.step(Input::RetuneFailed, now_ms());
                 }
-            } else if !retuned {
-                machine.step(Input::RetuneFailed, now_ms());
             }
-            bus.radio_reply.signal((seq, retuned));
+            bus.radio_reply.signal((seq, kept));
         }
         _ => bus.radio_reply.signal((seq, false)),
     }
@@ -207,7 +206,7 @@ async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
             // The chip may still hold its interrupt line high, so waiting on
             // it again would spin: leave the listening state, restart RX
             // after the delay (which clears the flags) and say so.
-            machine.step(Input::RetuneFailed, now_ms());
+            machine.step(Input::RxLost, now_ms());
             if stats.config_failed.allow() {
                 bus.report(Report::Event(Event::ConfigurationFailed {
                     mode: LoRaMode::Receive,

@@ -1,6 +1,6 @@
 # grc-board-v3
 
-The v3 stick firmware (STM32U575, SX1262): pins, USB, Embassy tasks, panic
+The v3 stick firmware (STM32U575, SX1268): pins, USB, Embassy tasks, panic
 handler. What it shares with the v2 is in `grc-board`. Build it with
 `make rust-build`. Needs `GRC_VERSION` (the Makefile and the flake set it).
 

@@ -40,7 +40,9 @@ fault-test-panic = []
 
 # `link.x` comes from cortex-m-rt, so the crate is needed without being named.
 [package.metadata.cargo-machete]
-ignored = ["cortex-m-rt"]
+# `grc-ccsds` and `grc-fprime` are used by `bench-cycles-body.rs`, which
+# the bench binary includes with `include!`.
+ignored = ["cortex-m-rt", "grc-ccsds", "grc-fprime"]
 
 [lints]
 workspace = true

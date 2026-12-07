@@ -10,7 +10,6 @@ publish.workspace = true
 readme = "README.md"
 
 [dependencies]
-cortex-m.workspace = true
 cortex-m-rt.workspace = true
 defmt.workspace = true
 defmt-rtt.workspace = true
@@ -22,8 +21,6 @@ embassy-embedded-hal.workspace = true
 static_cell.workspace = true
 tracing = { workspace = true, optional = true }
 grc-board.workspace = true
-grc-ccsds.workspace = true
-grc-fprime.workspace = true
 grc-stick.workspace = true
 grc-radio.workspace = true
 grc-rp2350.workspace = true

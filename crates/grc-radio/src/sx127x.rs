@@ -21,12 +21,17 @@ use embedded_hal_async::spi::SpiDevice;
 const XTAL_HZ: u64 = 32_000_000;
 /// The chip answers this in `RegVersion`.
 const VERSION: u8 = 0x12;
-/// How long a send may wait for TX done, in milliseconds: well over the
-/// airtime of a full frame at the slowest PHY the driver accepts.
-const TX_TIMEOUT_MS: u32 = 10_000;
-/// `RegDetectOptimize` for SF7 to SF12: its reset value 0xC3.
-const DETECT_OPTIMIZE_SF7_12: u8 = 0xC3;
-/// Below this frequency the chip uses its low-frequency port.
+/// How long a send may wait for TX done, in milliseconds: over the airtime of
+/// a 255-byte frame at the slowest PHY the driver accepts (about 14 s at SF12,
+/// 125 kHz, CR 4/8). The radio task's own timeout is shorter.
+const TX_TIMEOUT_MS: u32 = 20_000;
+/// `RegDetectOptimize` for SF7 to SF12 with automatic IF off (errata 2.3):
+/// the reset value 0xC3 without bit 7.
+const DETECT_OPTIMIZE_SF7_12: u8 = 0x43;
+/// `RegIfFreq1` and `RegIfFreq2` for 125 and 250 kHz with automatic IF off.
+const IF_FREQ: [u8; 2] = [0x40, 0x00];
+/// Up to this frequency (Semtech's mid-band threshold, itself included) the
+/// chip uses its low-frequency port.
 const LOW_BAND_LIMIT_HZ: u32 = 525_000_000;
 
 mod reg {
@@ -51,6 +56,7 @@ mod reg {
     pub(super) const PAYLOAD_LENGTH: u8 = 0x22;
     pub(super) const MAX_PAYLOAD_LENGTH: u8 = 0x23;
     pub(super) const MODEM_CONFIG3: u8 = 0x26;
+    pub(super) const IF_FREQ1: u8 = 0x2F;
     pub(super) const DETECT_OPTIMIZE: u8 = 0x31;
     pub(super) const DETECTION_THRESHOLD: u8 = 0x37;
     pub(super) const SYNC_WORD: u8 = 0x39;
@@ -114,6 +120,21 @@ const fn coding_rate_code(coding_rate: CodingRate) -> u8 {
 /// The SX126x's 0x1424 is the same private network.
 const fn sync_word(phy: LoraPhy) -> u8 {
     if phy.public_network { 0x34 } else { 0x12 }
+}
+
+/// `RegOpMode` for `mode` on the carrier `hz`.
+const fn op_mode_for(hz: u32, mode: u8) -> u8 {
+    let band = if hz <= LOW_BAND_LIMIT_HZ {
+        OP_LOW_BAND
+    } else {
+        0
+    };
+    OP_LORA | band | mode
+}
+
+/// The offset of the RSSI registers: the two ports differ.
+const fn rssi_offset(hz: u32) -> i16 {
+    if hz <= LOW_BAND_LIMIT_HZ { -164 } else { -157 }
 }
 
 /// The 24-bit carrier register value for `hz`.
@@ -187,12 +208,7 @@ where
 
     /// `RegOpMode` for `mode`, with LoRa on and the port the carrier needs.
     fn op_mode(&self, mode: u8) -> u8 {
-        let band = if self.config.frequency_hz < LOW_BAND_LIMIT_HZ {
-            OP_LOW_BAND
-        } else {
-            0
-        };
-        OP_LORA | band | mode
+        op_mode_for(self.config.frequency_hz, mode)
     }
 
     async fn write(&mut self, address: u8, data: &[u8]) -> Result<(), Error> {
@@ -269,8 +285,10 @@ where
         self.write_byte(reg::MODEM_CONFIG3, ldro | 0x04).await?;
         let [hi, lo] = phy.preamble.to_be_bytes();
         self.write(reg::PREAMBLE_MSB, &[hi, lo]).await?;
-        // The detection settings for SF7 to SF12. The reset value keeps
-        // automatic IF on (bit 7) and the reserved bits as they are.
+        // The workaround for the spurious reception of errata 2.3: automatic
+        // IF off, with the intermediate frequency written by hand.
+        self.write(reg::IF_FREQ1, &IF_FREQ).await?;
+        // The detection settings for SF7 to SF12.
         self.write_byte(reg::DETECT_OPTIMIZE, DETECT_OPTIMIZE_SF7_12)
             .await?;
         self.write_byte(reg::DETECTION_THRESHOLD, 0x0A).await?;
@@ -322,11 +340,14 @@ where
     }
 
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {
-        self.config.frequency_hz = hz;
         // The port bit sits in the mode register, so it is written with the
-        // carrier.
-        self.set_mode(MODE_STANDBY).await?;
-        self.set_carrier(hz).await
+        // carrier, for the new one. The value is recorded only once the chip
+        // is on it, so a failed retune leaves what the chip last held.
+        self.write_byte(reg::OP_MODE, op_mode_for(hz, MODE_STANDBY))
+            .await?;
+        self.set_carrier(hz).await?;
+        self.config.frequency_hz = hz;
+        Ok(())
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {
@@ -361,12 +382,12 @@ where
             .map_err(|_| Error::Spi)?;
         let dst = buf.get_mut(..len).ok_or(Error::Spi)?;
         dst.copy_from_slice(frame.get(1..end).ok_or(Error::Spi)?);
-        // The low-frequency port's offset; a negative SNR lowers the signal
-        // the register reports.
+        // The port's offset; a negative SNR lowers the signal the register
+        // reports.
         let correction = i16::from(snr.min(0)) / 4;
         Ok(Some(RxMeta {
             len,
-            rssi_dbm: i16::from(rssi) - 164 + correction,
+            rssi_dbm: i16::from(rssi) + rssi_offset(self.config.frequency_hz) + correction,
             snr_db: snr / 4,
         }))
     }
@@ -574,26 +595,80 @@ mod tests {
         assert_eq!(frequency_word(437_400_000), 0x6D_5999);
     }
 
-    #[test]
-    fn init_writes_the_modem_the_carrier_and_the_private_sync_word() {
+    /// A chip after `init` at SF8.
+    fn initialised() -> Chip {
         let chip = Chip::default();
         block_on(radio(&chip, true, config(8)).init()).unwrap();
-        assert_eq!(chip.get(reg::FRF_MSB), 0x6D);
-        assert_eq!(chip.get(reg::FRF_MSB + 1), 0x59);
-        assert_eq!(chip.get(reg::FRF_MSB + 2), 0x99);
-        assert_eq!(chip.get(reg::MODEM_CONFIG1), 0x72, "BW125, CR4/5, explicit");
-        assert_eq!(chip.get(reg::MODEM_CONFIG2), 0x84, "SF8, CRC on");
-        assert_eq!(chip.get(reg::SYNC_WORD), 0x12);
-        assert_eq!(chip.get(reg::PREAMBLE_MSB), 0);
-        assert_eq!(chip.get(reg::PREAMBLE_MSB + 1), 8);
-        assert_eq!(chip.get(reg::OP_MODE), 0x89, "LoRa, low band, standby");
+        chip
     }
 
     #[test]
-    fn init_keeps_automatic_if_on_in_the_detection_register() {
-        let chip = Chip::default();
-        block_on(radio(&chip, true, config(8)).init()).unwrap();
-        assert_eq!(chip.get(reg::DETECT_OPTIMIZE), 0xC3);
+    fn init_writes_the_carrier_word() {
+        let chip = initialised();
+        let word = [
+            chip.get(reg::FRF_MSB),
+            chip.get(reg::FRF_MSB + 1),
+            chip.get(reg::FRF_MSB + 2),
+        ];
+        assert_eq!(word, [0x6D, 0x59, 0x99]);
+    }
+
+    #[test]
+    fn init_selects_125_khz_cr_4_5_and_the_explicit_header() {
+        assert_eq!(initialised().get(reg::MODEM_CONFIG1), 0x72);
+    }
+
+    #[test]
+    fn init_selects_the_spreading_factor_and_the_payload_crc() {
+        assert_eq!(initialised().get(reg::MODEM_CONFIG2), 0x84);
+    }
+
+    #[test]
+    fn init_writes_the_private_sync_word() {
+        assert_eq!(initialised().get(reg::SYNC_WORD), 0x12);
+    }
+
+    #[test]
+    fn init_writes_the_preamble_length() {
+        let chip = initialised();
+        assert_eq!(
+            [chip.get(reg::PREAMBLE_MSB), chip.get(reg::PREAMBLE_MSB + 1)],
+            [0, 8]
+        );
+    }
+
+    #[test]
+    fn init_leaves_the_chip_in_lora_low_band_standby() {
+        assert_eq!(initialised().get(reg::OP_MODE), 0x89);
+    }
+
+    #[test]
+    fn init_turns_automatic_if_off_in_the_detection_register() {
+        assert_eq!(initialised().get(reg::DETECT_OPTIMIZE), 0x43);
+    }
+
+    #[test]
+    fn init_writes_the_intermediate_frequency_by_hand() {
+        let chip = initialised();
+        assert_eq!(
+            [chip.get(reg::IF_FREQ1), chip.get(reg::IF_FREQ1 + 1)],
+            [0x40, 0x00]
+        );
+    }
+
+    #[test]
+    fn exactly_525_mhz_is_still_the_low_band() {
+        assert_eq!(op_mode_for(525_000_000, MODE_STANDBY), 0x89);
+    }
+
+    #[test]
+    fn above_525_mhz_the_high_band_offset_applies() {
+        assert_eq!(rssi_offset(525_000_001), -157);
+    }
+
+    #[test]
+    fn at_525_mhz_the_low_band_offset_applies() {
+        assert_eq!(rssi_offset(525_000_000), -164);
     }
 
     #[test]

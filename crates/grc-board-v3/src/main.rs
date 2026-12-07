@@ -1,4 +1,4 @@
-//! The v3 stick firmware (STM32U575, SX1262 in an E22-400M30S).
+//! The v3 stick firmware (STM32U575, SX1268 in an E22-400M30S).
 //!
 //! The tasks and the policy are the v2's, in `grc-board` and the portable
 //! crates. This crate owns the clocks, the pins, the USB driver and the
@@ -103,18 +103,7 @@ async fn main(spawner: Spawner) {
         EP_OUT.init([0; 256]),
         usb_config,
     );
-    let (device, control, data) = grc_board::usb::build(driver, serial);
-    let (control_tx, control_rx) = control.split();
-    let (data_tx, data_rx) = data.split();
-    spawner.spawn(unwrap!(tasks::usb(device)));
-    spawner.spawn(unwrap!(tasks::control_receive(
-        control_rx, &TASK_BUS, board
-    )));
-    spawner.spawn(unwrap!(tasks::control_transmit(
-        control_tx, &TASK_BUS, board
-    )));
-    spawner.spawn(unwrap!(tasks::data_receive(data_rx, &TASK_BUS)));
-    spawner.spawn(unwrap!(tasks::data_transmit(data_tx, &TASK_BUS)));
+    tasks::start_usb(&spawner, driver, serial, &TASK_BUS, board);
 
     // The radio module's supply is held high for the life of the stick.
     static RF_POWER: StaticCell<Output<'static>> = StaticCell::new();

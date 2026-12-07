@@ -88,18 +88,13 @@ async fn main(spawner: Spawner) {
 
     // The USB ports come up before the radio starts, so the control port
     // answers (and BOOTSEL works) even when the radio does not.
-    let (device, control, data) = grc_board::usb::build(Driver::new(p.USB, tasks::Irqs), serial);
-    let (control_tx, control_rx) = control.split();
-    let (data_tx, data_rx) = data.split();
-    spawner.spawn(unwrap!(tasks::usb(device)));
-    spawner.spawn(unwrap!(tasks::control_receive(
-        control_rx, &TASK_BUS, board
-    )));
-    spawner.spawn(unwrap!(tasks::control_transmit(
-        control_tx, &TASK_BUS, board
-    )));
-    spawner.spawn(unwrap!(tasks::data_receive(data_rx, &TASK_BUS)));
-    spawner.spawn(unwrap!(tasks::data_transmit(data_tx, &TASK_BUS)));
+    tasks::start_usb(
+        &spawner,
+        Driver::new(p.USB, tasks::Irqs),
+        serial,
+        &TASK_BUS,
+        board,
+    );
 
     // The radio module's supply is held high for the life of the stick.
     static RF_POWER: StaticCell<Output<'static>> = StaticCell::new();

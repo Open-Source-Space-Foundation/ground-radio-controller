@@ -51,6 +51,9 @@ pub enum Input {
     InitFailed,
     /// A retune failed, so RX is not running: retry the start.
     RetuneFailed,
+    /// A packet could not be read from the chip, so RX cannot be trusted:
+    /// retry the start.
+    RxLost,
 }
 
 /// What the task does next.
@@ -130,7 +133,7 @@ impl Machine {
                 Action::Retune(freq_hz)
             }
             (State::Listening, Input::Packet) => Action::Deliver,
-            (State::Listening | State::ReArmWait { .. }, Input::RetuneFailed) => {
+            (State::Listening | State::ReArmWait { .. }, Input::RetuneFailed | Input::RxLost) => {
                 self.state = State::ReArmWait {
                     deadline_ms: now_ms.saturating_add(RX_REARM_DELAY_MS),
                 };
@@ -194,7 +197,7 @@ mod proofs {
     }
 
     fn any_input() -> Input {
-        match kani::any::<u8>() % 10 {
+        match kani::any::<u8>() % 11 {
             0 => Input::Uplink,
             1 => Input::SetFreq(kani::any()),
             2 => Input::Packet,
@@ -204,7 +207,8 @@ mod proofs {
             6 => Input::RxStarted,
             7 => Input::RxStartFailed,
             8 => Input::InitFailed,
-            _ => Input::RetuneFailed,
+            9 => Input::RetuneFailed,
+            _ => Input::RxLost,
         }
     }
 

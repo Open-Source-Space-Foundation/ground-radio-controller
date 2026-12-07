@@ -87,6 +87,13 @@ fn a_host_that_stops_reading_gets_one_event_per_throttle_not_one_per_packet() {
     );
 }
 
+thread_local! {
+    /// How long a retune takes on this test's thread. The mock clock is shared
+    /// by every thread, so a test that needs a late retune sets this rather
+    /// than relying on a short deadline.
+    static RETUNE_MS: core::cell::Cell<u64> = const { core::cell::Cell::new(0) };
+}
+
 /// The task owns its radio, so a test that feeds it mid-run shares the fake.
 struct Shared<'a>(&'a RefCell<FakeRadio>);
 
@@ -109,8 +116,7 @@ impl Radio for Shared<'_> {
     }
 
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Failure> {
-        // A retune takes time: long enough to pass a short deadline.
-        MockDriver::get().advance(Duration::from_millis(10));
+        MockDriver::get().advance(Duration::from_millis(RETUNE_MS.get()));
         self.0.borrow_mut().set_frequency(hz).await
     }
 
@@ -303,15 +309,20 @@ fn a_retune_that_ends_after_its_deadline_is_put_back() {
     let mut fake = FakeRadio::new();
     fake.frequency_hz = 433_000_000;
     let radio = RefCell::new(fake);
-    // The deadline falls inside the retune (it takes 10 ms).
+    // The retune takes 2 s and the deadline is 1 s out: it ends late.
+    RETUNE_MS.set(2_000);
     block_on(bus.radio_command.send(RadioCommand::SetFrequency {
         seq: 4,
         hz: 437_000_000,
-        deadline_ms: 5,
+        deadline_ms: embassy_time::Instant::now().as_millis() + 1_000,
     }));
     run_shared(&radio, &bus, 1, 0);
     assert_eq!(bus.radio_reply.try_take(), Some((4, false)));
-    assert_eq!(radio.borrow().frequency_hz(), 433_000_000);
+    // The retune ran and was undone: the two calls are in the log, so this
+    // is not the early refusal.
+    let calls = radio.borrow().calls;
+    assert!(calls.contains(&Some(Call::SetFrequency(437_000_000))));
+    assert!(calls.contains(&Some(Call::SetFrequency(433_000_000))));
 }
 
 #[test]
@@ -322,6 +333,13 @@ fn a_packet_read_that_fails_is_reported_and_rx_restarts() {
     fake.inject(&lora(&[1]));
     let radio = RefCell::new(fake);
     run_shared(&radio, &bus, 2, RX_REARM_DELAY_MS);
+    let starts = radio
+        .borrow()
+        .calls
+        .iter()
+        .filter(|c| **c == Some(Call::StartRx))
+        .count();
+    assert_eq!(starts, 2, "the start-up one and the restart");
     let reported = core::iter::from_fn(|| bus.reports.try_receive().ok()).any(|r| {
         matches!(
             r,

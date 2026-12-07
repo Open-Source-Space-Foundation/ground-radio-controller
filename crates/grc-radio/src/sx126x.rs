@@ -112,7 +112,7 @@ pub struct Config {
     pub dcdc: bool,
     /// Receive with boosted gain.
     pub rx_boosted: bool,
-    /// Transmit power in dBm (the SX1262 PA, up to 22).
+    /// Transmit power in dBm (the SX126x PA, up to 22).
     pub tx_power_dbm: i8,
     /// The link's LoRa settings; the driver turns them into register codes.
     pub phy: LoraPhy,
@@ -419,8 +419,11 @@ where
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
         self.rf_switch(false, false)?;
+        self.set_carrier(hz).await?;
+        // Recorded only once the chip is on it, so a failed retune leaves the
+        // value the chip last held.
         self.config.frequency_hz = hz;
-        self.set_carrier(hz).await
+        Ok(())
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {

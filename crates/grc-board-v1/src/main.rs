@@ -82,18 +82,13 @@ async fn main(spawner: Spawner) {
 
     // The USB ports come up before the radio starts, so the control port
     // answers (and BOOTSEL works) even when the radio does not.
-    let (device, control, data) = grc_board::usb::build(Driver::new(p.USB, tasks::Irqs), serial);
-    let (control_tx, control_rx) = control.split();
-    let (data_tx, data_rx) = data.split();
-    spawner.spawn(unwrap!(tasks::usb(device)));
-    spawner.spawn(unwrap!(tasks::control_receive(
-        control_rx, &TASK_BUS, board
-    )));
-    spawner.spawn(unwrap!(tasks::control_transmit(
-        control_tx, &TASK_BUS, board
-    )));
-    spawner.spawn(unwrap!(tasks::data_receive(data_rx, &TASK_BUS)));
-    spawner.spawn(unwrap!(tasks::data_transmit(data_tx, &TASK_BUS)));
+    tasks::start_usb(
+        &spawner,
+        Driver::new(p.USB, tasks::Irqs),
+        serial,
+        &TASK_BUS,
+        board,
+    );
 
     let mut spi_config = SpiConfig::default();
     spi_config.frequency = SPI_HZ;
@@ -105,7 +100,7 @@ async fn main(spawner: Spawner) {
     let device = SpiDevice::new(bus, Output::new(p.PIN_9, Level::High));
     let pins = Pins {
         reset: Output::new(p.PIN_6, Level::High),
-        dio0: Input::new(p.PIN_14, Pull::None),
+        dio0: Input::new(p.PIN_14, Pull::Down),
     };
     let config = hope_rf::config(grc_board::board::PHY, BOOT_FREQUENCY_HZ);
     spawner.spawn(unwrap!(radio(Sx127x::new(device, pins, Delay, config))));
