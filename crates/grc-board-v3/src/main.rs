@@ -70,6 +70,7 @@ async fn radio(sx: V3Radio) -> ! {
 async fn main(spawner: Spawner) {
     fault::set_stack_limit();
     let p = embassy_stm32::init(clocks::clocks());
+    clocks::enable_instruction_cache();
     #[cfg(feature = "tracing")]
     {
         grc_board::trace::init();

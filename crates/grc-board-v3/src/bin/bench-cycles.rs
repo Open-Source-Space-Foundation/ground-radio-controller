@@ -22,5 +22,6 @@ async fn main(_spawner: Spawner) {
     core.DCB.enable_trace();
     core.DWT.enable_cycle_counter();
     let _p = embassy_stm32::init(clocks::clocks());
+    clocks::enable_instruction_cache();
     measure().await
 }

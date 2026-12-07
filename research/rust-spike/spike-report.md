@@ -302,7 +302,7 @@ Measured on the v3 (`bench-cycles`, shared with the v2, at 144 MHz):
 
 <!-- markdownlint-disable MD013 MD060 -->
 
-| Hot path | v2 (cycles) | v3, cache off | v3, instruction cache on |
+| Hot path | v2 (cycles) | v3, cache off | v3, instruction cache on (now shipped) |
 | --- | ---: | ---: | ---: |
 | CRC-16 of 248 bytes | 2,494 | 6,465 | 2,494 |
 | Detector: frame splitting | 2,896 | 6,929 | 2,908 |
@@ -314,9 +314,11 @@ Measured on the v3 (`bench-cycles`, shared with the v2, at 144 MHz):
 <!-- markdownlint-enable MD013 MD060 -->
 
 `embassy-stm32` does not turn on the STM32U5's instruction cache, so the
-shipped v3 image runs its code from flash at about 2.3 times the cycles per
+v3 image ran its code from flash at about 2.3 times the cycles per
 call. Writing `ICACHE_CR.EN` (one register) brings it level with the v2. Zephyr
-enables it; the Rust image should too (not done: it changes the shipped image).
+enables it, and the Rust v3 image now does too (`enable_instruction_cache` in
+`clocks.rs`). The rate tests are unchanged by it: the link runs at its airtime
+limit, so the gain is CPU headroom, not throughput.
 
 Other v3 numbers, with the Rust v3 as stick one, SF8:
 
