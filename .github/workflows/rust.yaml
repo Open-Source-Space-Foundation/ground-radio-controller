@@ -12,6 +12,7 @@ on:
       - "deny.toml"
       - ".cargo/**"
       - "crates/**"
+      - "fuzz/**"
       - "scripts/rust-repro.sh"
       - "flake.nix"
       - "flake.lock"
@@ -90,6 +91,40 @@ jobs:
             experimental-features = nix-command flakes
       # The pinned nightly comes from the flake and never builds the firmware.
       - run: nix develop .#nightly -c cargo miri test --locked
+
+  kani:
+    name: kani
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-kani
+
+  fuzz:
+    name: fuzz
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # Thirty seconds a target; the nightly run goes longer.
+      - run: nix develop -c make rust-fuzz FUZZ_SECONDS=30
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
 
   firmware:
     name: firmware
