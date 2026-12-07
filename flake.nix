@@ -226,16 +226,14 @@
                 export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="--remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo"
               '';
             };
-          # The image the HIL bench flashes: the `rust-v2`, `rust-v2-sf8`,
-          # `rust-v3` and `rust-v3-sf8` build kinds in test/bench.py. The
-          # spreading factor is a build setting (ADR 0007); the CI images and
-          # the bench's v3 run SF8.
+          # The image the HIL bench flashes: the `rust-v2` and `rust-v3` build
+          # kinds in test/bench.py. The spreading factor is set at run time
+          # (ADR 0007), so there is one image per board.
           firmware =
-            board: spreadingFactor:
+            board:
             craneLib.buildPackage (
               firmwareArgs boards.${board}
               // {
-                GRC_SF = spreadingFactor;
                 # No dependency cache: crane's dummy sources drop memory.x, so
                 # the deps-only link step fails.
                 cargoArtifacts = null;
@@ -253,14 +251,10 @@
         in
         {
           packages = {
-            firmware-v2 = firmware "v2" "7";
-            firmware-v2-sf8 = firmware "v2" "8";
-            firmware-v3 = firmware "v3" "7";
-            firmware-v3-sf8 = firmware "v3" "8";
-            firmware-v1 = firmware "v1" "7";
-            firmware-v1-sf8 = firmware "v1" "8";
-            firmware-v5e = firmware "v5e" "7";
-            firmware-v5e-sf8 = firmware "v5e" "8";
+            firmware-v2 = firmware "v2";
+            firmware-v3 = firmware "v3";
+            firmware-v1 = firmware "v1";
+            firmware-v5e = firmware "v5e";
           };
           checks = {
             rust-fmt = craneLib.cargoFmt { inherit src; };

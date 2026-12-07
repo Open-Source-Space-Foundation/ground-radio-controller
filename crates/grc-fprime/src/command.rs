@@ -39,6 +39,11 @@ pub enum Command {
         /// The new frequency in hertz.
         freq_hz: u32,
     },
+    /// `SET_SPREADING_FACTOR`: change the LoRa spreading factor.
+    SetSpreadingFactor {
+        /// The new spreading factor.
+        sf: u8,
+    },
     /// `ARM_BOOTLOADER`: start the arm window.
     ArmBootloader {
         /// The key, the last 4 bytes of the chip id.
@@ -58,6 +63,7 @@ impl Command {
         match self {
             Self::NoOp => opcode::CMD_NO_OP,
             Self::SetFreq { .. } => opcode::SET_FREQ,
+            Self::SetSpreadingFactor { .. } => opcode::SET_SPREADING_FACTOR,
             Self::ArmBootloader { .. } => opcode::ARM_BOOTLOADER,
             Self::TriggerBootloader { .. } => opcode::TRIGGER_BOOTLOADER,
         }
@@ -95,6 +101,7 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
     let command = match op {
         opcode::CMD_NO_OP => Some(Command::NoOp),
         opcode::SET_FREQ => reader.u32().map(|freq_hz| Command::SetFreq { freq_hz }),
+        opcode::SET_SPREADING_FACTOR => reader.u8().map(|sf| Command::SetSpreadingFactor { sf }),
         opcode::ARM_BOOTLOADER => reader.u32().map(|key| Command::ArmBootloader { key }),
         opcode::TRIGGER_BOOTLOADER => reader.u32().map(|key| Command::TriggerBootloader { key }),
         _ => return Err(Rejection::InvalidOpcode(op)),
@@ -118,6 +125,10 @@ mod tests {
     fn a_command_knows_its_opcode() {
         assert_eq!(Command::NoOp.opcode(), opcode::CMD_NO_OP);
         assert_eq!(Command::SetFreq { freq_hz: 1 }.opcode(), opcode::SET_FREQ);
+        assert_eq!(
+            Command::SetSpreadingFactor { sf: 8 }.opcode(),
+            opcode::SET_SPREADING_FACTOR
+        );
         assert_eq!(
             Command::ArmBootloader { key: 1 }.opcode(),
             opcode::ARM_BOOTLOADER
@@ -144,6 +155,22 @@ mod tests {
             Ok(Command::SetFreq {
                 freq_hz: 437_400_000
             })
+        );
+    }
+
+    #[test]
+    fn set_spreading_factor_decodes_its_argument() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::SET_SPREADING_FACTOR, &[7])),
+            Ok(Command::SetSpreadingFactor { sf: 7 })
+        );
+    }
+
+    #[test]
+    fn a_set_spreading_factor_without_its_argument_is_a_bad_argument() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::SET_SPREADING_FACTOR, &[])),
+            Err(Rejection::BadArguments(opcode::SET_SPREADING_FACTOR))
         );
     }
 

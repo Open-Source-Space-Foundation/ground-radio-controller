@@ -1,6 +1,7 @@
 //! What a board tells the shared tasks about itself.
 
 use grc_radio::{Bandwidth, CodingRate, LoraPhy};
+use grc_stick::config::BOOT_SPREADING_FACTOR;
 use grc_stick::serial::ChipId;
 
 /// The facts about a board the shared tasks need. A board builds one in its
@@ -18,20 +19,10 @@ pub struct Board {
     pub bootloader: Option<fn() -> !>,
 }
 
-/// The spreading factor, from the build: `GRC_SF=7` or `8`. The CI images run
-/// SF8 and the local builds SF7; the spike targets both (ADR 0007).
-const SPREADING_FACTOR: u8 = match option_env!("GRC_SF") {
-    None => 7,
-    Some(sf) if sf.len() == 1 && sf.as_bytes()[0] == b'7' => 7,
-    Some(sf) if sf.len() == 1 && sf.as_bytes()[0] == b'8' => 8,
-    // A typo must not build an image that cannot talk to its peer.
-    Some(_) => panic!("GRC_SF must be 7 or 8"),
-};
-
 /// The link's LoRa settings. Both sticks must agree, so every board takes
 /// them from here.
 pub const PHY: LoraPhy = LoraPhy {
-    spreading_factor: SPREADING_FACTOR,
+    spreading_factor: BOOT_SPREADING_FACTOR,
     bandwidth: Bandwidth::Khz125,
     coding_rate: CodingRate::Cr4_5,
     preamble: 8,

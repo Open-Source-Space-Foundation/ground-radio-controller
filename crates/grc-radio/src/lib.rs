@@ -141,6 +141,12 @@ pub trait Radio {
     /// either carrier: the caller retunes again to a carrier it knows.
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Self::Error>;
 
+    /// Changes the spreading factor and keeps the rest of the PHY and the
+    /// carrier. Both ends of the link must use the same one. `start_rx` runs
+    /// after it. After a failure the chip may be on either: the caller sets
+    /// one it knows.
+    async fn set_spreading_factor(&mut self, sf: u8) -> Result<(), Self::Error>;
+
     /// Starts continuous reception. Pending events are cleared first, so one
     /// the task could not handle does not wake it again at once.
     async fn start_rx(&mut self) -> Result<(), Self::Error>;

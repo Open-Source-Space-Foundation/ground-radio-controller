@@ -100,6 +100,32 @@ def test_set_freq_outside_the_band_is_rejected(fprime_test_api, data_port_one):
     )
 
 
+@pytest.mark.rust_only  # the Zephyr firmware has no SET_SPREADING_FACTOR
+def test_set_spreading_factor_is_accepted(fprime_test_api, data_port_one):
+    # The stick boots at SF8, and the next test resets it.
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [7], timeout=2
+    )
+
+
+@pytest.mark.rust_only
+def test_set_spreading_factor_outside_7_and_8_is_rejected(
+    fprime_test_api, data_port_one
+):
+    fprime_test_api.send_command("ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [9])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.cmdDisp.OpCodeError",
+        args=[
+            fprime_test_api.translate_command_name(
+                "ReferenceDeployment.uhf.SET_SPREADING_FACTOR"
+            ),
+            "VALIDATION_ERROR",
+        ],
+        timeout=2,
+    )
+
+
 def test_enter_bootloader_needs_arm(fprime_test_api, data_port_one, sticks):
     fprime_test_api.send_command(
         "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER",

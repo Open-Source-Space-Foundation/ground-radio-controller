@@ -293,12 +293,12 @@ where
         self.write_byte(reg::MODEM_CONFIG1, modem1).await?;
         // Payload CRC on, and the top two bits of the symbol timeout (the
         // receiver runs continuously, so the timeout is never used).
-        let modem2 = (phy.spreading_factor << 4) | 0x04;
-        self.write_byte(reg::MODEM_CONFIG2, modem2).await?;
+        self.write_byte(reg::MODEM_CONFIG2, modem_config2(phy))
+            .await?;
         self.write_byte(reg::SYMB_TIMEOUT_LSB, 0x64).await?;
         // The AGC follows the LNA.
-        let ldro = u8::from(phy.low_data_rate_optimize()) << 3;
-        self.write_byte(reg::MODEM_CONFIG3, ldro | 0x04).await?;
+        self.write_byte(reg::MODEM_CONFIG3, modem_config3(phy))
+            .await?;
         let [hi, lo] = phy.preamble.to_be_bytes();
         self.write(reg::PREAMBLE_MSB, &[hi, lo]).await?;
         // The workaround for the spurious reception of errata 2.3: automatic
@@ -314,6 +314,18 @@ where
         self.write_byte(reg::FIFO_TX_BASE, 0).await?;
         self.write_byte(reg::FIFO_RX_BASE, 0).await
     }
+}
+
+/// `RegModemConfig2`: the spreading factor, and the payload CRC on with the
+/// top two bits of the symbol timeout (the receiver runs continuously, so the
+/// timeout is never used).
+const fn modem_config2(phy: LoraPhy) -> u8 {
+    (phy.spreading_factor << 4) | 0x04
+}
+
+/// `RegModemConfig3`: low data rate optimization, and the AGC following the LNA.
+fn modem_config3(phy: LoraPhy) -> u8 {
+    (u8::from(phy.low_data_rate_optimize()) << 3) | 0x04
 }
 
 impl<SPI, RESET, DIO0, DELAY> Radio for Sx127x<SPI, RESET, DIO0, DELAY>
@@ -359,6 +371,21 @@ where
         self.config.frequency_hz = hz;
         self.set_mode(MODE_STANDBY).await?;
         self.set_carrier(hz).await
+    }
+
+    async fn set_spreading_factor(&mut self, sf: u8) -> Result<(), Error> {
+        if !(7..=12).contains(&sf) {
+            return Err(Error::Unsupported);
+        }
+        // Recorded first: if a write below fails the chip may or may not use
+        // it, and the caller sets one it knows.
+        self.config.phy.spreading_factor = sf;
+        let phy = self.config.phy;
+        self.set_mode(MODE_STANDBY).await?;
+        self.write_byte(reg::MODEM_CONFIG2, modem_config2(phy))
+            .await?;
+        self.write_byte(reg::MODEM_CONFIG3, modem_config3(phy))
+            .await
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {
@@ -926,6 +953,25 @@ mod tests {
         chip.set(reg::IRQ_FLAGS, IRQ_RX_DONE | IRQ_CRC_ERR);
         let mut buf = [0_u8; 8];
         assert_eq!(block_on(radio.read_packet(&mut buf)), Ok(None));
+    }
+
+    #[test]
+    fn a_new_spreading_factor_is_written_to_modem_config_2() {
+        let chip = initialised();
+        let mut radio = radio(&chip, true, config(8));
+        block_on(radio.set_spreading_factor(7)).unwrap();
+        assert_eq!(chip.get(reg::MODEM_CONFIG2), 0x74);
+    }
+
+    #[test]
+    fn a_spreading_factor_the_chip_cannot_do_is_refused_and_writes_nothing() {
+        let chip = initialised();
+        let mut radio = radio(&chip, true, config(8));
+        assert_eq!(
+            block_on(radio.set_spreading_factor(6)),
+            Err(Error::Unsupported)
+        );
+        assert_eq!(chip.get(reg::MODEM_CONFIG2), 0x84);
     }
 
     #[test]

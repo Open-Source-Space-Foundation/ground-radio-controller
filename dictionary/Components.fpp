@@ -90,6 +90,9 @@ passive component Radio {
   @ Set the LoRa frequency in Hz
   sync command SET_FREQ(freq_hz: U32) opcode 0x9
 
+  @ Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one.
+  sync command SET_SPREADING_FACTOR(sf: U8) opcode 0xA
+
   @ Event to indicate configuration failure
   event ConfigurationFailed(mode: Zephyr.LoRaMode) \
     severity warning high id 0x0 format "Failed to configure LoRa into mode: {}" throttle 2

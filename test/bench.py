@@ -164,7 +164,7 @@ def _problem(stick: Stick) -> str | None:
     if is_rust_build(stick) and rust_board_name(stick) not in rust_boards():
         return (
             f"build {stick.build!r} must name a board in crates/boards.toml, "
-            f"one of {sorted(rust_boards())}, such as rust-v2 or rust-v3-sf8"
+            f"one of {sorted(rust_boards())}, such as rust-v2 or rust-v3"
         )
     if stick.probe is None and stick.family != "rp2350":
         return "only an RP2350 stick can be flashed without a probe (over USB)"
@@ -249,15 +249,15 @@ def rust_boards() -> dict[str, dict]:
 
 
 def rust_board_name(stick: Stick) -> str:
-    """The board of a `rust-v2` or `rust-v2-sf8` build: `v2`."""
-    return stick.build.removeprefix(RUST_BUILD_PREFIX).split("-")[0]
+    """The board of a `rust-v2` build: `v2`."""
+    return stick.build.removeprefix(RUST_BUILD_PREFIX)
 
 
 def _build_rust_image(stick: Stick) -> None:
     """Build the Rust firmware with nix and copy it to today's file names, so
     flashing, attach, gdb and the tests need no other change."""
-    # rust-v2 builds .#firmware-v2, rust-v2-sf8 builds .#firmware-v2-sf8, and
-    # likewise for the v3. The board crate and its files are named for the board.
+    # rust-v2 builds .#firmware-v2, and likewise for the other boards. The
+    # board crate and its files are named for the board.
     kind = stick.build.removeprefix(RUST_BUILD_PREFIX)
     package = "firmware-" + kind
     # crates/boards.toml names the board's crate and says whether it has a UF2.
@@ -280,8 +280,9 @@ def _build_rust_image(stick: Stick) -> None:
     shutil.copy(Path(out) / "dictionary.json", dictionary_path)
 
 
-def build_images(sticks: dict[str, Stick]) -> None:
+def build_images(sticks: dict[str, Stick], rust_only: bool = False) -> None:
     """Build each distinct image the bench needs and copy it into hil-images/.
+    `rust_only` leaves out the F Prime images, for a bench that downloads them.
 
     Each build keeps its own build cache, so a rebuild is incremental. A
     cache that never finished generating, or was generated for another
@@ -291,6 +292,8 @@ def build_images(sticks: dict[str, Stick]) -> None:
     for stick in {stick.build: stick for stick in sticks.values()}.values():
         if is_rust_build(stick):
             _build_rust_image(stick)
+            continue
+        if rust_only:
             continue
         cache = ROOT / f"build-hil-{stick.build}"
         stamp = cache / GENERATED_STAMP
@@ -936,7 +939,12 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
         help="make the stick with this CI build stick one (default: the bench file's roles)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("build")
+    build = commands.add_parser("build")
+    build.add_argument(
+        "--rust-only",
+        action="store_true",
+        help="build only the Rust images (the F Prime ones are downloaded)",
+    )
     commands.add_parser("gds")
     commands.add_parser("recover")
     for name in ("flash", "elf", "probe-args"):
@@ -959,7 +967,7 @@ def main(argv: list[str]) -> int:
     sticks = load(args.bench, args.near)
     match args.command:
         case "build":
-            build_images(sticks)
+            build_images(sticks, rust_only=args.rust_only)
         case "recover":
             recover(sticks)
         case "flash":

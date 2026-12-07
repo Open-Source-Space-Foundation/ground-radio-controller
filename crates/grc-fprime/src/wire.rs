@@ -72,6 +72,12 @@ impl<'a> Reader<'a> {
         Self { rest: bytes }
     }
 
+    pub(crate) fn u8(&mut self) -> Option<u8> {
+        let (head, rest) = self.rest.split_first()?;
+        self.rest = rest;
+        Some(*head)
+    }
+
     pub(crate) fn u16(&mut self) -> Option<u16> {
         let (head, rest) = self.rest.split_first_chunk::<2>()?;
         self.rest = rest;

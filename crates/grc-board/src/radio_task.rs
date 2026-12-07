@@ -8,7 +8,8 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use grc_fprime::{Event, LoRaMode, Telemetry};
 use grc_radio::Radio;
 use grc_stick::config::{
-    EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
+    BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS,
+    RADIO_INIT_RETRY_MS,
 };
 use grc_stick::control::Report;
 use grc_stick::link::{build_packet, strip_header};
@@ -41,6 +42,11 @@ struct Stats {
     /// The chip may be on another carrier than `confirmed_hz` (a retune that
     /// was undone, or failed part way).
     carrier_dirty: bool,
+    /// The spreading factor the operator was last told is set: the boot one,
+    /// then each `SET_SPREADING_FACTOR` that was reported as done.
+    confirmed_sf: u8,
+    /// The chip may use another spreading factor than `confirmed_sf`.
+    sf_dirty: bool,
     bytes_sent: u64,
     bytes_received: u64,
     send_failures: u32,
@@ -54,6 +60,8 @@ impl Stats {
         Self {
             confirmed_hz: boot_hz,
             carrier_dirty: false,
+            confirmed_sf: BOOT_SPREADING_FACTOR,
+            sf_dirty: false,
             bytes_sent: 0,
             bytes_received: 0,
             send_failures: 0,
@@ -66,7 +74,8 @@ impl Stats {
 
 /// Starts the radio, retrying, then runs the policy forever. `boot_hz` is the
 /// frequency the board configured the radio for: the carrier a failed
-/// `SET_FREQ` goes back to.
+/// `SET_FREQ` goes back to. A failed `SET_SPREADING_FACTOR` goes back to the
+/// boot spreading factor, which every board's PHY takes from the same place.
 pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
     let mut machine = Machine::new();
     let mut stats = Stats::new(boot_hz);
@@ -115,12 +124,26 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
                 hz,
                 deadline_ms,
             }) => {
-                retune(
+                change_link(
                     &mut radio,
                     &mut machine,
                     &mut stats,
                     bus,
-                    (seq, hz, deadline_ms),
+                    (seq, Change::Frequency(hz), deadline_ms),
+                )
+                .await
+            }
+            Either4::Second(RadioCommand::SetSpreadingFactor {
+                seq,
+                sf,
+                deadline_ms,
+            }) => {
+                change_link(
+                    &mut radio,
+                    &mut machine,
+                    &mut stats,
+                    bus,
+                    (seq, Change::SpreadingFactor(sf), deadline_ms),
                 )
                 .await
             }
@@ -147,11 +170,10 @@ async fn uplink<R: Radio>(
     )));
     match machine.step(Input::Uplink, now_ms()) {
         Action::Send => {
-            // A carrier left uncertain by a failed retune is put right first:
-            // a frame must never go out on a frequency the operator was told
-            // was refused.
-            let confirmed = stats.confirmed_hz;
-            let on_carrier = !stats.carrier_dirty || tune(radio, stats, confirmed).await;
+            // A carrier or spreading factor left uncertain by a failed change
+            // is put right first: a frame must never go out on a setting the
+            // operator was told was refused.
+            let on_carrier = settle(radio, stats).await;
             let mut packet = [0_u8; MAX_LORA_PAYLOAD];
             let len = bus
                 .pool
@@ -215,12 +237,42 @@ async fn tune<R: Radio>(radio: &mut R, stats: &mut Stats, hz: u32) -> bool {
     tuned
 }
 
-async fn retune<R: Radio>(
+/// Sets the spreading factor and notes whether the chip uses the confirmed one.
+async fn set_sf<R: Radio>(radio: &mut R, stats: &mut Stats, sf: u8) -> bool {
+    let set = worked("set_spreading_factor", radio.set_spreading_factor(sf).await);
+    stats.sf_dirty = !(set && sf == stats.confirmed_sf);
+    set
+}
+
+/// Puts the carrier and the spreading factor back to the confirmed ones, where
+/// a failed or undone change left them uncertain. Both are tried, and it says
+/// whether the chip is on the confirmed link.
+async fn settle<R: Radio>(radio: &mut R, stats: &mut Stats) -> bool {
+    let mut settled = true;
+    if stats.carrier_dirty {
+        let hz = stats.confirmed_hz;
+        settled &= tune(radio, stats, hz).await;
+    }
+    if stats.sf_dirty {
+        let sf = stats.confirmed_sf;
+        settled &= set_sf(radio, stats, sf).await;
+    }
+    settled
+}
+
+/// A change to the link the operator asked for.
+#[derive(Clone, Copy)]
+enum Change {
+    Frequency(u32),
+    SpreadingFactor(u8),
+}
+
+async fn change_link<R: Radio>(
     radio: &mut R,
     machine: &mut Machine,
     stats: &mut Stats,
     bus: &Bus,
-    (seq, hz, deadline_ms): (u32, u32, u64),
+    (seq, change, deadline_ms): (u32, Change, u64),
 ) {
     // The sender gave up and told the operator it failed: do not run it now.
     // Its own timer fires at the deadline, so the deadline itself is late.
@@ -228,30 +280,55 @@ async fn retune<R: Radio>(
         bus.radio_reply.signal((seq, false));
         return;
     }
-    match machine.step(Input::SetFreq(hz), now_ms()) {
+    let input = match change {
+        Change::Frequency(hz) => Input::SetFreq(hz),
+        Change::SpreadingFactor(sf) => Input::SetSpreadingFactor(sf),
+    };
+    match machine.step(input, now_ms()) {
         Action::Retune(hz) => {
-            let retuned =
+            let applied =
                 tune(radio, stats, hz).await && worked("start_rx", radio.start_rx().await);
             // One that failed, or that ended after the sender gave up and told
-            // the operator it failed, must leave the confirmed carrier in
+            // the operator it failed, must leave the confirmed setting in
             // place: the report is the truth.
-            let kept = retuned && now_ms() < deadline_ms;
+            let kept = applied && now_ms() < deadline_ms;
             if kept {
                 stats.confirmed_hz = hz;
                 stats.carrier_dirty = false;
-            } else {
-                let confirmed = stats.confirmed_hz;
-                let restored = tune(radio, stats, confirmed).await
-                    && worked("start_rx", radio.start_rx().await);
-                if !restored {
-                    // The re-arm tunes again before it starts RX.
-                    machine.step(Input::RetuneFailed, now_ms());
-                }
             }
-            bus.radio_reply.signal((seq, kept));
+            conclude(radio, machine, stats, bus, (seq, kept)).await;
+        }
+        Action::SetSpreadingFactor(sf) => {
+            let applied =
+                set_sf(radio, stats, sf).await && worked("start_rx", radio.start_rx().await);
+            let kept = applied && now_ms() < deadline_ms;
+            if kept {
+                stats.confirmed_sf = sf;
+                stats.sf_dirty = false;
+            }
+            conclude(radio, machine, stats, bus, (seq, kept)).await;
         }
         _ => bus.radio_reply.signal((seq, false)),
     }
+}
+
+/// Ends a change: one that was not kept goes back to the confirmed link, and
+/// the sender gets the answer.
+async fn conclude<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+    (seq, kept): (u32, bool),
+) {
+    if !kept {
+        let restored = settle(radio, stats).await && worked("start_rx", radio.start_rx().await);
+        if !restored {
+            // The re-arm sets the link right again before it starts RX.
+            machine.step(Input::RetuneFailed, now_ms());
+        }
+    }
+    bus.radio_reply.signal((seq, kept));
 }
 
 async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
@@ -325,9 +402,9 @@ async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats
     if machine.step(Input::Tick, now_ms()) != Action::StartRx {
         return;
     }
-    // A carrier left uncertain by a retune is put right before RX starts.
-    let confirmed = stats.confirmed_hz;
-    let ready = !stats.carrier_dirty || tune(radio, stats, confirmed).await;
+    // A carrier or spreading factor left uncertain by a change is put right
+    // before RX starts.
+    let ready = settle(radio, stats).await;
     let input = if ready && worked("start_rx", radio.start_rx().await) {
         Input::RxStarted
     } else {

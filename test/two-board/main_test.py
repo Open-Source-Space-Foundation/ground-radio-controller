@@ -2,6 +2,7 @@
 
 import time
 
+import pytest
 from common import (
     MAX_FRAME_AIRTIME_S,
     UPLINK_FRAME_BUFFERS,
@@ -180,6 +181,29 @@ def test_link_survives_valid_freq_change(fprime_test_api, data_port_one, data_po
             "ReferenceDeployment.uhf.SET_FREQ",
             [BASELINE_FREQUENCY_HZ],
             timeout=2,
+        )
+
+
+@pytest.mark.rust_only  # the Zephyr firmware has no SET_SPREADING_FACTOR
+def test_link_breaks_after_mismatched_spreading_factor(
+    fprime_test_api, data_port_one, data_port_two
+):
+    sent = tc_frame(b"sf-bad")
+
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [7], timeout=2
+    )
+    try:
+        data_port_one.write(sent)
+
+        received = data_port_two.read(len(sent))
+        assert received != sent, (
+            "Unexpectedly received payload across mismatched spreading factors"
+        )
+    finally:
+        assert_no_warnings(fprime_test_api)
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [8], timeout=2
         )
 
 

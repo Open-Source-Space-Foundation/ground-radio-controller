@@ -213,6 +213,23 @@ jobs:
             fi
           done
 
+      # The Rust firmware of every stick, built from this commit with Nix:
+      # <board>-rust.elf, and a .uf2 where the board has one, with the
+      # dictionary the GDS loads.
+      - name: Build the Rust firmware
+        run: |
+          for entry in v1:proves_radio_stick_v1 v2:proves_radio_stick_v2 \
+              v3:proves_radio_stick_v3 v5e:proves_flight_control_board_v5e; do
+            board="${entry%%:*}"
+            name="${entry#*:}"
+            out="$(nix build ".#firmware-$board" --no-link --print-out-paths)"
+            cp "$out/grc-board-$board.elf" "release-assets/$name-rust.elf"
+            if [ -f "$out/grc-board-$board.uf2" ]; then
+              cp "$out/grc-board-$board.uf2" "release-assets/$name-rust.uf2"
+            fi
+            cp "$out/dictionary.json" release-assets/dictionary.json
+          done
+
       - name: Release
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -286,11 +303,22 @@ jobs:
           # the modification times uv gives them), 9 s on the first suite.
           echo "PYTHONPYCACHEPREFIX=$HOME/.cache/grc-pycache" >> "$GITHUB_ENV"
 
-      - name: Download the image under test
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: build-artifacts-${{ matrix.dut }}
-          path: hil-images/build-artifacts-${{ matrix.dut }}
+      # The stick under test runs the Rust firmware: the runner's bench file
+      # names it by its F Prime build, and this copy names it `rust-v3` or
+      # `rust-v2` instead, which test/bench.py builds with Nix. Its peer still
+      # runs the image from main, until main has a Rust release to flash.
+      - name: Test the Rust firmware on the stick under test
+        env:
+          DUT: ${{ matrix.dut }}
+        run: |
+          board="${DUT#proves_radio_stick_}"
+          sed "s/^build = \"$DUT\"/build = \"rust-$board\"/" "$BENCH" > "$RUNNER_TEMP/bench.toml"
+          grep -q "^build = \"rust-$board\"" "$RUNNER_TEMP/bench.toml"
+          echo "BENCH=$RUNNER_TEMP/bench.toml" >> "$GITHUB_ENV"
+
+      - name: Build the image under test
+        shell: devshell-bash {0}
+        run: make images RUST_ONLY=1
 
       - name: Download the peer's image from main
         env:

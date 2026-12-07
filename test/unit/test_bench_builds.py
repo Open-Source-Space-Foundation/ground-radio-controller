@@ -39,3 +39,17 @@ def test_an_f_prime_build_is_not_the_rust_port():
     sticks = bench.parse(TWO_KINDS)
 
     assert not bench.is_rust_build(sticks["two"])
+
+
+def test_a_rust_only_build_leaves_the_f_prime_image_alone(monkeypatch):
+    built = []
+    monkeypatch.setattr(
+        bench, "_build_rust_image", lambda stick: built.append(stick.build)
+    )
+    monkeypatch.setattr(
+        bench, "_run", lambda *a, **k: pytest.fail("built an F Prime image")
+    )
+
+    bench.build_images(bench.parse(TWO_KINDS), rust_only=True)
+
+    assert built == ["rust-v2"]

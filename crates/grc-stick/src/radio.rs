@@ -35,6 +35,8 @@ pub enum Input {
     Uplink,
     /// `SET_FREQ` with a range-checked frequency.
     SetFreq(u32),
+    /// `SET_SPREADING_FACTOR` with a range-checked spreading factor.
+    SetSpreadingFactor(u8),
     /// The radio received a packet.
     Packet,
     /// The send finished.
@@ -68,6 +70,8 @@ pub enum Action {
     Send,
     /// Stop RX, set the frequency, start RX, reply to the command.
     Retune(u32),
+    /// Stop RX, set the spreading factor, start RX, reply to the command.
+    SetSpreadingFactor(u8),
     /// Handle the received packet: strip the header, hand it to the downlink.
     Deliver,
     /// A send finished: count the bytes and clear the event throttles.
@@ -83,7 +87,7 @@ pub enum Action {
     Reset,
     /// Drop the frame, count it and report `ConfigurationFailed` (throttled).
     DropFrame,
-    /// Reply `EXECUTION_ERROR` to `SET_FREQ`.
+    /// Reply `EXECUTION_ERROR` to `SET_FREQ` or `SET_SPREADING_FACTOR`.
     RejectRetune,
 }
 
@@ -129,7 +133,9 @@ impl Machine {
                 Action::None
             }
             (State::Failed, Input::Uplink) => Action::DropFrame,
-            (State::Failed, Input::SetFreq(_)) => Action::RejectRetune,
+            (State::Failed, Input::SetFreq(_) | Input::SetSpreadingFactor(_)) => {
+                Action::RejectRetune
+            }
             (State::Failed, _) => Action::None,
 
             (State::Listening | State::ReArmWait { .. }, Input::Uplink) => {
@@ -139,6 +145,10 @@ impl Machine {
             (State::Listening | State::ReArmWait { .. }, Input::SetFreq(freq_hz)) => {
                 self.state = State::Listening;
                 Action::Retune(freq_hz)
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::SetSpreadingFactor(sf)) => {
+                self.state = State::Listening;
+                Action::SetSpreadingFactor(sf)
             }
             (State::Listening, Input::Packet) => {
                 self.rx_lost = 0;
@@ -222,7 +232,7 @@ mod proofs {
     }
 
     fn any_input() -> Input {
-        match kani::any::<u8>() % 12 {
+        match kani::any::<u8>() % 13 {
             0 => Input::Uplink,
             1 => Input::SetFreq(kani::any()),
             2 => Input::Packet,
@@ -234,6 +244,7 @@ mod proofs {
             8 => Input::InitFailed,
             9 => Input::RetuneFailed,
             10 => Input::NoPacket,
+            11 => Input::SetSpreadingFactor(kani::any()),
             _ => Input::RxLost,
         }
     }
@@ -357,6 +368,22 @@ mod tests {
         assert_eq!(
             machine.step(Input::SetFreq(437_100_000), 1),
             Action::Retune(437_100_000)
+        );
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_new_spreading_factor_while_listening_or_waiting_is_set_and_listens() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::SetSpreadingFactor(7), 0),
+            Action::SetSpreadingFactor(7)
+        );
+        assert_eq!(machine.state(), State::Listening);
+        after_a_send(&mut machine, 0);
+        assert_eq!(
+            machine.step(Input::SetSpreadingFactor(8), 1),
+            Action::SetSpreadingFactor(8)
         );
         assert_eq!(machine.state(), State::Listening);
     }
@@ -488,5 +515,15 @@ mod tests {
             let action = machine.step(Input::SetFreq(437_000_000), 0);
             assert!(matches!(action, Action::Retune(_) | Action::RejectRetune));
         }
+    }
+
+    #[test]
+    fn a_failed_radio_rejects_a_spreading_factor_change() {
+        let mut machine = Machine::new();
+        machine.step(Input::InitFailed, 0);
+        assert_eq!(
+            machine.step(Input::SetSpreadingFactor(7), 1),
+            Action::RejectRetune
+        );
     }
 }

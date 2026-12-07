@@ -93,37 +93,53 @@ async fn dispatch(
     match effect {
         Effect::None => {}
         Effect::SetFreq { freq_hz } => {
-            *seq = seq.wrapping_add(1);
-            let seq = *seq;
-            bus.radio_reply.reset();
-            // One deadline, handed to the radio and used for the wait, so the
-            // two cannot differ. The wait covers the send too: the radio may
-            // be busy with an earlier command.
-            let deadline = Instant::now() + Duration::from_millis(SET_FREQ_REPLY_MS);
-            let deadline_ms = deadline.as_millis();
-            let retuned = with_deadline(deadline, async {
-                bus.radio_command
-                    .send(RadioCommand::SetFrequency {
-                        seq,
-                        hz: freq_hz,
-                        deadline_ms,
-                    })
-                    .await;
-                // Replies to earlier commands are skipped. Each one is
-                // consumed, so the loop ends by reply or by the deadline.
-                loop {
-                    let (reply_seq, ok) = bus.radio_reply.wait().await;
-                    if reply_seq == seq {
-                        break ok;
-                    }
+            let retuned = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::SetFrequency {
+                seq,
+                hz: freq_hz,
+                deadline_ms,
+            })
+            .await;
+            control.set_freq_done(retuned, &mut |r| bus.report(r));
+        }
+        Effect::SetSpreadingFactor { sf } => {
+            let changed = ask_radio(bus, seq, |seq, deadline_ms| {
+                RadioCommand::SetSpreadingFactor {
+                    seq,
+                    sf,
+                    deadline_ms,
                 }
             })
-            .await
-            .unwrap_or(false);
-            control.set_freq_done(retuned, &mut |r| bus.report(r));
+            .await;
+            control.set_spreading_factor_done(changed, &mut |r| bus.report(r));
         }
         Effect::EnterBootsel => bus.bootsel.signal(()),
     }
+}
+
+/// Sends the radio task a command and waits for its answer: whether it did it.
+/// `make` builds the command from its sequence number and the deadline.
+async fn ask_radio(bus: &Bus, seq: &mut u32, make: impl FnOnce(u32, u64) -> RadioCommand) -> bool {
+    *seq = seq.wrapping_add(1);
+    let seq = *seq;
+    bus.radio_reply.reset();
+    // One deadline, handed to the radio and used for the wait, so the two
+    // cannot differ. The wait covers the send too: the radio may be busy with
+    // an earlier command.
+    let deadline = Instant::now() + Duration::from_millis(SET_FREQ_REPLY_MS);
+    let command = make(seq, deadline.as_millis());
+    with_deadline(deadline, async {
+        bus.radio_command.send(command).await;
+        // Replies to earlier commands are skipped. Each one is consumed, so
+        // the loop ends by reply or by the deadline.
+        loop {
+            let (reply_seq, ok) = bus.radio_reply.wait().await;
+            if reply_seq == seq {
+                break ok;
+            }
+        }
+    })
+    .await
+    .unwrap_or(false)
 }
 
 async fn write_frame<D: Driver<'static>>(
@@ -259,7 +275,9 @@ mod tests {
         // The radio answers the earlier command (an old `seq`, success) before
         // it answers this one (failure).
         let radio = async {
-            let RadioCommand::SetFrequency { seq: this, .. } = bus.radio_command.receive().await;
+            let (RadioCommand::SetFrequency { seq: this, .. }
+            | RadioCommand::SetSpreadingFactor { seq: this, .. }) =
+                bus.radio_command.receive().await;
             bus.radio_reply.signal((this - 1, true));
             yield_now().await;
             bus.radio_reply.signal((this, false));

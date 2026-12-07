@@ -142,7 +142,7 @@ jobs:
             -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio
       - name: firmware build and size
         run: |
-          for kind in v2 v2-sf8 v3 v3-sf8 v1 v5e; do
+          for kind in v2 v3 v1 v5e; do
             nix build ".#firmware-$kind" -L
           done
           for board in v2 v3; do

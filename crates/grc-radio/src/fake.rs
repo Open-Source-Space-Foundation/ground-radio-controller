@@ -16,6 +16,8 @@ pub enum Call {
     Send(usize),
     /// `set_frequency`.
     SetFrequency(u32),
+    /// `set_spreading_factor`.
+    SetSpreadingFactor(u8),
     /// `start_rx`.
     StartRx,
 }
@@ -46,6 +48,8 @@ pub struct FakeRadio {
     pub fail_read: bool,
     /// Fail the next `set_frequency` to this carrier, once.
     pub fail_set_frequency_to: Option<u32>,
+    /// Fail the next `set_spreading_factor` to this one, once.
+    pub fail_set_spreading_factor_to: Option<u8>,
 }
 
 impl Default for FakeRadio {
@@ -71,6 +75,7 @@ impl FakeRadio {
             fail_init: 0,
             fail_read: false,
             fail_set_frequency_to: None,
+            fail_set_spreading_factor_to: None,
         }
     }
 
@@ -148,6 +153,15 @@ impl Radio for FakeRadio {
         self.note(Call::SetFrequency(hz));
         if self.fail_set_frequency_to == Some(hz) {
             self.fail_set_frequency_to = None;
+            return Err(Failure);
+        }
+        Ok(())
+    }
+
+    async fn set_spreading_factor(&mut self, sf: u8) -> Result<(), Failure> {
+        self.note(Call::SetSpreadingFactor(sf));
+        if self.fail_set_spreading_factor_to == Some(sf) {
+            self.fail_set_spreading_factor_to = None;
             return Err(Failure);
         }
         Ok(())

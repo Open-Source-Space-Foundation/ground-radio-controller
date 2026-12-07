@@ -227,19 +227,27 @@ where
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await
     }
 
+    /// Sets the spreading factor, bandwidth, coding rate and low data rate
+    /// optimization from the PHY.
+    async fn modulation_params(&mut self) -> Result<(), Error> {
+        let phy = self.config.phy;
+        let ldro = u8::from(phy.low_data_rate_optimize());
+        self.command(&[
+            op::SET_MODULATION_PARAMS,
+            phy.spreading_factor,
+            bandwidth_code(phy.bandwidth),
+            phy.coding_rate.code(),
+            ldro,
+        ])
+        .await
+    }
+
     /// Sets the modulation, the carrier, the power and the register fixes. It
     /// runs at start-up; a retune then only sets the carrier, and a send or a
     /// receive only what changes per packet.
     async fn configure(&mut self) -> Result<(), Error> {
         let c = self.config;
-        let (sf, bandwidth, coding_rate) = (
-            c.phy.spreading_factor,
-            bandwidth_code(c.phy.bandwidth),
-            c.phy.coding_rate.code(),
-        );
-        let ldro = u8::from(c.phy.low_data_rate_optimize());
-        self.command(&[op::SET_MODULATION_PARAMS, sf, bandwidth, coding_rate, ldro])
-            .await?;
+        self.modulation_params().await?;
         // Modulation quality: the bit is set for every bandwidth but 500 kHz.
         self.update_register(reg::TX_MODULATION, |v| {
             if c.phy.bandwidth == Bandwidth::Khz500 {
@@ -409,6 +417,14 @@ where
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
         self.rf_switch(false, false)?;
         self.set_carrier(hz).await
+    }
+
+    async fn set_spreading_factor(&mut self, sf: u8) -> Result<(), Error> {
+        // Recorded first: if a step below fails the chip may or may not use
+        // it, and the caller sets one it knows.
+        self.config.phy.spreading_factor = sf;
+        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
+        self.modulation_params().await
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {
@@ -742,6 +758,14 @@ mod tests {
                 .iter()
                 .any(|w| w[0] == 0x86 && w[1..] == frequency_word(470_000_000).to_be_bytes())
         );
+    }
+
+    #[test]
+    fn a_new_spreading_factor_is_sent_as_modulation_params() {
+        let bus = Bus::default();
+        block_on(radio(&bus).set_spreading_factor(8)).unwrap();
+        // SET_MODULATION_PARAMS: SF8, BW125 (code 4), CR4/5, no LDRO.
+        assert!(written(&bus).iter().any(|w| w == &[0x8B, 8, 0x04, 1, 0]));
     }
 
     #[test]

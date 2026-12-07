@@ -103,8 +103,8 @@ Each is a decision made while writing the code. Say if one should go back.
 6. **Uplink buffer accounting.** A frame holds its pool buffer until its send
    finishes, so the 17 buffers are 16 queued and one in flight, as the tests
    expect.
-7. **Spreading factor is a build setting** (`GRC_SF=7` or `8`), per ADR 0007,
-   with the flake packages `firmware-v2` (SF7) and `firmware-v2-sf8`. The CI
-   images and the bench's v3 run SF8; the local builds run SF7.
+7. **Spreading factor is set at run time** (`SET_SPREADING_FACTOR`, 7 or 8,
+   boot default 8), per ADR 0007, so each board has one image. It was a build
+   setting (`GRC_SF`) while the spike measured both.
 8. **A frame with no free buffer is dropped.** This differs from the
    architecture (Q4) and matches today's firmware, which the tests pin.

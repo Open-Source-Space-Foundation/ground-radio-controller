@@ -431,6 +431,24 @@
       "annotation" : "Set the LoRa frequency in Hz"
     },
     {
+      "name" : "ReferenceDeployment.uhf.SET_SPREADING_FACTOR",
+      "commandKind" : "sync",
+      "opcode" : 268529674,
+      "formalParams" : [
+        {
+          "name" : "sf",
+          "type" : {
+            "name" : "U8",
+            "kind" : "integer",
+            "size" : 8,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one."
+    },
+    {
       "name" : "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER",
       "commandKind" : "sync",
       "opcode" : 268558336,

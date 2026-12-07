@@ -16,8 +16,8 @@ use grc_fprime::{LoRaMode, Telemetry};
 use grc_radio::fake::{Call, Failure, FakeRadio};
 use grc_radio::{Radio, RxMeta};
 use grc_stick::config::{
-    BOOT_FREQUENCY_HZ, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS, RX_REARM_DELAY_MS,
-    RX_REARM_RETRIES,
+    BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
+    RX_REARM_DELAY_MS, RX_REARM_RETRIES,
 };
 use grc_stick::control::Report;
 
@@ -64,6 +64,72 @@ fn a_retune_is_answered_with_the_commands_own_sequence_number() {
     }));
     settle(FakeRadio::new(), &bus);
     assert_eq!(bus.radio_reply.try_take(), Some((7, true)));
+}
+
+/// The fake's calls, in order, without the empty slots.
+fn calls(radio: &RefCell<FakeRadio>) -> Vec<Call> {
+    radio.borrow().calls.iter().flatten().copied().collect()
+}
+
+/// The radio task over a fake that fails `fail_to` once, after one
+/// `SET_SPREADING_FACTOR` to 7.
+fn after_set_spreading_factor_7(fail_to: Option<u8>) -> (RefCell<FakeRadio>, Bus) {
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_set_spreading_factor_to = fail_to;
+    let radio = RefCell::new(fake);
+    block_on(bus.radio_command.send(RadioCommand::SetSpreadingFactor {
+        seq: 5,
+        sf: 7,
+        deadline_ms: u64::MAX,
+    }));
+    run_shared(&radio, &bus, 1, 0);
+    (radio, bus)
+}
+
+#[test]
+fn a_new_spreading_factor_is_set_and_reception_restarts() {
+    let _clock = serial();
+    let (radio, _bus) = after_set_spreading_factor_7(None);
+    assert_eq!(
+        calls(&radio),
+        [
+            Call::Init,
+            Call::StartRx,
+            Call::SetSpreadingFactor(7),
+            Call::StartRx
+        ]
+    );
+}
+
+#[test]
+fn a_new_spreading_factor_is_answered_with_the_commands_own_sequence_number() {
+    let _clock = serial();
+    let (_radio, bus) = after_set_spreading_factor_7(None);
+    assert_eq!(bus.radio_reply.try_take(), Some((5, true)));
+}
+
+#[test]
+fn a_spreading_factor_that_failed_goes_back_to_the_boot_one() {
+    let _clock = serial();
+    let (radio, _bus) = after_set_spreading_factor_7(Some(7));
+    assert_eq!(
+        calls(&radio),
+        [
+            Call::Init,
+            Call::StartRx,
+            Call::SetSpreadingFactor(7),
+            Call::SetSpreadingFactor(BOOT_SPREADING_FACTOR),
+            Call::StartRx
+        ]
+    );
+}
+
+#[test]
+fn a_spreading_factor_that_failed_is_answered_as_failed() {
+    let _clock = serial();
+    let (_radio, bus) = after_set_spreading_factor_7(Some(7));
+    assert_eq!(bus.radio_reply.try_take(), Some((5, false)));
 }
 
 #[test]
@@ -130,6 +196,10 @@ impl Radio for Shared<'_> {
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Failure> {
         MockDriver::get().advance(Duration::from_millis(RETUNE_MS.get()));
         self.0.borrow_mut().set_frequency(hz).await
+    }
+
+    async fn set_spreading_factor(&mut self, sf: u8) -> Result<(), Failure> {
+        self.0.borrow_mut().set_spreading_factor(sf).await
     }
 
     async fn start_rx(&mut self) -> Result<(), Failure> {

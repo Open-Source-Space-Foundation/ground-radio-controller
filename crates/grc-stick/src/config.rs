@@ -4,6 +4,13 @@
 /// Radio frequency at boot, in hertz.
 pub const BOOT_FREQUENCY_HZ: u32 = 437_400_000;
 
+/// The spreading factors `SET_SPREADING_FACTOR` accepts, ends included, and the
+/// one the stick boots with. Both sticks of a link must use the same one.
+pub const SPREADING_FACTORS: (u8, u8) = (7, 8);
+
+/// The spreading factor at boot.
+pub const BOOT_SPREADING_FACTOR: u8 = 8;
+
 /// The 4-byte all-zero header in front of every LoRa payload.
 pub const LINK_HEADER_LEN: usize = 4;
 

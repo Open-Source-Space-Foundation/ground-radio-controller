@@ -62,7 +62,7 @@ issue asks for.
 | Cargo workspace at the repo root, the five crates (§2), `rust-toolchain.toml`, `[workspace.dependencies]`, `[workspace.lints]` (§14.2), documented MSRV | `cargo check` on the host and for `thumbv8m.main-none-eabihf` |
 | Flake: toolchain from `rust-toolchain.toml`, `crane` build, the cargo tools (§14), `nix flake check` | `nix flake check` passes on empty crates |
 | CI: the per-PR and nightly jobs (§14.7), including the reproducibility check (§10) | CI green; two builds in different directories are identical |
-| `CHANGELOG.md`, `CONTRIBUTING.md`, per-crate READMEs | Present; `cargo doc` clean with `-Dwarnings` |
+| `CONTRIBUTING.md`, per-crate READMEs | Present; `cargo doc` clean with `-Dwarnings` |
 | `cargo fmt` and `taplo` hooks in pre-commit | `make fmt` formats Rust and TOML |
 
 <!-- markdownlint-enable MD013 MD060 -->

@@ -114,7 +114,7 @@ check-no-gds:
 
 .PHONY: images
 images: ## Build every bench stick's image into hil-images/
-	$(BENCH_PY) build
+	$(BENCH_PY) build$(if $(RUST_ONLY), --rust-only)
 
 .PHONY: gds
 gds: check-no-gds ## Run a GDS with the web UI on stick one

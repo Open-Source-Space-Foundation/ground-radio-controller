@@ -42,6 +42,16 @@ pub enum RadioCommand {
         /// failed.
         deadline_ms: u64,
     },
+    /// Change the spreading factor. The reply and the deadline work as for
+    /// [`Self::SetFrequency`].
+    SetSpreadingFactor {
+        /// The command's sequence number.
+        seq: u32,
+        /// The spreading factor.
+        sf: u8,
+        /// When the sender stops waiting, in `now_ms` time.
+        deadline_ms: u64,
+    },
 }
 
 /// Everything the tasks share. A board declares one `static BUS: Bus =
@@ -58,9 +68,9 @@ pub struct Bus {
     pub downlink: Channel<Raw, Packet, DOWNLINK_DEPTH>,
     /// Raised by the data port after it wrote a downlink packet to the host.
     pub delivered: Signal<Raw, ()>,
-    /// `SET_FREQ` from the control task to the radio task.
+    /// `SET_FREQ` and `SET_SPREADING_FACTOR` from the control task to the radio task.
     pub radio_command: Channel<Raw, RadioCommand, 1>,
-    /// The radio task's answer to a `SET_FREQ`: the command's `seq` and
+    /// The radio task's answer to either: the command's `seq` and
     /// whether it retuned.
     pub radio_reply: Signal<Raw, (u32, bool)>,
     /// Raised to reboot into the bootloader once the last TM frame is out.
