@@ -670,7 +670,7 @@ mod tests {
         );
         assert!(
             has(&[0x95, 0x04, 0x07, 0x00, 0x01]),
-            "PA config for the SX1262 PA"
+            "PA config for the SX126x PA"
         );
         assert!(has(&[0x8E, 0x16, 0x04]), "22 dBm");
         assert!(has(&[0x98, 0x6B, 0x6F]), "image calibration");
