@@ -190,6 +190,15 @@ repos:
         files: ^ansible/
         pass_filenames: false
 
+      # Regenerates crates/grc-fprime/dictionary.json from dictionary/*.fpp; the
+      # commit fails when the committed file was stale or edited by hand.
+      - id: fpp-dictionary
+        name: fpp dictionary
+        entry: dictionary/generate.sh
+        language: system
+        files: ^(dictionary/|crates/grc-fprime/dictionary\.json$)
+        pass_filenames: false
+
       # Regenerates the HIL bench plate files; fails if a committed one is stale.
       - id: bench-plate
         name: bench plate files

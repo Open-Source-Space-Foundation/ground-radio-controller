@@ -81,11 +81,12 @@ done: most Kani proofs (#79) and a CI run (nothing is pushed). Fuzzing, Miri,
 
 Each is a decision made while writing the code. Say if one should go back.
 
-1. **The dictionary is a trimmed copy of today's, not an FPP model** (Q1).
-   `scripts/trim-dictionary.py` keeps the 4 commands, 15 events and 7 channels
-   with their exact ids and names, and the result is the GDS's dictionary too.
-   Less tooling than an FPP model, and the same single source. The cost is that
-   the trim must be re-run when the full dictionary changes.
+1. **The dictionary is generated from a small FPP model** (Q1). It first
+   came from a script that trimmed the F Prime image's dictionary to the 4
+   commands, 16 events and 7 channels the stick keeps. `dictionary/` now holds
+   stand-in components with the same ids and names, and `fpp-to-dict` writes
+   `dictionary.json` from them, with no F Prime tree. The GDS reads the same
+   file.
 2. **A thin SX126x driver, not `lora-phy`** (architecture section 16). Step 1
    showed `lora-phy` cannot idle in `STDBY_XOSC` and its `rx()` cannot be
    cancelled safely. The driver is about 400 lines with tests.

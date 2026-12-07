@@ -107,6 +107,35 @@
             '';
           };
 
+      # fpp-to-dict, the FPP tool that writes dictionary.json from dictionary/.
+      # It is not in nixpkgs. The release is a jar in the fprime-fpp wheel, so
+      # this unpacks the wheel and runs the jar on a JDK.
+      fpp =
+        pkgs:
+        pkgs.stdenvNoCC.mkDerivation rec {
+          pname = "fpp";
+          version = "3.4.0";
+          src = pkgs.fetchurl {
+            url = "https://files.pythonhosted.org/packages/py3/f/fprime-fpp/fprime_fpp-${version}-py3-none-any.whl";
+            sha256 = "3412bfed70362e75b2db5b0b6e50640e4d72784870bf85c1140ca859c224ecc1";
+          };
+          nativeBuildInputs = [
+            pkgs.unzip
+            pkgs.makeWrapper
+          ];
+          unpackCmd = "unzip -q $curSrc";
+          sourceRoot = ".";
+          installPhase = ''
+            mkdir -p $out/share/fpp $out/bin
+            cp fprime_fpp/fpp.jar $out/share/fpp/fpp.jar
+            # The wheel's launcher names the subcommand after the executable.
+            for tool in to-dict; do
+              makeWrapper ${pkgs.jdk25_headless}/bin/java $out/bin/fpp-$tool \
+                --add-flags "--sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED -jar $out/share/fpp/fpp.jar $tool"
+            done
+          '';
+        };
+
       # The pinned nightly for Miri and cargo-fuzz. It never builds the
       # firmware, and only the `nightly` dev shell has it.
       rustNightly =
@@ -134,6 +163,7 @@
           cargo-spellcheck
           cargo-llvm-cov
         ]
+        ++ [ (fpp pkgs) ]
         ++ pkgs.lib.optional (kani pkgs != null) (kani pkgs);
 
       # The Rust workspace: a build of the portable crates for the host, the

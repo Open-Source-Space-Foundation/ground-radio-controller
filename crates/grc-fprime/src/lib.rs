@@ -1,9 +1,9 @@
 //! F Prime packets for the stick: decoding the GDS's commands, and encoding
 //! the events and telemetry it sends back.
 //!
-//! The ids and names come from `dictionary.json`, the F Prime dictionary of
-//! today's image trimmed to what the stick keeps. The same file is the
-//! dictionary the GDS loads, so the firmware and the GDS read one source.
+//! The ids and names come from `dictionary.json`, which `dictionary/` (an FPP
+//! model) generates. The same file is the dictionary the GDS loads, so the
+//! firmware and the GDS read one source.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 #![deny(

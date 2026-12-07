@@ -151,7 +151,7 @@ jobs:
           done
       # A second build of each stick's firmware must give the same bytes.
       - name: builds are reproducible
-        run: make rust-repro
+        run: nix develop -c make rust-repro
 
   deny:
     name: deny

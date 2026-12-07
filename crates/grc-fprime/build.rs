@@ -1,8 +1,8 @@
 //! Generates the dictionary ids from `dictionary.json`.
 //!
-//! The file is the F Prime dictionary of the v2 image, trimmed to the items
-//! the Rust stick keeps (`scripts/trim-dictionary.py`). It is also the
-//! dictionary the GDS loads, so the firmware and the GDS read one source.
+//! The file is generated from the FPP model in `dictionary/` and holds the
+//! items the Rust stick keeps. It is also the dictionary the GDS loads, so the
+//! firmware and the GDS read one source.
 
 use serde_json::Value;
 use std::fmt::Write as _;
