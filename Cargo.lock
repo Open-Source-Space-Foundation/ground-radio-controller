@@ -1070,6 +1070,8 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "grc-board",
+ "grc-ccsds",
+ "grc-fprime",
  "grc-radio",
  "grc-stick",
  "static_cell",

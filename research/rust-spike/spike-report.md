@@ -298,6 +298,34 @@ copies about 100 lines, not 300:
 Size of the v3 image at SF8, `tracing` on: 79 KB code, 16 KB read-only data,
 13 KB RAM (`.bss`), of 2 MB flash and 768 KB RAM.
 
-Not measured on the v3: the TX-to-TX gap, stack headroom, cycle counts and
-the idle-time sampling (`probe_measure.py` samples `arch_cpu_idle`, which the
-Rust image does not have).
+Measured on the v3 (`bench-cycles`, shared with the v2, at 144 MHz):
+
+<!-- markdownlint-disable MD013 MD060 -->
+
+| Hot path | v2 (cycles) | v3, cache off | v3, instruction cache on |
+| --- | ---: | ---: | ---: |
+| CRC-16 of 248 bytes | 2,494 | 6,465 | 2,494 |
+| Detector: frame splitting | 2,896 | 6,929 | 2,908 |
+| Detector: unframed byte discard (64 bytes) | 1,765 | 3,266 | 1,783 |
+| TM frame build and CRC | 13,194 | 27,371 | 13,257 |
+| Command decode | 47 | 84 | 46 |
+| Event encode | 638 | 992 | 677 |
+
+<!-- markdownlint-enable MD013 MD060 -->
+
+`embassy-stm32` does not turn on the STM32U5's instruction cache, so the
+shipped v3 image runs its code from flash at about 2.3 times the cycles per
+call. Writing `ICACHE_CR.EN` (one register) brings it level with the v2. Zephyr
+enables it; the Rust image should too (not done: it changes the shipped image).
+
+Other v3 numbers, with the Rust v3 as stick one, SF8:
+
+- Stack: peak use 3,020 B of the painted main stack after the suite (the v2:
+  2,580 B).
+- CPU idle: 1.000 with no traffic and 1.000 streaming, sampled 40 times and
+  over three bursts. The Zephyr v3 is 92% idle streaming. The executor sleeps
+  on one `wfe`, and `probe_measure.py` now takes that instruction as the idle
+  range when the image has no `arch_cpu_idle`. The sampling is coarse: read it
+  as "at least 99% idle".
+
+Not measured: the TX-to-TX gap, which is not measured on the v2 either.

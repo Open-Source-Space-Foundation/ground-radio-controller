@@ -57,9 +57,23 @@ def _idle_range(stick) -> tuple[int, int]:
     match = re.search(
         r"^([0-9a-f]+) ([0-9a-f]+) [Tt] arch_cpu_idle$", out, re.MULTILINE
     )
-    assert match, "arch_cpu_idle not in the image"
+    if not match:
+        return _wfe_range(stick)
     start = int(match.group(1), 16)
     return start, start + int(match.group(2), 16)
+
+
+def _wfe_range(stick) -> tuple[int, int]:
+    """The Rust port has no `arch_cpu_idle`: its executor sleeps on one `wfe`,
+    so the core is idle while the program counter is on that instruction."""
+    out = subprocess.run(
+        ["arm-none-eabi-objdump", "-d", str(bench.elf(stick))],
+        capture_output=True, text=True, check=True,
+    ).stdout  # fmt: skip
+    found = re.findall(r"^\s*([0-9a-f]+):\s+\S+\s+wfe\b", out, re.MULTILINE)
+    assert len(found) == 1, f"expected one wfe in the image, found {len(found)}"
+    start = int(found[0], 16)
+    return start, start + 2
 
 
 def _read_word(args: list[str]) -> int:

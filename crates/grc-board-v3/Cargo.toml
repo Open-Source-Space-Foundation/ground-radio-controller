@@ -24,6 +24,8 @@ embassy-embedded-hal.workspace = true
 static_cell.workspace = true
 tracing = { workspace = true, optional = true }
 grc-board.workspace = true
+grc-ccsds.workspace = true
+grc-fprime.workspace = true
 grc-stick.workspace = true
 grc-radio.workspace = true
 

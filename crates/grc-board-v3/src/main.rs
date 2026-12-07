@@ -6,6 +6,7 @@
 #![no_std]
 #![no_main]
 
+mod clocks;
 mod fault;
 mod tasks;
 
@@ -17,9 +18,6 @@ use embassy_stm32::exti::ExtiInput;
 use embassy_stm32::gpio::{Level, Output, Pull, Speed};
 use embassy_stm32::mode::Async;
 use embassy_stm32::peripherals::{self, USB_OTG_FS};
-use embassy_stm32::rcc::{
-    Hse, HseMode, Pll, PllDiv, PllMul, PllPreDiv, PllSource, Sysclk, VoltageScale, mux,
-};
 use embassy_stm32::spi::mode::Master;
 use embassy_stm32::spi::{Config as SpiConfig, Spi};
 use embassy_stm32::time::Hertz;
@@ -68,32 +66,10 @@ async fn radio(sx: V3Radio) -> ! {
     grc_board::radio_task::run(sx, &TASK_BUS).await
 }
 
-/// The clocks as the Zephyr v3 sets them: a 16 MHz crystal, PLL1 at 288 MHz,
-/// 144 MHz for the core and 48 MHz from PLL1 Q for USB.
-fn clocks() -> embassy_stm32::Config {
-    let mut config = embassy_stm32::Config::default();
-    config.rcc.hse = Some(Hse {
-        freq: Hertz(16_000_000),
-        mode: HseMode::Oscillator,
-    });
-    config.rcc.pll1 = Some(Pll {
-        source: PllSource::HSE,
-        prediv: PllPreDiv::DIV1,
-        mul: PllMul::MUL18,
-        divp: None,
-        divq: Some(PllDiv::DIV6),
-        divr: Some(PllDiv::DIV2),
-    });
-    config.rcc.sys = Sysclk::PLL1_R;
-    config.rcc.voltage_range = VoltageScale::RANGE1;
-    config.rcc.mux.iclksel = mux::Iclksel::PLL1_Q;
-    config
-}
-
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
     fault::set_stack_limit();
-    let p = embassy_stm32::init(clocks());
+    let p = embassy_stm32::init(clocks::clocks());
     #[cfg(feature = "tracing")]
     {
         grc_board::trace::init();
