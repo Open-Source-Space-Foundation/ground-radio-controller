@@ -4,23 +4,16 @@
 #![no_std]
 #![no_main]
 
-#[path = "../fault.rs"]
-mod fault;
-
 include!("../../../bench-cycles-body.rs");
 
 use defmt_rtt as _;
 use embassy_executor::Spawner;
-use embassy_rp::block::ImageDef;
 
-/// The boot ROM reads this block to accept the image.
-#[unsafe(link_section = ".start_block")]
-#[used]
-pub static IMAGE_DEF: ImageDef = ImageDef::secure_exe();
+grc_rp2350::image_and_faults!();
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
-    fault::set_stack_limit();
+    grc_board::fault::set_stack_limit();
     let mut core =
         cortex_m::Peripherals::take().unwrap_or_else(|| panic!("core peripherals taken"));
     core.DCB.enable_trace();

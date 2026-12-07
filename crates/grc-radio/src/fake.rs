@@ -42,10 +42,10 @@ pub struct FakeRadio {
     pub fail_send: bool,
     /// Fail the next `init` this many times.
     pub fail_init: u8,
-    /// The carrier: what `set_frequency` last set.
-    pub frequency_hz: u32,
     /// Fail the next `read_packet`.
     pub fail_read: bool,
+    /// Fail the next `set_frequency` to this carrier, once.
+    pub fail_set_frequency_to: Option<u32>,
 }
 
 impl Default for FakeRadio {
@@ -69,8 +69,8 @@ impl FakeRadio {
             fail_start_rx: 0,
             fail_send: false,
             fail_init: 0,
-            frequency_hz: 0,
             fail_read: false,
+            fail_set_frequency_to: None,
         }
     }
 
@@ -144,13 +144,12 @@ impl Radio for FakeRadio {
         Ok(())
     }
 
-    fn frequency_hz(&self) -> u32 {
-        self.frequency_hz
-    }
-
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Failure> {
         self.note(Call::SetFrequency(hz));
-        self.frequency_hz = hz;
+        if self.fail_set_frequency_to == Some(hz) {
+            self.fail_set_frequency_to = None;
+            return Err(Failure);
+        }
         Ok(())
     }
 

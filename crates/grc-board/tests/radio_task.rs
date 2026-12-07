@@ -16,13 +16,16 @@ use grc_fprime::{LoRaMode, Telemetry};
 use grc_radio::fake::{Call, Failure, FakeRadio};
 use grc_radio::{Radio, RxMeta};
 use grc_stick::config::{
-    RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS, RX_REARM_DELAY_MS, RX_REARM_RETRIES,
+    BOOT_FREQUENCY_HZ, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS, RX_REARM_DELAY_MS,
+    RX_REARM_RETRIES,
 };
 use grc_stick::control::Report;
 
 /// `defmt` needs a logger to link; the tests log nowhere.
 #[defmt::global_logger]
 struct NoLogger;
+
+defmt::timestamp!("");
 
 // SAFETY: it does nothing, so there is nothing to race on.
 unsafe impl defmt::Logger for NoLogger {
@@ -52,6 +55,7 @@ fn allocation_failures(bus: &Bus) -> usize {
 
 #[test]
 fn a_retune_is_answered_with_the_commands_own_sequence_number() {
+    let _clock = serial();
     let bus = Bus::new();
     block_on(bus.radio_command.send(RadioCommand::SetFrequency {
         seq: 7,
@@ -64,6 +68,7 @@ fn a_retune_is_answered_with_the_commands_own_sequence_number() {
 
 #[test]
 fn a_received_packet_reaches_the_downlink_without_its_header() {
+    let _clock = serial();
     let bus = Bus::new();
     let mut radio = FakeRadio::new();
     radio.inject(&lora(&[1, 2, 3]));
@@ -74,6 +79,7 @@ fn a_received_packet_reaches_the_downlink_without_its_header() {
 
 #[test]
 fn a_host_that_stops_reading_gets_one_event_per_throttle_not_one_per_packet() {
+    let _clock = serial();
     let bus = Bus::new();
     let mut radio = FakeRadio::new();
     for _ in 0..6 {
@@ -85,6 +91,16 @@ fn a_host_that_stops_reading_gets_one_event_per_throttle_not_one_per_packet() {
         allocation_failures(&bus),
         grc_stick::config::EVENT_THROTTLE.into()
     );
+}
+
+/// The mock clock is shared by every test thread, and these tests move it, so
+/// they run one at a time. (A panicking test poisons the lock: the next one
+/// goes on, as the clock holds no state that matters.)
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    static CLOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    CLOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 thread_local! {
@@ -109,10 +125,6 @@ impl Radio for Shared<'_> {
 
     async fn send(&mut self, payload: &[u8]) -> Result<(), Failure> {
         self.0.borrow_mut().send(payload).await
-    }
-
-    fn frequency_hz(&self) -> u32 {
-        self.0.borrow().frequency_hz()
     }
 
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Failure> {
@@ -165,6 +177,7 @@ fn drops_after_the_host_reads(delivered: bool) -> usize {
 
 #[test]
 fn a_delivery_to_the_host_lets_the_next_drops_be_reported() {
+    let _clock = serial();
     assert_eq!(
         drops_after_the_host_reads(true),
         grc_stick::config::EVENT_THROTTLE.into()
@@ -173,6 +186,7 @@ fn a_delivery_to_the_host_lets_the_next_drops_be_reported() {
 
 #[test]
 fn without_a_delivery_the_drops_stay_silent() {
+    let _clock = serial();
     assert_eq!(drops_after_the_host_reads(false), 0);
 }
 
@@ -202,6 +216,7 @@ fn count(bus: &Bus, wanted: fn(&Report) -> bool) -> usize {
 
 #[test]
 fn a_retune_the_sender_gave_up_on_is_refused_and_never_runs() {
+    let _clock = serial();
     let bus = Bus::new();
     let radio = RefCell::new(FakeRadio::new());
     // The sender's deadline passed (the clock is now 1 ms) before the radio
@@ -222,28 +237,39 @@ fn a_retune_the_sender_gave_up_on_is_refused_and_never_runs() {
     );
 }
 
-#[test]
-fn a_failed_send_is_counted_and_reported() {
+/// The reports after one frame whose send fails.
+fn after_a_failed_send() -> Vec<Report> {
     let bus = Bus::new();
     let mut fake = FakeRadio::new();
     fake.fail_send = true;
     let radio = RefCell::new(fake);
     queue_frame(&bus);
     run_shared(&radio, &bus, 1, 0);
-    let mut failures = 0;
-    let mut events = 0;
-    while let Ok(report) = bus.reports.try_receive() {
-        match report {
-            Report::Telemetry(Telemetry::SendFailures(n)) => failures = n,
-            Report::Event(Event::SendFailed { .. }) => events += 1,
-            _ => {}
-        }
-    }
-    assert_eq!((failures, events), (1, 1));
+    core::iter::from_fn(|| bus.reports.try_receive().ok()).collect()
+}
+
+#[test]
+fn a_failed_send_is_counted() {
+    let _clock = serial();
+    let counted = after_a_failed_send()
+        .iter()
+        .any(|r| matches!(r, Report::Telemetry(Telemetry::SendFailures(1))));
+    assert!(counted);
+}
+
+#[test]
+fn a_failed_send_is_reported_as_an_event() {
+    let _clock = serial();
+    let events = after_a_failed_send()
+        .iter()
+        .filter(|r| matches!(r, Report::Event(Event::SendFailed { .. })))
+        .count();
+    assert_eq!(events, 1);
 }
 
 #[test]
 fn a_send_that_works_lets_the_next_failure_be_reported() {
+    let _clock = serial();
     let bus = Bus::new();
     let radio = RefCell::new(FakeRadio::new());
     let mut task = pin!(run(Shared(&radio), &bus));
@@ -262,6 +288,7 @@ fn a_send_that_works_lets_the_next_failure_be_reported() {
 
 #[test]
 fn a_radio_that_never_starts_drops_frames_and_frees_their_buffers() {
+    let _clock = serial();
     let bus = Bus::new();
     let mut fake = FakeRadio::new();
     fake.fail_init = RADIO_INIT_ATTEMPTS;
@@ -288,6 +315,7 @@ fn a_radio_that_never_starts_drops_frames_and_frees_their_buffers() {
 #[test]
 #[should_panic(expected = "radio did not restart RX")]
 fn a_radio_that_cannot_restart_receiving_resets_the_stick() {
+    let _clock = serial();
     let bus = Bus::new();
     let radio = RefCell::new(FakeRadio::new());
     let mut task = pin!(run(Shared(&radio), &bus));
@@ -303,11 +331,15 @@ fn a_radio_that_cannot_restart_receiving_resets_the_stick() {
     }
 }
 
-#[test]
-fn a_retune_that_ends_after_its_deadline_is_put_back() {
+/// A retune to 437 MHz that ends after its deadline, run on a fake that
+/// fails the first `set_frequency` back to the boot carrier if `fail_restore`.
+/// Returns the radio and the bus after the task has run for `polls` polls.
+fn late_retune(fail_restore: bool, polls: u32) -> (RefCell<FakeRadio>, Bus) {
     let bus = Bus::new();
     let mut fake = FakeRadio::new();
-    fake.frequency_hz = 433_000_000;
+    if fail_restore {
+        fake.fail_set_frequency_to = Some(BOOT_FREQUENCY_HZ);
+    }
     let radio = RefCell::new(fake);
     // The retune takes 2 s and the deadline is 1 s out: it ends late.
     RETUNE_MS.set(2_000);
@@ -316,31 +348,61 @@ fn a_retune_that_ends_after_its_deadline_is_put_back() {
         hz: 437_000_000,
         deadline_ms: embassy_time::Instant::now().as_millis() + 1_000,
     }));
-    run_shared(&radio, &bus, 1, 0);
-    assert_eq!(bus.radio_reply.try_take(), Some((4, false)));
-    // The retune ran and was undone: the two calls are in the log, so this
-    // is not the early refusal.
-    let calls = radio.borrow().calls;
-    assert!(calls.contains(&Some(Call::SetFrequency(437_000_000))));
-    assert!(calls.contains(&Some(Call::SetFrequency(433_000_000))));
+    run_shared(&radio, &bus, polls, RX_REARM_DELAY_MS);
+    (radio, bus)
+}
+
+fn set_frequency_calls(radio: &RefCell<FakeRadio>, hz: u32) -> usize {
+    radio
+        .borrow()
+        .calls
+        .iter()
+        .filter(|c| **c == Some(Call::SetFrequency(hz)))
+        .count()
 }
 
 #[test]
-fn a_packet_read_that_fails_is_reported_and_rx_restarts() {
+fn a_retune_that_ends_after_its_deadline_is_reported_as_failed() {
+    let _clock = serial();
+    let (_radio, bus) = late_retune(false, 1);
+    assert_eq!(bus.radio_reply.try_take(), Some((4, false)));
+}
+
+#[test]
+fn a_retune_that_ends_after_its_deadline_is_put_back_on_the_boot_carrier() {
+    let _clock = serial();
+    let (radio, _bus) = late_retune(false, 1);
+    // It ran (so this is not the early refusal) and was undone.
+    assert_eq!(set_frequency_calls(&radio, 437_000_000), 1);
+    assert_eq!(set_frequency_calls(&radio, BOOT_FREQUENCY_HZ), 1);
+}
+
+#[test]
+fn a_restore_that_fails_is_tried_again_before_rx_restarts() {
+    let _clock = serial();
+    // The first poll runs the retune and the failed restore; the second, after
+    // the re-arm delay, tunes back and starts RX.
+    let (radio, _bus) = late_retune(true, 2);
+    assert_eq!(set_frequency_calls(&radio, BOOT_FREQUENCY_HZ), 2);
+}
+
+/// The reports after a packet whose read fails and the re-arm that follows.
+fn after_a_failed_read() -> (RefCell<FakeRadio>, Vec<Report>) {
     let bus = Bus::new();
     let mut fake = FakeRadio::new();
     fake.fail_read = true;
     fake.inject(&lora(&[1]));
     let radio = RefCell::new(fake);
     run_shared(&radio, &bus, 2, RX_REARM_DELAY_MS);
-    let starts = radio
-        .borrow()
-        .calls
-        .iter()
-        .filter(|c| **c == Some(Call::StartRx))
-        .count();
-    assert_eq!(starts, 2, "the start-up one and the restart");
-    let reported = core::iter::from_fn(|| bus.reports.try_receive().ok()).any(|r| {
+    let reports = core::iter::from_fn(|| bus.reports.try_receive().ok()).collect();
+    (radio, reports)
+}
+
+#[test]
+fn a_packet_read_that_fails_is_reported() {
+    let _clock = serial();
+    let (_radio, reports) = after_a_failed_read();
+    let reported = reports.iter().any(|r| {
         matches!(
             r,
             Report::Event(Event::ConfigurationFailed {
@@ -349,4 +411,17 @@ fn a_packet_read_that_fails_is_reported_and_rx_restarts() {
         )
     });
     assert!(reported);
+}
+
+#[test]
+fn a_packet_read_that_fails_restarts_rx() {
+    let _clock = serial();
+    let (radio, _reports) = after_a_failed_read();
+    let starts = radio
+        .borrow()
+        .calls
+        .iter()
+        .filter(|c| **c == Some(Call::StartRx))
+        .count();
+    assert_eq!(starts, 2, "the start-up one and the restart");
 }

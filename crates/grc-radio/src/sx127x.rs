@@ -9,7 +9,7 @@
 //! Not run on hardware yet: the register values come from the datasheet and
 //! Semtech's reference driver, and the tests pin the bytes.
 
-use crate::{Bandwidth, CodingRate, LoraPhy, Radio, RxMeta};
+use crate::{Bandwidth, LoraPhy, Radio, RxMeta};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
 use embedded_hal::spi::Operation;
@@ -106,16 +106,6 @@ const fn bandwidth_code(bandwidth: Bandwidth) -> Option<u8> {
     }
 }
 
-/// The coding rate field of `RegModemConfig1`.
-const fn coding_rate_code(coding_rate: CodingRate) -> u8 {
-    match coding_rate {
-        CodingRate::Cr4_5 => 1,
-        CodingRate::Cr4_6 => 2,
-        CodingRate::Cr4_7 => 3,
-        CodingRate::Cr4_8 => 4,
-    }
-}
-
 /// The sync word register: the public LoRaWAN word or the private network's.
 /// The SX126x's 0x1424 is the same private network.
 const fn sync_word(phy: LoraPhy) -> u8 {
@@ -135,6 +125,25 @@ const fn op_mode_for(hz: u32, mode: u8) -> u8 {
 /// The offset of the RSSI registers: the two ports differ.
 const fn rssi_offset(hz: u32) -> i16 {
     if hz <= LOW_BAND_LIMIT_HZ { -164 } else { -157 }
+}
+
+/// The SNR in dB, rounded to the nearest integer as Semtech's driver (and so
+/// Zephyr) does, from the register's quarter-dB steps.
+fn snr_db(raw: u8) -> i8 {
+    let quarters = i16::from(i8::from_be_bytes([raw]));
+    i8::try_from(quarters.saturating_add(2).div_euclid(4)).unwrap_or(0)
+}
+
+/// The packet RSSI in dBm from the register, as Semtech's driver computes it:
+/// the port's offset, the register and its 1/16 (the register's slope is
+/// 16/15), and a negative SNR, which buries the signal under the noise floor,
+/// added in.
+fn rssi_dbm(raw: u8, snr_db: i8, hz: u32) -> i16 {
+    let raw = i16::from(raw);
+    let level = rssi_offset(hz)
+        .saturating_add(raw)
+        .saturating_add(raw.div_euclid(16));
+    level.saturating_add(i16::from(snr_db.min(0)))
 }
 
 /// The 24-bit carrier register value for `hz`.
@@ -273,7 +282,7 @@ where
         self.write_byte(reg::PA_DAC, pa_dac).await?;
         self.write_byte(reg::OCP, ocp).await?;
         // Explicit header.
-        let modem1 = (bandwidth << 4) | (coding_rate_code(phy.coding_rate) << 1);
+        let modem1 = (bandwidth << 4) | (phy.coding_rate.code() << 1);
         self.write_byte(reg::MODEM_CONFIG1, modem1).await?;
         // Payload CRC on, and the top two bits of the symbol timeout (the
         // receiver runs continuously, so the timeout is never used).
@@ -336,19 +345,13 @@ where
         }
     }
 
-    fn frequency_hz(&self) -> u32 {
-        self.config.frequency_hz
-    }
-
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {
-        // The port bit sits in the mode register, so it is written with the
-        // carrier, for the new one. The value is recorded only once the chip
-        // is on it, so a failed retune leaves what the chip last held.
-        self.write_byte(reg::OP_MODE, op_mode_for(hz, MODE_STANDBY))
-            .await?;
-        self.set_carrier(hz).await?;
+        // Recorded first: the port bit in the mode register and the RSSI
+        // offset follow it. If a write below fails the chip may or may not be
+        // on it: the caller retunes.
         self.config.frequency_hz = hz;
-        Ok(())
+        self.set_mode(MODE_STANDBY).await?;
+        self.set_carrier(hz).await
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {
@@ -373,23 +376,18 @@ where
         let len = usize::from(self.read_byte(reg::RX_BYTES).await?);
         let start = self.read_byte(reg::FIFO_RX_CURRENT).await?;
         let rssi = self.read_byte(reg::PACKET_RSSI).await?;
-        let snr = i8::from_be_bytes([self.read_byte(reg::PACKET_SNR).await?]);
+        let snr_db = snr_db(self.read_byte(reg::PACKET_SNR).await?);
         self.write_byte(reg::FIFO_ADDR_PTR, start).await?;
-        let mut frame = [0_u8; 1 + 255];
-        let end = 1_usize.saturating_add(len);
+        // The packet is read straight into the caller's buffer.
+        let dst = buf.get_mut(..len).ok_or(Error::Spi)?;
         self.spi
-            .transfer_in_place(frame.get_mut(..end).ok_or(Error::Spi)?)
+            .transaction(&mut [Operation::Write(&[reg::FIFO & 0x7F]), Operation::Read(dst)])
             .await
             .map_err(|_| Error::Spi)?;
-        let dst = buf.get_mut(..len).ok_or(Error::Spi)?;
-        dst.copy_from_slice(frame.get(1..end).ok_or(Error::Spi)?);
-        // The port's offset; a negative SNR lowers the signal the register
-        // reports.
-        let correction = i16::from(snr.min(0)) / 4;
         Ok(Some(RxMeta {
             len,
-            rssi_dbm: i16::from(rssi) + rssi_offset(self.config.frequency_hz) + correction,
-            snr_db: snr / 4,
+            rssi_dbm: rssi_dbm(rssi, snr_db, self.config.frequency_hz),
+            snr_db,
         }))
     }
 }
@@ -402,6 +400,7 @@ where
 )] // tests may panic
 mod tests {
     use super::*;
+    use crate::CodingRate;
     use core::convert::Infallible;
     use embedded_hal::spi::ErrorType;
     use futures_executor::block_on;
@@ -488,6 +487,14 @@ mod tests {
             if let [Operation::Write(address), Operation::Write(data)] = operations {
                 let bytes = [*address, *data].concat();
                 self.apply_write(&bytes);
+                return Ok(());
+            }
+            // The FIFO read: the address byte, then the payload read straight
+            // into the caller's buffer.
+            if let [Operation::Write(address), Operation::Read(dst)] = operations {
+                assert_eq!(**address, [reg::FIFO], "a read clears the top bit");
+                let rx = self.rx.borrow();
+                dst.copy_from_slice(&rx[..dst.len()]);
                 return Ok(());
             }
             for operation in operations {
@@ -792,21 +799,56 @@ mod tests {
         assert_eq!(chip.get(reg::OP_MODE), 0x8D);
     }
 
-    #[test]
-    fn a_received_packet_comes_back_with_its_payload_and_levels() {
+    /// A chip holding one packet of `[9, 8, 7]`, read back at `snr` (the raw
+    /// register).
+    fn received(snr: u8) -> (RxMeta, [u8; 8]) {
         let chip = Chip::default();
         let mut radio = radio(&chip, true, config(7));
         block_on(radio.init()).unwrap();
         chip.set(reg::IRQ_FLAGS, IRQ_RX_DONE);
         chip.set(reg::RX_BYTES, 3);
         chip.set(reg::PACKET_RSSI, 100);
-        chip.set(reg::PACKET_SNR, 20); // 5 dB
+        chip.set(reg::PACKET_SNR, snr);
         *chip.rx.borrow_mut() = std::vec![9, 8, 7];
         let mut buf = [0_u8; 8];
         let meta = block_on(radio.read_packet(&mut buf)).unwrap().unwrap();
+        (meta, buf)
+    }
+
+    #[test]
+    fn a_received_packet_comes_back_with_its_payload() {
+        let (meta, buf) = received(20);
         assert_eq!(&buf[..meta.len], [9, 8, 7]);
-        assert_eq!((meta.rssi_dbm, meta.snr_db), (-64, 5));
-        assert_eq!(chip.get(reg::IRQ_FLAGS), 0, "flags cleared");
+    }
+
+    #[test]
+    fn a_received_packet_flags_are_cleared() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(7));
+        block_on(radio.init()).unwrap();
+        chip.set(reg::IRQ_FLAGS, IRQ_RX_DONE);
+        let mut buf = [0_u8; 8];
+        block_on(radio.read_packet(&mut buf)).unwrap();
+        assert_eq!(chip.get(reg::IRQ_FLAGS), 0);
+    }
+
+    #[test]
+    fn the_rssi_adds_a_sixteenth_of_the_register_to_the_offset() {
+        // -164 + 100 + 6, and a positive SNR changes nothing.
+        assert_eq!(received(20).0.rssi_dbm, -58);
+    }
+
+    #[test]
+    fn a_negative_snr_is_added_to_the_rssi() {
+        // Raw -20 is -5 dB: -164 + 100 + 6 - 5.
+        assert_eq!(received(0xEC).0.rssi_dbm, -63);
+    }
+
+    #[test]
+    fn the_snr_is_rounded_to_the_nearest_db() {
+        // 6 quarters is 1.5 dB, and rounds up; -6 is -1.5 dB, and rounds up
+        // to -1, as Semtech's driver does.
+        assert_eq!((snr_db(6), snr_db(0xFA)), (2, -1));
     }
 
     #[test]

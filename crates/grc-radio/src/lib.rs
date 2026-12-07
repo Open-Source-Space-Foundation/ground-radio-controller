@@ -62,6 +62,19 @@ pub struct LoraPhy {
     pub public_network: bool,
 }
 
+impl CodingRate {
+    /// The register code both chip families use: 1 for 4/5 up to 4 for 4/8.
+    #[must_use]
+    pub const fn code(self) -> u8 {
+        match self {
+            Self::Cr4_5 => 1,
+            Self::Cr4_6 => 2,
+            Self::Cr4_7 => 3,
+            Self::Cr4_8 => 4,
+        }
+    }
+}
+
 impl Bandwidth {
     /// The bandwidth in hertz.
     #[must_use]
@@ -124,13 +137,12 @@ pub trait Radio {
     /// except while waiting for the chip; the task wraps it in a timeout.
     async fn send(&mut self, payload: &[u8]) -> Result<(), Self::Error>;
 
-    /// The carrier the radio is set to now.
-    fn frequency_hz(&self) -> u32;
-
-    /// Retunes and keeps the PHY settings.
+    /// Retunes and keeps the PHY settings. After a failure the chip may be on
+    /// either carrier: the caller retunes again to a carrier it knows.
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Self::Error>;
 
-    /// Starts continuous reception.
+    /// Starts continuous reception. Pending events are cleared first, so one
+    /// the task could not handle does not wake it again at once.
     async fn start_rx(&mut self) -> Result<(), Self::Error>;
 
     /// Waits until the chip signals an event: a packet, or a CRC error.
@@ -139,4 +151,21 @@ pub trait Radio {
 
     /// Reads what `irq` signalled. `Ok(None)` when it was not a good packet.
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Self::Error>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_coding_rate_codes_run_from_1_to_4() {
+        let codes = [
+            CodingRate::Cr4_5,
+            CodingRate::Cr4_6,
+            CodingRate::Cr4_7,
+            CodingRate::Cr4_8,
+        ]
+        .map(CodingRate::code);
+        assert_eq!(codes, [1, 2, 3, 4]);
+    }
 }

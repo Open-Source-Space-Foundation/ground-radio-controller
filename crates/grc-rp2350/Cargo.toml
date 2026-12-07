@@ -10,7 +10,11 @@ publish.workspace = true
 
 [dependencies]
 cortex-m.workspace = true
+defmt.workspace = true
 embassy-rp.workspace = true
+grc-board.workspace = true
+grc-stick.workspace = true
+static_cell.workspace = true
 
 [lints]
 workspace = true

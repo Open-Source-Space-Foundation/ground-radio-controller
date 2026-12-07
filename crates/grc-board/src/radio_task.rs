@@ -8,7 +8,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use grc_fprime::{Event, LoRaMode, Telemetry};
 use grc_radio::Radio;
 use grc_stick::config::{
-    EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
+    BOOT_FREQUENCY_HZ, EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
 };
 use grc_stick::control::Report;
 use grc_stick::link::{build_packet, strip_header};
@@ -20,8 +20,27 @@ use grc_stick::throttle::Throttle;
 /// SF9, so only a chip that never signals TX done trips it.
 const TX_TIMEOUT: Duration = Duration::from_secs(4);
 
+/// Logs a failed driver call and says whether it worked, so no error is
+/// dropped without a trace. The task's reaction (a retry, a state change)
+/// stays with the caller.
+fn worked<T, E: core::fmt::Debug>(what: &str, result: Result<T, E>) -> bool {
+    match result {
+        Ok(_) => true,
+        Err(error) => {
+            defmt::warn!("radio {}: {}", what, defmt::Debug2Format(&error));
+            false
+        }
+    }
+}
+
 /// The radio's counters and the throttles on its events.
 struct Stats {
+    /// The carrier the operator was last told is set: the boot one, then each
+    /// `SET_FREQ` that was reported as done.
+    confirmed_hz: u32,
+    /// The chip may be on another carrier than `confirmed_hz` (a retune that
+    /// was undone, or failed part way).
+    carrier_dirty: bool,
     bytes_sent: u64,
     bytes_received: u64,
     send_failures: u32,
@@ -33,6 +52,8 @@ struct Stats {
 impl Stats {
     const fn new() -> Self {
         Self {
+            confirmed_hz: BOOT_FREQUENCY_HZ,
+            carrier_dirty: false,
             bytes_sent: 0,
             bytes_received: 0,
             send_failures: 0,
@@ -49,7 +70,7 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus) -> ! {
     let mut stats = Stats::new();
     let mut started = false;
     for attempt in 0..RADIO_INIT_ATTEMPTS {
-        if radio.init().await.is_ok() && radio.start_rx().await.is_ok() {
+        if worked("init", radio.init().await) && worked("start_rx", radio.start_rx().await) {
             started = true;
             break;
         }
@@ -91,7 +112,16 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus) -> ! {
                 seq,
                 hz,
                 deadline_ms,
-            }) => retune(&mut radio, &mut machine, bus, (seq, hz, deadline_ms)).await,
+            }) => {
+                retune(
+                    &mut radio,
+                    &mut machine,
+                    &mut stats,
+                    bus,
+                    (seq, hz, deadline_ms),
+                )
+                .await
+            }
             Either4::Third(()) => packet(&mut radio, &mut machine, &mut stats, bus).await,
             Either4::Fourth(()) => rearm(&mut radio, &mut machine, &mut stats, bus).await,
         }
@@ -116,11 +146,13 @@ async fn uplink<R: Radio>(
                 .pool
                 .lock(|pool| build_packet(pool.borrow().get(handle), &mut packet));
             let sent = match len.and_then(|len| packet.get(..len)) {
-                Some(bytes) => with_timeout(TX_TIMEOUT, radio.send(bytes))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .map(|()| bytes.len()),
+                Some(bytes) => match with_timeout(TX_TIMEOUT, radio.send(bytes)).await {
+                    Ok(result) => worked("send", result).then_some(bytes.len()),
+                    Err(_timed_out) => {
+                        defmt::warn!("radio send: timed out");
+                        None
+                    }
+                },
                 None => None,
             };
             bus.pool.lock(|pool| pool.borrow_mut().release(handle));
@@ -164,9 +196,17 @@ async fn uplink<R: Radio>(
     }
 }
 
+/// Tunes to `hz` and notes whether the chip is on the confirmed carrier.
+async fn tune<R: Radio>(radio: &mut R, stats: &mut Stats, hz: u32) -> bool {
+    let tuned = worked("set_frequency", radio.set_frequency(hz).await);
+    stats.carrier_dirty = !(tuned && hz == stats.confirmed_hz);
+    tuned
+}
+
 async fn retune<R: Radio>(
     radio: &mut R,
     machine: &mut Machine,
+    stats: &mut Stats,
     bus: &Bus,
     (seq, hz, deadline_ms): (u32, u32, u64),
 ) {
@@ -178,16 +218,21 @@ async fn retune<R: Radio>(
     }
     match machine.step(Input::SetFreq(hz), now_ms()) {
         Action::Retune(hz) => {
-            let previous = radio.frequency_hz();
-            let retuned = radio.set_frequency(hz).await.is_ok() && radio.start_rx().await.is_ok();
+            let retuned =
+                tune(radio, stats, hz).await && worked("start_rx", radio.start_rx().await);
             // One that failed, or that ended after the sender gave up and told
-            // the operator it failed, must leave the old carrier in place: the
-            // report is the truth.
+            // the operator it failed, must leave the confirmed carrier in
+            // place: the report is the truth.
             let kept = retuned && now_ms() < deadline_ms;
-            if !kept {
-                let restored =
-                    radio.set_frequency(previous).await.is_ok() && radio.start_rx().await.is_ok();
+            if kept {
+                stats.confirmed_hz = hz;
+                stats.carrier_dirty = false;
+            } else {
+                let confirmed = stats.confirmed_hz;
+                let restored = tune(radio, stats, confirmed).await
+                    && worked("start_rx", radio.start_rx().await);
                 if !restored {
+                    // The re-arm tunes again before it starts RX.
                     machine.step(Input::RetuneFailed, now_ms());
                 }
             }
@@ -202,7 +247,8 @@ async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
     let meta = match radio.read_packet(&mut buf).await {
         Ok(Some(meta)) => meta,
         Ok(None) => return,
-        Err(_) => {
+        Err(error) => {
+            defmt::warn!("radio read_packet: {}", defmt::Debug2Format(&error));
             // The chip may still hold its interrupt line high, so waiting on
             // it again would spin: leave the listening state, restart RX
             // after the delay (which clears the flags) and say so.
@@ -257,7 +303,10 @@ async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats
     if machine.step(Input::Tick, now_ms()) != Action::StartRx {
         return;
     }
-    let input = if radio.start_rx().await.is_ok() {
+    // A carrier left uncertain by a retune is put right before RX starts.
+    let confirmed = stats.confirmed_hz;
+    let ready = !stats.carrier_dirty || tune(radio, stats, confirmed).await;
+    let input = if ready && worked("start_rx", radio.start_rx().await) {
         Input::RxStarted
     } else {
         Input::RxStartFailed

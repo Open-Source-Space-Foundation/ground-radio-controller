@@ -14,18 +14,20 @@ Zephyr firmware is versioned by its commit hash and releases.
 
 - A `SET_FREQ` that finished after its deadline, or whose RX start failed,
   left the radio on the new carrier although the operator was told it failed;
-  the radio now puts the old carrier back. A driver records a new carrier
-  only once the chip is on it.
+  the radio now returns to the last carrier it reported as set, and a restore
+  that fails is retried before RX restarts.
 - A failed packet read was dropped silently and could leave the radio task
   spinning on a stuck interrupt line; it now reports `ConfigurationFailed` and
-  restarts RX.
+  restarts RX, and the SX126x driver clears pending events when RX starts.
+  Driver errors the task acted on are logged.
 - The bootloader drain stopped at the first telemetry report and could leave
   `EnteringBootloader` out of the last frame.
 - The SX1276 driver wrote 0x03 to `RegDetectOptimize` without programming the
   intermediate frequency; it now applies the errata 2.3 workaround (automatic
   IF off, `RegIfFreq` 0x4000). It also uses the right RSSI offset above
   525 MHz, treats 525 MHz as the low band, waits 20 s for TX done, and the v1
-  pulls DIO0 down.
+  pulls DIO0 down. Its RSSI and SNR now follow Semtech's driver (the 1/16
+  slope, the SNR rounded to the nearest dB), as Zephyr reports them.
 
 ### Added
 
@@ -38,8 +40,9 @@ Zephyr firmware is versioned by its commit hash and releases.
   subscriber). The v3 reports `BootloaderUnsupported` for a bootloader
   trigger, as the Zephyr v3 does. `nix build .#firmware-v3` (and
   `-v3-sf8`), and a `rust-v3` bench build.
-- `grc-rp2350`: the watchdog reset, BOOTSEL reboot, USB interrupt and
-  `memory.x` the three RP2350 board crates share.
+- `grc-rp2350`: the watchdog reset, BOOTSEL reboot, USB interrupt, chip
+  identity, image block, fault handlers, USB tasks and `memory.x` the three
+  RP2350 board crates share.
 - `grc-board-v5e` (the flight control board v5e as a ground station: the v2's
   SX126x driver on its own pins and a 10 ms TCXO start) and `grc-board-v1`
   (the v1 stick: an SX1276, with a new `grc_radio::sx127x` driver and the

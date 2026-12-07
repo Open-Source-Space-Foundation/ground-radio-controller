@@ -6,7 +6,7 @@
 //! between a send and the next receive; `irq` waits for DIO1 and nothing else,
 //! so the task can cancel it; and every wait on BUSY has a deadline.
 
-use crate::{Bandwidth, CodingRate, LoraPhy, Radio, RxMeta};
+use crate::{Bandwidth, LoraPhy, Radio, RxMeta};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
 use embedded_hal_async::delay::DelayNs;
@@ -84,16 +84,6 @@ const fn bandwidth_code(bandwidth: Bandwidth) -> u8 {
         Bandwidth::Khz125 => 4,
         Bandwidth::Khz250 => 5,
         Bandwidth::Khz500 => 6,
-    }
-}
-
-/// The chip's coding rate register code.
-const fn coding_rate_code(coding_rate: CodingRate) -> u8 {
-    match coding_rate {
-        CodingRate::Cr4_5 => 1,
-        CodingRate::Cr4_6 => 2,
-        CodingRate::Cr4_7 => 3,
-        CodingRate::Cr4_8 => 4,
     }
 }
 
@@ -238,14 +228,14 @@ where
     }
 
     /// Sets the modulation, the carrier, the power and the register fixes. It
-    /// runs at start-up and after a retune; a send or a receive then only
-    /// sets what changes per packet.
+    /// runs at start-up; a retune then only sets the carrier, and a send or a
+    /// receive only what changes per packet.
     async fn configure(&mut self) -> Result<(), Error> {
         let c = self.config;
         let (sf, bandwidth, coding_rate) = (
             c.phy.spreading_factor,
             bandwidth_code(c.phy.bandwidth),
-            coding_rate_code(c.phy.coding_rate),
+            c.phy.coding_rate.code(),
         );
         let ldro = u8::from(c.phy.low_data_rate_optimize());
         self.command(&[op::SET_MODULATION_PARAMS, sf, bandwidth, coding_rate, ldro])
@@ -412,18 +402,13 @@ where
         }
     }
 
-    fn frequency_hz(&self) -> u32 {
-        self.config.frequency_hz
-    }
-
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {
+        // The carrier a send or a receive after this one is for. If a step
+        // below fails the chip may or may not be on it: the caller retunes.
+        self.config.frequency_hz = hz;
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
         self.rf_switch(false, false)?;
-        self.set_carrier(hz).await?;
-        // Recorded only once the chip is on it, so a failed retune leaves the
-        // value the chip last held.
-        self.config.frequency_hz = hz;
-        Ok(())
+        self.set_carrier(hz).await
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {
@@ -431,6 +416,9 @@ where
         self.packet_params(255).await?;
         self.irq_params(IRQ_RX_DONE | IRQ_CRC_ERR | IRQ_TIMEOUT)
             .await?;
+        // A pending event from before (a packet that could not be read) would
+        // hold DIO1 high and wake the task again at once.
+        self.clear_irq(IRQ_ALL).await?;
         self.command(&[op::STOP_TIMER_ON_PREAMBLE, 1]).await?;
         self.command(&[op::SET_LORA_SYMB_TIMEOUT, 0]).await?;
         self.rf_switch(false, true)?;
@@ -492,6 +480,7 @@ where
 )] // tests may panic
 mod tests {
     use super::*;
+    use crate::CodingRate;
     use core::convert::Infallible;
     use embedded_hal::spi::{ErrorType, Operation};
     use futures_executor::block_on;
@@ -827,7 +816,7 @@ mod tests {
     #[test]
     fn low_data_rate_optimization_follows_the_symbol_time() {
         // (spreading factor, bandwidth, its register code, expected flag):
-        // symbol over 16.38 ms.
+        // symbol over 16 ms.
         for (sf, bw, code, ldro) in [
             (7, Bandwidth::Khz125, 4, 0),
             (11, Bandwidth::Khz125, 4, 1),
@@ -868,8 +857,7 @@ mod tests {
     }
 
     #[test]
-    fn the_link_phy_becomes_the_register_codes_the_v2_ran_with() {
+    fn the_link_bandwidth_becomes_the_register_code_the_v2_ran_with() {
         assert_eq!(bandwidth_code(Bandwidth::Khz125), 4);
-        assert_eq!(coding_rate_code(CodingRate::Cr4_5), 1);
     }
 }

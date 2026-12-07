@@ -9,19 +9,15 @@
 #![no_std]
 #![no_main]
 
-mod fault;
-mod tasks;
-
 use defmt::{info, unwrap};
 use defmt_rtt as _;
 use embassy_embedded_hal::shared_bus::asynch::spi::SpiDevice;
 use embassy_executor::Spawner;
-use embassy_rp::block::ImageDef;
 use embassy_rp::gpio::{Input, Level, Output, Pull};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, SPI1};
 use embassy_rp::spi::{Async, Config as SpiConfig, Spi};
 use embassy_rp::usb::Driver;
-use embassy_rp::{bind_interrupts, dma, otp};
+use embassy_rp::{bind_interrupts, dma};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::Delay;
@@ -30,17 +26,13 @@ use grc_board::bus::Bus;
 use grc_radio::hope_rf;
 use grc_radio::sx127x::{Pins, Sx127x};
 use grc_stick::config::BOOT_FREQUENCY_HZ;
-use grc_stick::serial::{ChipId, SerialBuf};
 use static_cell::StaticCell;
 
 bind_interrupts!(struct Irqs {
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
 });
 
-/// The boot ROM reads this block to accept the image.
-#[unsafe(link_section = ".start_block")]
-#[used]
-pub static IMAGE_DEF: ImageDef = ImageDef::secure_exe();
+grc_rp2350::board!();
 
 grc_board::version!();
 
@@ -60,7 +52,7 @@ async fn radio(sx: V1Radio) -> ! {
 
 #[embassy_executor::main]
 async fn main(spawner: Spawner) {
-    fault::set_stack_limit();
+    grc_board::fault::set_stack_limit();
     let p = embassy_rp::init(Default::default());
     #[cfg(feature = "tracing")]
     {
@@ -69,22 +61,18 @@ async fn main(spawner: Spawner) {
     }
     info!("version={}", VERSION_STR);
 
-    // The key and the serial string come from the chip id, read once.
-    let chip_id = ChipId::from_u64(unwrap!(otp::get_chipid().map_err(|_| "chip id unreadable")));
-    static SERIAL: StaticCell<SerialBuf> = StaticCell::new();
-    let serial = chip_id.serial(SERIAL.init([0; 32]));
-    info!("serial={}", serial);
+    let (chip_id, serial) = grc_rp2350::identity();
     let board = Board {
         chip_id,
         frequency_range_hz: hope_rf::FREQUENCY_RANGE_HZ,
-        bootloader: Some(tasks::reboot_into_bootsel),
+        bootloader: Some(grc_rp2350::reboot_into_bootsel),
     };
 
     // The USB ports come up before the radio starts, so the control port
     // answers (and BOOTSEL works) even when the radio does not.
-    tasks::start_usb(
+    start_usb(
         &spawner,
-        Driver::new(p.USB, tasks::Irqs),
+        Driver::new(p.USB, grc_rp2350::Irqs),
         serial,
         &TASK_BUS,
         board,
