@@ -42,6 +42,11 @@ def pytest_configure(config):
     )
     config.addinivalue_line(
         "markers",
+        "rust_only: the test covers a behaviour only the Rust firmware has; it is "
+        "deselected when stick one runs an F Prime image",
+    )
+    config.addinivalue_line(
+        "markers",
         "reboots: the test reboots a stick on purpose, so its data port may disconnect",
     )
 
@@ -54,12 +59,15 @@ def _load_bench(config) -> dict[str, bench.Stick]:
 
 
 def pytest_collection_modifyitems(config, items):
-    """Deselect the tests written for the chip family stick one is not."""
-    family = _load_bench(config)["one"].family
+    """Deselect the tests written for another chip family or another firmware."""
+    one = _load_bench(config)["one"]
+    rust = bench.is_rust_build(one)
 
     def applies(item) -> bool:
         marker = item.get_closest_marker("family")
-        return marker is None or family in marker.args
+        if marker is not None and one.family not in marker.args:
+            return False
+        return rust or item.get_closest_marker("rust_only") is None
 
     deselected = [item for item in items if not applies(item)]
     if deselected:

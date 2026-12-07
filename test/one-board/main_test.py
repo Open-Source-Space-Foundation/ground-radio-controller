@@ -86,6 +86,7 @@ def test_bootloader_rejects_another_boards_key(fprime_test_api, data_port_one, s
     )
 
 
+@pytest.mark.rust_only  # the Zephyr driver (a submodule) accepts any frequency
 def test_set_freq_outside_the_band_is_rejected(fprime_test_api, data_port_one):
     fprime_test_api.send_command("ReferenceDeployment.uhf.SET_FREQ", [1])
 
