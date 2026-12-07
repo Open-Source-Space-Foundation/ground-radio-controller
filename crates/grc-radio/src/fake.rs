@@ -10,6 +10,8 @@ const PACKET: usize = 256;
 /// What the fake was asked to do, in order.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Call {
+    /// `init`.
+    Init,
     /// `send` with a payload of this length.
     Send(usize),
     /// `set_frequency`.
@@ -74,6 +76,12 @@ impl FakeRadio {
         }
     }
 
+    /// How many injected packets `read_packet` has not handed out yet.
+    #[must_use]
+    pub const fn queued(&self) -> usize {
+        self.queued_count
+    }
+
     /// How many sends were made.
     #[must_use]
     pub const fn sent_count(&self) -> usize {
@@ -100,6 +108,11 @@ impl FakeRadio {
 
 impl Radio for FakeRadio {
     type Error = Failure;
+
+    async fn init(&mut self) -> Result<(), Failure> {
+        self.note(Call::Init);
+        Ok(())
+    }
 
     async fn send(&mut self, payload: &[u8]) -> Result<(), Failure> {
         self.note(Call::Send(payload.len()));
@@ -133,8 +146,11 @@ impl Radio for FakeRadio {
     }
 
     async fn irq(&mut self) {
-        // A host test never waits on the fake: it queues a packet first.
-        core::future::pending::<()>().await;
+        // The chip signals once a packet is queued, and never otherwise: a host
+        // test queues its packets first.
+        if self.queued_count == 0 {
+            core::future::pending::<()>().await;
+        }
     }
 
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Failure> {

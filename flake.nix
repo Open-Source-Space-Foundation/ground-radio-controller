@@ -162,14 +162,17 @@
             cargoExtraArgs = "--workspace --exclude grc-board --exclude grc-board-v2 --exclude grc-board-v3";
           };
           cargoArtifacts = craneLib.buildDepsOnly host;
+          # The sticks (crates/boards.toml): the crate, the probe-rs chip and
+          # the UF2 family of each.
+          boards = builtins.fromTOML (builtins.readFile ./crates/boards.toml);
           firmwareArgs =
             board:
             common
             // {
-              pname = "grc-${board}";
+              pname = board.crate;
               version = "0.0.0";
-              cargoExtraArgs = "-p grc-${board} --target thumbv8m.main-none-eabihf";
-              nativeBuildInputs = [ pkgs.flip-link ] ++ pkgs.lib.optional (board == "board-v2") pkgs.picotool;
+              cargoExtraArgs = "-p ${board.crate} --target thumbv8m.main-none-eabihf";
+              nativeBuildInputs = [ pkgs.flip-link ] ++ pkgs.lib.optional (board ? uf2_family) pkgs.picotool;
               doCheck = false;
               GRC_VERSION = self.rev or self.dirtyRev;
             };
@@ -180,7 +183,7 @@
           firmware =
             board: spreadingFactor:
             craneLib.buildPackage (
-              firmwareArgs "board-${board}"
+              firmwareArgs boards.${board}
               // {
                 GRC_SF = spreadingFactor;
                 # No dependency cache: crane's dummy sources drop memory.x, so
@@ -189,10 +192,10 @@
                 doInstallCargoArtifacts = false;
                 installPhaseCommand = ''
                   mkdir -p $out
-                  cp target/thumbv8m.main-none-eabihf/release/grc-board-${board} $out/grc-board-${board}.elf
-                  ${pkgs.lib.optionalString (
-                    board == "v2"
-                  ) "picotool uf2 convert $out/grc-board-v2.elf $out/grc-board-v2.uf2 --family rp2350-arm-s"}
+                  cp target/thumbv8m.main-none-eabihf/release/${boards.${board}.crate} $out/${boards.${board}.crate}.elf
+                  ${pkgs.lib.optionalString (boards.${board} ? uf2_family)
+                    "picotool uf2 convert $out/${boards.${board}.crate}.elf $out/${boards.${board}.crate}.uf2 --family ${boards.${board}.uf2_family}"
+                  }
                   cp crates/grc-fprime/dictionary.json $out/dictionary.json
                 '';
               }

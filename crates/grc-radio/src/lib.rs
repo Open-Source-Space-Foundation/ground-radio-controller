@@ -16,8 +16,50 @@
 #[cfg(test)]
 extern crate std;
 
+pub mod e22_400m30s;
 pub mod fake;
 pub mod sx126x;
+
+/// LoRa bandwidth.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Bandwidth {
+    /// 125 kHz.
+    Khz125,
+    /// 250 kHz.
+    Khz250,
+    /// 500 kHz.
+    Khz500,
+}
+
+/// LoRa coding rate.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CodingRate {
+    /// 4/5.
+    Cr4_5,
+    /// 4/6.
+    Cr4_6,
+    /// 4/7.
+    Cr4_7,
+    /// 4/8.
+    Cr4_8,
+}
+
+/// The LoRa settings of the link, in terms no chip owns. Both sticks must use
+/// the same ones, so each board takes them from one place and its radio module
+/// converts them to its chip's registers.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct LoraPhy {
+    /// Spreading factor, 5 to 12.
+    pub spreading_factor: u8,
+    /// Bandwidth.
+    pub bandwidth: Bandwidth,
+    /// Coding rate.
+    pub coding_rate: CodingRate,
+    /// Preamble length in symbols.
+    pub preamble: u16,
+    /// The public LoRaWAN sync word (`true`) or the private network's.
+    pub public_network: bool,
+}
 
 /// What the radio reported about a received packet.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -40,6 +82,9 @@ pub struct RxMeta {
 pub trait Radio {
     /// What a failed command reports.
     type Error: core::fmt::Debug;
+
+    /// Resets the chip and configures it for the PHY, ready for `start_rx`.
+    async fn init(&mut self) -> Result<(), Self::Error>;
 
     /// Sends one packet and waits until it is on the air. Not cancel-safe
     /// except while waiting for the chip; the task wraps it in a timeout.

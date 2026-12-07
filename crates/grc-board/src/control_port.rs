@@ -1,6 +1,7 @@
 //! The control port (`if00`): the GDS's commands in, TM frames out.
 
-use crate::bus::{BOOTSEL, RADIO_COMMAND, RADIO_REPLY, REPORTS, RadioCommand, now_ms, report};
+use crate::board::Board;
+use crate::bus::{Bus, RadioCommand, now_ms};
 use embassy_futures::select::{Either3, select3};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
@@ -19,19 +20,17 @@ fn scid_of(frame: &[u8]) -> Option<u16> {
     Some(u16::from_be_bytes([*a, *b]) & 0x03FF)
 }
 
-/// Reads GDS commands and runs them. `range_hz` is the `SET_FREQ` range of
-/// the board's radio module, and `bootloader_entry` whether it can reboot into
-/// its bootloader on command.
+/// Reads GDS commands and runs them. The board gives the key, the `SET_FREQ`
+/// range of its radio module, and whether it can reboot into its bootloader.
 pub async fn receive<D: Driver<'static>>(
     mut port: Receiver<'static, D>,
-    key: u32,
-    range_hz: (u32, u32),
-    bootloader_entry: bool,
+    bus: &Bus,
+    board: Board,
 ) -> ! {
     let mut detector = TcFrameDetector::new();
-    let control = Control::new(key, range_hz);
+    let control = Control::new(board.chip_id.key(), board.frequency_range_hz);
     let mut seq = 0u32;
-    let mut control = if bootloader_entry {
+    let mut control = if board.bootloader.is_some() {
         control
     } else {
         control.without_bootloader_entry()
@@ -47,13 +46,18 @@ pub async fn receive<D: Driver<'static>>(
             while !rest.is_empty() {
                 let taken = detector.feed(rest);
                 rest = rest.get(taken..).unwrap_or(&[]);
-                run_frames(&mut detector, &mut control, &mut seq).await;
+                run_frames(&mut detector, &mut control, &mut seq, bus).await;
             }
         }
     }
 }
 
-async fn run_frames(detector: &mut TcFrameDetector, control: &mut Control, seq: &mut u32) {
+async fn run_frames(
+    detector: &mut TcFrameDetector,
+    control: &mut Control,
+    seq: &mut u32,
+    bus: &Bus,
+) {
     loop {
         match detector.step() {
             Step::NeedMore => return,
@@ -72,7 +76,7 @@ async fn run_frames(detector: &mut TcFrameDetector, control: &mut Control, seq: 
                 };
                 detector.consume(len);
                 if let Some(decoded) = command {
-                    dispatch(control, seq, decoded).await;
+                    dispatch(control, seq, bus, decoded).await;
                 }
             }
         }
@@ -82,25 +86,26 @@ async fn run_frames(detector: &mut TcFrameDetector, control: &mut Control, seq: 
 async fn dispatch(
     control: &mut Control,
     seq: &mut u32,
+    bus: &Bus,
     decoded: Result<Command, grc_fprime::Rejection>,
 ) {
-    let effect = control.handle(decoded, now_ms(), &mut report);
+    let effect = control.handle(decoded, now_ms(), &mut |r| bus.report(r));
     match effect {
         Effect::None => {}
         Effect::SetFreq { freq_hz } => {
             *seq = seq.wrapping_add(1);
             let seq = *seq;
-            RADIO_REPLY.reset();
+            bus.radio_reply.reset();
             // The wait covers the send too: the radio may be busy with an
             // earlier command, and one deadline bounds the whole exchange.
             let retuned = with_timeout(Duration::from_millis(SET_FREQ_REPLY_MS), async {
-                RADIO_COMMAND
+                bus.radio_command
                     .send(RadioCommand::SetFrequency { seq, hz: freq_hz })
                     .await;
                 // Replies to earlier commands are skipped. Each one is
                 // consumed, so the loop ends by reply or by the deadline.
                 loop {
-                    let (reply_seq, ok) = RADIO_REPLY.wait().await;
+                    let (reply_seq, ok) = bus.radio_reply.wait().await;
                     if reply_seq == seq {
                         break ok;
                     }
@@ -108,9 +113,9 @@ async fn dispatch(
             })
             .await
             .unwrap_or(false);
-            control.set_freq_done(retuned, &mut report);
+            control.set_freq_done(retuned, &mut |r| bus.report(r));
         }
-        Effect::EnterBootsel => BOOTSEL.signal(()),
+        Effect::EnterBootsel => bus.bootsel.signal(()),
     }
 }
 
@@ -127,9 +132,13 @@ async fn write_frame<D: Driver<'static>>(
 }
 
 /// Packs reports into TM frames and writes them out. Also the one place that
-/// reboots into the chip's bootloader (`reboot`), after the frame carrying
-/// `EnteringBootloader` is out.
-pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, reboot: fn() -> !) -> ! {
+/// reboots into the chip's bootloader (`board.bootloader`), after the frame
+/// carrying `EnteringBootloader` is out.
+pub async fn transmit<D: Driver<'static>>(
+    mut port: Sender<'static, D>,
+    bus: &Bus,
+    board: Board,
+) -> ! {
     let mut downlink = Downlink::new();
     let boot = Instant::now();
     let now = || Instant::now().duration_since(boot).as_millis();
@@ -138,7 +147,13 @@ pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, reboot: 
         let deadline = downlink
             .deadline_ms()
             .map_or(Instant::MAX, |ms| boot + Duration::from_millis(ms));
-        match select3(REPORTS.receive(), Timer::at(deadline), BOOTSEL.wait()).await {
+        match select3(
+            bus.reports.receive(),
+            Timer::at(deadline),
+            bus.bootsel.wait(),
+        )
+        .await
+        {
             Either3::First(Report::Event(event)) => {
                 if downlink.record_event(&event, now()).is_err() {
                     if let Some(frame) = downlink.take_frame(now()) {
@@ -157,8 +172,13 @@ pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, reboot: 
                 }
             }
             Either3::Third(()) => {
+                // A board without a bootloader never raises this; if it did,
+                // the stick must not reboot on a request it cannot honour.
+                let Some(reboot) = board.bootloader else {
+                    continue;
+                };
                 // Drain what is queued so `EnteringBootloader` is in the frame.
-                while let Ok(Report::Event(event)) = REPORTS.try_receive() {
+                while let Ok(Report::Event(event)) = bus.reports.try_receive() {
                     // A frame this full is sent as it is: the reset must not wait.
                     let _full: Result<(), grc_stick::downlink::Full> =
                         downlink.record_event(&event, now());
@@ -175,5 +195,54 @@ pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, reboot: 
                 reboot();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use embassy_futures::join::join;
+    use embassy_futures::yield_now;
+    use futures_executor::block_on;
+    use grc_fprime::Event;
+
+    /// `defmt` needs a logger to link; the tests log nowhere.
+    #[defmt::global_logger]
+    struct NoLogger;
+
+    // SAFETY: it does nothing, so there is nothing to race on.
+    unsafe impl defmt::Logger for NoLogger {
+        fn acquire() {}
+        unsafe fn flush() {}
+        unsafe fn release() {}
+        unsafe fn write(_bytes: &[u8]) {}
+    }
+
+    #[test]
+    fn a_late_reply_to_an_earlier_set_freq_is_not_taken_for_the_new_one() {
+        let bus = Bus::new();
+        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut seq = 1;
+        let command = Ok(Command::SetFreq {
+            freq_hz: 437_000_000,
+        });
+        // The radio answers the earlier command (an old `seq`, success) before
+        // it answers this one (failure).
+        let radio = async {
+            let RadioCommand::SetFrequency { seq: this, .. } = bus.radio_command.receive().await;
+            bus.radio_reply.signal((this - 1, true));
+            yield_now().await;
+            bus.radio_reply.signal((this, false));
+        };
+        block_on(join(dispatch(&mut control, &mut seq, &bus, command), radio));
+        let mut failed = false;
+        while let Ok(report) = bus.reports.try_receive() {
+            failed |= matches!(report, Report::Event(Event::OpCodeError { .. }));
+            assert!(!matches!(
+                report,
+                Report::Event(Event::OpCodeCompleted { .. })
+            ));
+        }
+        assert!(failed);
     }
 }

@@ -5,8 +5,16 @@ Zephyr firmware is versioned by its commit hash and releases.
 
 ## Unreleased
 
+### Fixed
+
+- A `SET_FREQ` that timed out could have its late reply taken as the next
+  `SET_FREQ`'s answer; replies now carry the command's sequence number.
+
 ### Added
 
+- `grc-board` host tests against the fake radio, `ChipId`, `LoraPhy`, a
+  `Board` value, and `fault_handlers!`, `version!` and `board_tasks!` macros.
+  `crates/boards.toml` and `make rust-run BOARD=v2|v3`.
 - `grc-board-v3`, the v3 stick firmware (STM32U575, SX1262): the same tasks
   and portable crates as the v2, on `embassy-stm32`. `grc-board` holds what
   the two boards share (the tasks, the USB identity, the `tracing`

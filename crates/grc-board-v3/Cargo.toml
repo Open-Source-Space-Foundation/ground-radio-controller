@@ -21,7 +21,6 @@ embassy-stm32.workspace = true
 embassy-time.workspace = true
 embassy-sync.workspace = true
 embassy-embedded-hal.workspace = true
-embassy-usb.workspace = true
 static_cell.workspace = true
 tracing = { workspace = true, optional = true }
 grc-board.workspace = true
@@ -32,6 +31,10 @@ grc-radio.workspace = true
 default = ["tracing"]
 # The `tracing` subscriber over RTT; see `grc-board`.
 tracing = ["dep:tracing", "grc-board/tracing"]
+# Makes the stick overflow its stack a few seconds after boot, to check the
+# recovery on hardware.
+fault-test-overflow = ["grc-board/fault-test-overflow"]
+fault-test-panic = []
 
 # `link.x` comes from cortex-m-rt, so the crate is needed without being named.
 [package.metadata.cargo-machete]

@@ -725,6 +725,7 @@ dependencies = [
  "defmt 1.2.0",
  "document-features",
  "embassy-time-driver",
+ "embassy-time-queue-utils",
  "embedded-hal 0.2.7",
  "embedded-hal 1.0.0",
  "embedded-hal-async",
@@ -1018,11 +1019,13 @@ dependencies = [
 name = "grc-board"
 version = "0.0.0"
 dependencies = [
+ "critical-section",
  "defmt 1.2.0",
  "embassy-futures",
  "embassy-sync",
  "embassy-time",
  "embassy-usb",
+ "futures-executor",
  "grc-ccsds",
  "grc-fprime",
  "grc-radio",
@@ -1044,7 +1047,6 @@ dependencies = [
  "embassy-rp",
  "embassy-sync",
  "embassy-time",
- "embassy-usb",
  "grc-board",
  "grc-ccsds",
  "grc-fprime",
@@ -1067,7 +1069,6 @@ dependencies = [
  "embassy-stm32",
  "embassy-sync",
  "embassy-time",
- "embassy-usb",
  "grc-board",
  "grc-radio",
  "grc-stick",

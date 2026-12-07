@@ -49,7 +49,3 @@ pub const TM_FLUSH_MS: u64 = 10;
 
 /// Events of one kind raised before the next delivery clears them.
 pub const EVENT_THROTTLE: u8 = 2;
-
-/// The `SET_FREQ` range of the E22-400M30S module (both sticks): about 410 to
-/// 493 MHz. To confirm against the module's datasheet.
-pub const E22_400M30S_FREQUENCY_RANGE_HZ: (u32, u32) = (410_000_000, 493_000_000);

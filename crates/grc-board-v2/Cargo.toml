@@ -19,7 +19,6 @@ embassy-rp.workspace = true
 embassy-time.workspace = true
 embassy-sync.workspace = true
 embassy-embedded-hal.workspace = true
-embassy-usb.workspace = true
 static_cell.workspace = true
 tracing = { workspace = true, optional = true }
 grc-board.workspace = true
@@ -38,7 +37,7 @@ tracing = ["dep:tracing", "grc-board/tracing"]
 # Each one makes the stick fail on purpose a few seconds after boot, to check
 # the panic and stack overflow recovery on hardware.
 fault-test-panic = []
-fault-test-overflow = []
+fault-test-overflow = ["grc-board/fault-test-overflow"]
 
 # `link.x` comes from cortex-m-rt, so the crate is needed without being named.
 [package.metadata.cargo-machete]

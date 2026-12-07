@@ -28,10 +28,12 @@ use embassy_stm32::{bind_interrupts, exti, interrupt, uid, usb};
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
 use embassy_sync::mutex::Mutex;
 use embassy_time::Delay;
-use grc_radio::sx126x::{Config as RadioConfig, Pins, Sx126x};
-use grc_stick::bootloader::key_from_chip_id;
-use grc_stick::config::{BOOT_FREQUENCY_HZ, E22_400M30S_FREQUENCY_RANGE_HZ};
-use grc_stick::serial::{SerialBuf, low_u64, serial_from_bytes, stm32_chip_id};
+use grc_board::board::Board;
+use grc_board::bus::Bus;
+use grc_radio::e22_400m30s;
+use grc_radio::sx126x::{Pins, Sx126x};
+use grc_stick::config::BOOT_FREQUENCY_HZ;
+use grc_stick::serial::{ChipId, SerialBuf};
 use static_cell::StaticCell;
 
 bind_interrupts!(struct Irqs {
@@ -42,31 +44,13 @@ bind_interrupts!(struct Irqs {
     GPDMA1_CHANNEL1 => embassy_stm32::dma::InterruptHandler<peripherals::GPDMA1_CH1>;
 });
 
-/// The firmware version: the commit hash, from the build system (§10). The
-/// build fails without it.
-const VERSION_STR: &str = env!("GRC_VERSION");
+grc_board::version!();
 
-/// The same string in flash, so a probe attached after boot can read it.
-#[used]
-#[unsafe(link_section = ".rodata.grc_version")]
-static VERSION: [u8; VERSION_STR.len()] = {
-    let mut bytes = [0; VERSION_STR.len()];
-    let mut i = 0;
-    while i < bytes.len() {
-        bytes[i] = VERSION_STR.as_bytes()[i];
-        i += 1;
-    }
-    bytes
-};
+/// What the tasks share.
+static TASK_BUS: Bus = Bus::new();
 
 /// The radio SPI clock, as the Zephyr v3 runs it (#69).
 const SPI_HZ: u32 = 562_500;
-
-/// The spreading factor, from the build: `GRC_SF=7` or `8` (ADR 0007).
-const SPREADING_FACTOR: u8 = match option_env!("GRC_SF") {
-    Some(sf) if sf.len() == 1 && sf.as_bytes()[0] == b'8' => 8,
-    _ => 7,
-};
 
 type RadioSpi = SpiDevice<'static, NoopRawMutex, Spi<'static, Async, Master>, Output<'static>>;
 type V3Radio = Sx126x<
@@ -81,7 +65,7 @@ type V3Radio = Sx126x<
 
 #[embassy_executor::task]
 async fn radio(sx: V3Radio) -> ! {
-    grc_board::radio_task::run(sx, async |radio: &mut V3Radio| radio.init().await.is_ok()).await
+    grc_board::radio_task::run(sx, &TASK_BUS).await
 }
 
 /// The clocks as the Zephyr v3 sets them: a 16 MHz crystal, PLL1 at 288 MHz,
@@ -118,10 +102,16 @@ async fn main(spawner: Spawner) {
     info!("version={}", VERSION_STR);
 
     // The key and the serial string come from the chip id, read once.
-    let chip_id = stm32_chip_id(&uid::uid());
+    let chip_id = ChipId::from_stm32_uid(&uid::uid());
     static SERIAL: StaticCell<SerialBuf> = StaticCell::new();
-    let serial = serial_from_bytes(&chip_id, SERIAL.init([0; 32]));
+    let serial = chip_id.serial(SERIAL.init([0; 32]));
     info!("serial={}", serial);
+    // The v3 has no remote way into its bootloader.
+    let board = Board {
+        chip_id,
+        frequency_range_hz: e22_400m30s::FREQUENCY_RANGE_HZ,
+        bootloader: None,
+    };
 
     // The USB ports come up before the radio starts, so the control port
     // answers even when the radio does not.
@@ -141,13 +131,13 @@ async fn main(spawner: Spawner) {
     let (data_tx, data_rx) = data.split();
     spawner.spawn(unwrap!(tasks::usb(device)));
     spawner.spawn(unwrap!(tasks::control_receive(
-        control_rx,
-        key_from_chip_id(low_u64(&chip_id)),
-        E22_400M30S_FREQUENCY_RANGE_HZ
+        control_rx, &TASK_BUS, board
     )));
-    spawner.spawn(unwrap!(tasks::control_transmit(control_tx)));
-    spawner.spawn(unwrap!(tasks::data_receive(data_rx)));
-    spawner.spawn(unwrap!(tasks::data_transmit(data_tx)));
+    spawner.spawn(unwrap!(tasks::control_transmit(
+        control_tx, &TASK_BUS, board
+    )));
+    spawner.spawn(unwrap!(tasks::data_receive(data_rx, &TASK_BUS)));
+    spawner.spawn(unwrap!(tasks::data_transmit(data_tx, &TASK_BUS)));
 
     // The radio module's supply is held high for the life of the stick.
     static RF_POWER: StaticCell<Output<'static>> = StaticCell::new();
@@ -175,20 +165,20 @@ async fn main(spawner: Spawner) {
         tx_enable: Output::new(p.PA2, Level::Low, Speed::Low),
         rx_enable: Output::new(p.PA3, Level::Low, Speed::Low),
     };
-    let config = RadioConfig {
-        tcxo: Some((2, 4)), // DIO3 supplies 1.8 V, 4 ms to start
-        dcdc: true,
-        rx_boosted: true,
-        tx_power_dbm: 22,
-        spreading_factor: SPREADING_FACTOR,
-        bandwidth: 4,   // 125 kHz
-        coding_rate: 1, // 4/5
-        preamble: 8,
-        sync_word: 0x1424, // private network
-        frequency_hz: BOOT_FREQUENCY_HZ,
-    };
+    let config = e22_400m30s::config(grc_board::board::PHY, BOOT_FREQUENCY_HZ);
     spawner.spawn(unwrap!(radio(Sx126x::new(device, pins, Delay, config))));
 
+    #[cfg(feature = "fault-test-panic")]
+    {
+        embassy_time::Timer::after_secs(8).await;
+        panic!("forced panic");
+    }
+    #[cfg(feature = "fault-test-overflow")]
+    {
+        embassy_time::Timer::after_secs(8).await;
+        core::hint::black_box(grc_board::fault::overflow_stack(0));
+    }
+    #[allow(unreachable_code)]
     loop {
         embassy_time::Timer::after_secs(1).await;
     }

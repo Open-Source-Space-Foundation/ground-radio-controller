@@ -21,10 +21,19 @@ grc-fprime.workspace = true
 grc-stick.workspace = true
 grc-radio.workspace = true
 
+[dev-dependencies]
+critical-section = { version = "1", features = ["std"] }
+embassy-time = { workspace = true, features = ["mock-driver", "generic-queue-8"] }
+futures-executor.workspace = true
+
 [features]
-default = ["tracing"]
+# The boards turn `tracing` on; it installs a global allocator, which a host
+# test must not get.
+default = []
 # The `tracing` subscriber over RTT (architecture section 12).
 tracing = ["dep:tracing-core"]
+# `fault::overflow_stack`, for the boards' `fault-test-overflow` features.
+fault-test-overflow = []
 
 [lints]
 workspace = true

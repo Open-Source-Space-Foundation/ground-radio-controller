@@ -40,39 +40,60 @@ pub enum RadioCommand {
     },
 }
 
-/// Uplink frames, as handles into [`POOL`], waiting for the radio.
-pub static UPLINK: Channel<Raw, Handle, UPLINK_QUEUE_DEPTH> = Channel::new();
+/// Everything the tasks share. A board declares one `static BUS: Bus =
+/// Bus::new()` and gives each task a reference, so a host test can build its
+/// own and run the tasks against a fake radio.
+pub struct Bus {
+    /// Uplink frames, as handles into [`Self::pool`], waiting for the radio.
+    pub uplink: Channel<Raw, Handle, UPLINK_QUEUE_DEPTH>,
+    /// Frame buffers for the uplink: 16 queued and one in flight.
+    pub pool: Mutex<Raw, RefCell<FramePool>>,
+    /// Events and telemetry for the control port.
+    pub reports: Channel<Raw, Report, REPORTS_DEPTH>,
+    /// Received packets for the data port.
+    pub downlink: Channel<Raw, Packet, DOWNLINK_DEPTH>,
+    /// Raised by the data port after it wrote a downlink packet to the host.
+    pub delivered: Signal<Raw, ()>,
+    /// `SET_FREQ` from the control task to the radio task.
+    pub radio_command: Channel<Raw, RadioCommand, 1>,
+    /// The radio task's answer to a `SET_FREQ`: the command's `seq` and
+    /// whether it retuned.
+    pub radio_reply: Signal<Raw, (u32, bool)>,
+    /// Raised to reboot into the bootloader once the last TM frame is out.
+    pub bootsel: Signal<Raw, ()>,
+}
 
-/// Frame buffers for the uplink: 16 queued and one in flight.
-pub static POOL: Mutex<Raw, RefCell<FramePool>> = Mutex::new(RefCell::new(FramePool::new()));
+impl Bus {
+    /// An empty bus.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            uplink: Channel::new(),
+            pool: Mutex::new(RefCell::new(FramePool::new())),
+            reports: Channel::new(),
+            downlink: Channel::new(),
+            delivered: Signal::new(),
+            radio_command: Channel::new(),
+            radio_reply: Signal::new(),
+            bootsel: Signal::new(),
+        }
+    }
 
-/// Events and telemetry for the control port.
-pub static REPORTS: Channel<Raw, Report, REPORTS_DEPTH> = Channel::new();
+    /// Sends a report if the channel has room, and drops it if not.
+    pub fn report(&self, report: Report) {
+        // A full channel drops the report: the host is not reading the
+        // control port, and nothing may wait for it.
+        let _dropped = self.reports.try_send(report);
+    }
+}
 
-/// Received packets for the data port.
-pub static DOWNLINK: Channel<Raw, Packet, DOWNLINK_DEPTH> = Channel::new();
-
-/// Raised by the data port after it wrote a downlink packet to the host.
-pub static DELIVERED: Signal<Raw, ()> = Signal::new();
-
-/// `SET_FREQ` from the control task to the radio task.
-pub static RADIO_COMMAND: Channel<Raw, RadioCommand, 1> = Channel::new();
-
-/// The radio task's answer to a `SET_FREQ`: the command's `seq` and whether it
-/// retuned.
-pub static RADIO_REPLY: Signal<Raw, (u32, bool)> = Signal::new();
-
-/// Raised to reboot into BOOTSEL once the last TM frame is out.
-pub static BOOTSEL: Signal<Raw, ()> = Signal::new();
+impl Default for Bus {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 /// Milliseconds since boot, the time every state machine runs on.
 pub fn now_ms() -> u64 {
     embassy_time::Instant::now().as_millis()
-}
-
-/// Sends a report if the channel has room, and drops it if not.
-pub fn report(report: Report) {
-    // A full channel drops the report: the host is not reading the control
-    // port, and nothing may wait for it.
-    let _dropped = REPORTS.try_send(report);
 }

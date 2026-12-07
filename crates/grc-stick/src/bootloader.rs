@@ -45,13 +45,6 @@ pub struct Bootloader {
     armed_at_ms: Option<u64>,
 }
 
-/// The key for a chip id: its last 4 bytes, big-endian, which is the last 8
-/// hex digits of the USB serial number.
-#[must_use]
-pub fn key_from_chip_id(chip_id: u64) -> u32 {
-    u32::try_from(chip_id & 0xFFFF_FFFF).unwrap_or(0)
-}
-
 impl Bootloader {
     /// A disarmed bootloader that accepts `expected_key`. A key of 0 is never
     /// accepted: it is what a chip id that could not be read gives, so the
@@ -154,11 +147,6 @@ mod tests {
     use super::*;
 
     const KEY: u32 = 0x695E_88EE;
-
-    #[test]
-    fn the_key_is_the_last_four_bytes_of_the_chip_id() {
-        assert_eq!(key_from_chip_id(0x2978_79DC_695E_88EE), KEY);
-    }
 
     #[test]
     fn arm_then_trigger_with_the_right_key_enters() {

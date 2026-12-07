@@ -275,6 +275,26 @@ order Zephyr prints it (so the host finds the stick under the same serial), a
 `BootloaderUnsupported` event and a `Control` option for a board with no
 remote bootloader entry, and separate cargo runs per chip.
 
+After the port the board layer was restructured so a third board (the v5e)
+copies about 100 lines, not 300:
+
+- A `Board` value (chip id, `SET_FREQ` range, optional bootloader entry)
+  replaces the `bootloader_entry` flag that had to agree with a reboot
+  function pointer. A board without a bootloader cannot be asked to reboot.
+- `ChipId` in `grc-stick` owns the serial and the key for every chip.
+- The link's LoRa settings are one chip-neutral `LoraPhy` in `grc-board`; the
+  E22-400M30S module converts it to SX126x registers. `Radio::init` replaces
+  the init closure.
+- The fault handlers, the version block and the task wrappers are shared
+  (`fault_handlers!`, `version!`, `board_tasks!`).
+- The channels are fields of a `Bus` the tasks take, so `grc-board` has host
+  tests: the radio task against the fake radio (retune reply, downlink, the
+  event throttle and its clear on delivery) and the `SET_FREQ` hand-off.
+- A bug the old global reply signal allowed: a `SET_FREQ` that timed out left
+  its command queued, and its late reply could be taken as the next
+  command's. Replies now carry the command's sequence number
+  (`a_late_reply_to_an_earlier_set_freq_is_not_taken_for_the_new_one`).
+
 Size of the v3 image at SF8, `tracing` on: 79 KB code, 16 KB read-only data,
 13 KB RAM (`.bss`), of 2 MB flash and 768 KB RAM.
 

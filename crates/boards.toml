@@ -1,0 +1,17 @@
+# What the build tooling needs to know about each stick, in one place: the flake
+# builds from it, `test/bench.py` finds the images by it and `make rust-run`
+# flashes with it. The firmware itself takes none of this: a board crate owns
+# its pins and clocks.
+
+[v2]
+crate = "grc-board-v2"
+# The probe-rs target of the chip (RP2350).
+chip = "RP235x"
+# The picotool family, for the UF2 the boot ROM loads. A board without one has
+# no UF2 image.
+uf2_family = "rp2350-arm-s"
+
+[v3]
+crate = "grc-board-v3"
+# The STM32U575VI: probe-rs cannot detect it.
+chip = "STM32U575VI"

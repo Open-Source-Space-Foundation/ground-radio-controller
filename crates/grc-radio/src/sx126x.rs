@@ -157,7 +157,7 @@ where
     RXEN: OutputPin,
     DELAY: DelayNs,
 {
-    /// Wraps the pins. Nothing is sent until [`Self::init`].
+    /// Wraps the pins. Nothing is sent until [`Radio::init`].
     pub fn new(
         spi: SPI,
         pins: Pins<RESET, BUSY, DIO1, TXEN, RXEN>,
@@ -184,12 +184,13 @@ where
     }
 
     /// Resets the chip and configures it for the PHY, left in `STDBY_XOSC`.
+    /// [`Radio::init`] calls it.
     ///
     /// # Errors
     ///
     /// [`Error::Busy`] if the chip does not answer, [`Error::Spi`] or
     /// [`Error::Pin`] on a bus fault.
-    pub async fn init(&mut self) -> Result<(), Error> {
+    async fn reset_and_configure(&mut self) -> Result<(), Error> {
         self.rf_switch(false, false)?;
         self.delay.delay_ms(10).await;
         self.reset.set_low().map_err(|_| Error::Pin)?;
@@ -378,6 +379,10 @@ where
     DELAY: DelayNs,
 {
     type Error = Error;
+
+    async fn init(&mut self) -> Result<(), Error> {
+        self.reset_and_configure().await
+    }
 
     async fn send(&mut self, payload: &[u8]) -> Result<(), Error> {
         let length = u8::try_from(payload.len()).map_err(|_| Error::Spi)?;

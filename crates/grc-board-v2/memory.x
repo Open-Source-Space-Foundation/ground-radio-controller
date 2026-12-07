@@ -5,6 +5,11 @@ MEMORY {
     SRAM9 : ORIGIN = 0x20081000, LENGTH = 4K
 }
 
+/* The lowest address the stack may reach: the true start of RAM. flip-link
+   moves ORIGIN(RAM) above the stack, so this is a literal, kept equal to the
+   ORIGIN above. */
+PROVIDE(__grc_ram_start = 0x20000000);
+
 SECTIONS {
     .start_block : ALIGN(4)
     {

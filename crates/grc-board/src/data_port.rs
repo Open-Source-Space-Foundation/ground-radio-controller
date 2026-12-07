@@ -1,7 +1,7 @@
 //! The data port (`if02`): TC frames from the host go to the radio, and what
 //! the radio receives goes back.
 
-use crate::bus::{DELIVERED, DOWNLINK, POOL, UPLINK, report};
+use crate::bus::Bus;
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
 use grc_ccsds::{Step, TcFrameDetector};
@@ -15,7 +15,7 @@ const PACKET: usize = 64;
 /// The frame pool holds 17 frames. A frame that finds none is dropped and
 /// raises `NoBufferAvailable`, as today's firmware does
 /// (`test_link_recovers_after_frame_buffer_exhaustion` expects the drop).
-pub async fn receive<D: Driver<'static>>(mut port: Receiver<'static, D>) -> ! {
+pub async fn receive<D: Driver<'static>>(mut port: Receiver<'static, D>, bus: &Bus) -> ! {
     let mut detector = TcFrameDetector::new();
     let mut chunk = [0_u8; PACKET];
     loop {
@@ -25,30 +25,32 @@ pub async fn receive<D: Driver<'static>>(mut port: Receiver<'static, D>) -> ! {
             while !rest.is_empty() {
                 let taken = detector.feed(rest);
                 rest = rest.get(taken..).unwrap_or(&[]);
-                drain(&mut detector).await;
+                drain(&mut detector, bus).await;
             }
         }
     }
 }
 
-async fn drain(detector: &mut TcFrameDetector) {
+async fn drain(detector: &mut TcFrameDetector, bus: &Bus) {
     loop {
         match detector.step() {
             Step::NeedMore => return,
-            Step::Oversize(size) => report(Report::Event(Event::FrameDetectionSizeError {
+            Step::Oversize(size) => bus.report(Report::Event(Event::FrameDetectionSizeError {
                 size: size as u64,
             })),
             Step::Frame(len) => {
-                let stored = POOL.lock(|pool| pool.borrow_mut().store(detector.frame(len)));
+                let stored = bus
+                    .pool
+                    .lock(|pool| pool.borrow_mut().store(detector.frame(len)));
                 match stored {
                     Some(handle) => {
                         detector.consume(len);
                         // The pool has 17 buffers and the channel holds 16, so this has room.
-                        UPLINK.send(handle).await;
+                        bus.uplink.send(handle).await;
                     }
                     None => {
                         detector.consume(len);
-                        report(Report::Event(Event::NoBufferAvailable));
+                        bus.report(Report::Event(Event::NoBufferAvailable));
                     }
                 }
             }
@@ -57,10 +59,10 @@ async fn drain(detector: &mut TcFrameDetector) {
 }
 
 /// Writes received packets to the host.
-pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>) -> ! {
+pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, bus: &Bus) -> ! {
     port.wait_connection().await;
     loop {
-        let packet = DOWNLINK.receive().await;
+        let packet = bus.downlink.receive().await;
         let bytes = packet.bytes.get(..packet.len).unwrap_or(&[]);
         let mut written = true;
         for chunk in bytes.chunks(PACKET) {
@@ -70,7 +72,7 @@ pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>) -> ! {
             }
         }
         if written {
-            DELIVERED.signal(());
+            bus.delivered.signal(());
         }
     }
 }

@@ -7,10 +7,16 @@
 //! that call the generic functions here with its own driver type.
 #![no_std]
 
+pub mod board;
+#[doc(hidden)]
+pub use embassy_usb;
 pub mod bus;
 pub mod control_port;
 pub mod data_port;
+pub mod fault;
 pub mod radio_task;
+pub mod tasks;
 #[cfg(feature = "tracing")]
 pub mod trace;
 pub mod usb;
+pub mod version;

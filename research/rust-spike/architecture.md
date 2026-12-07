@@ -33,20 +33,28 @@ grc-ccsds     no_std, no alloc. CRC-16/CCITT, TC frame detection and parsing,
 grc-fprime    no_std. F Prime packet encode and decode (command, event,
               telemetry) and the generated dictionary IDs.
 grc-stick     no_std. The stick's behavior: relay policy, command dispatch,
-              bootloader state machine, configuration constants.
-grc-radio     The Radio trait, the SX126x adapter (lora-phy or a thin driver)
-              and a host fake.
+              bootloader state machine, the chip id and what comes of it
+              (serial, bootloader key), configuration constants.
+grc-radio     The Radio trait (with `init`), the link's chip-neutral LoRa
+              settings, the SX126x adapter (a thin driver), the E22-400M30S
+              module (its band and its SX126x settings) and a host fake.
 grc-board     What the boards share: the control, data and radio tasks as
-              generic functions, the channels between them, the USB
-              identity, the tracing-to-RTT subscriber.
-grc-board-v2  The v2 binary (RP2350): pins, USB driver, task wrappers, reset
-              paths, panic handler.
+              generic functions over an explicit `Bus`, the `Board` value a
+              board hands them (chip id, frequency range, optional
+              bootloader entry), the fault handlers, the USB identity, the
+              tracing-to-RTT subscriber, and macros for the version and the
+              task wrappers. Its tests run on the host against the fake
+              radio.
+grc-board-v2  The v2 binary (RP2350): clocks, pin map, USB driver, reset and
+              BOOTSEL.
 grc-board-v3  The v3 binary (STM32U575): the same for the v3.
 ```
 
 Each crate depends only on the ones listed before it, except the board
 crates, which depend on all of them. Embassy tasks cannot be generic, so each
-board spawns thin wrappers that fix its USB driver type.
+board spawns thin wrappers that fix its USB driver type (`board_tasks!`).
+`crates/boards.toml` holds what the build tooling needs per board (crate,
+probe-rs chip, UF2 family).
 
 ## 3. Interfaces
 

@@ -4,3 +4,8 @@ MEMORY {
     FLASH : ORIGIN = 0x08000000, LENGTH = 2048K
     RAM   : ORIGIN = 0x20000000, LENGTH = 768K
 }
+
+/* The lowest address the stack may reach: the true start of RAM. flip-link
+   moves ORIGIN(RAM) above the stack, so this is a literal, kept equal to the
+   ORIGIN above. */
+PROVIDE(__grc_ram_start = 0x20000000);
