@@ -51,6 +51,7 @@ LINUX_PORT = (
     "/dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_{serial}-if0{interface}"
 )
 CONTROL_INTERFACE, DATA_INTERFACE = 0, 2
+CONTROL_BAUD = 115200  # the control port is a CDC ACM port, so this only has to match
 ENUMERATE_S = 15.0
 GDS_START_S = 30.0
 PROBE_RS_S = 180.0
@@ -767,9 +768,14 @@ def gds(
     process = subprocess.Popen(
         [
             "fprime-gds",
+            "--communication-selection", "uart",
             "--uart-device", control_port,
+            "--uart-baud", str(CONTROL_BAUD),
             "--uart-skip-port-check",
+            "--no-app",
             "--dictionary", str(_existing(dictionary_path)),
+            # Without it the GDS looks for an F Prime project (a settings.ini).
+            "--deployment", str(dictionary_path.parent),
             *transport,
             *options,
         ],
@@ -876,6 +882,7 @@ def _run_tests_once(
             f"--bench={bench_path}",
             *([f"--near={near}"] if near is not None else []),
             f"--dictionary={dictionary(one)}",
+            f"--deployment={dictionary(one).parent}",
             *transport,
             *pytest_args,
         ]
