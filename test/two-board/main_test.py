@@ -2,7 +2,6 @@
 
 import time
 
-import pytest
 from common import (
     MAX_FRAME_AIRTIME_S,
     UPLINK_FRAME_BUFFERS,
@@ -184,7 +183,6 @@ def test_link_survives_valid_freq_change(fprime_test_api, data_port_one, data_po
         )
 
 
-@pytest.mark.rust_only  # the Zephyr firmware has no SET_SPREADING_FACTOR
 def test_link_breaks_after_mismatched_spreading_factor(
     fprime_test_api, data_port_one, data_port_two
 ):

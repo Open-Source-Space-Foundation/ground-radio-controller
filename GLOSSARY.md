@@ -58,8 +58,8 @@ within the arm window.
 _Avoid_: Reboot command
 
 **Spike**:
-The throwaway proof (#74) that the stick firmware can be Rust on Embassy
-instead of F Prime on Zephyr.
+The proof (#74) that the stick firmware can be Rust on Embassy; it replaced
+the F Prime firmware on Zephyr.
 _Avoid_: Migration, port (until a go decision)
 
 **Bench**:

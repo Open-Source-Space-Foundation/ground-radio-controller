@@ -62,7 +62,7 @@ host.
 print or laser cut) and the wiring between the boards.
 
 `bench.toml` (from `bench.example.toml`) describes the bench. Each stick has a
-role, its USB serial, its chip family, its CI build name, its Zephyr board,
+role, its USB serial, its chip family, its build (the board it runs),
 and optionally a probe. `test/bench.py` is the one place that turns this into
 ports, images, flashing and resets; the Makefile, CI and conftest all call it.
 
@@ -128,7 +128,7 @@ per board. Each run:
    as soon as the bench is whole, then resets once a stick it finds in
    BOOTSEL; it recovers again before each suite after the first, and before
    a test whose stick reset fails;
-2. flashes the board under test with the Rust firmware the `firmware` job built
+2. flashes the board under test with the Rust firmware the `build` job built
    from this commit;
 3. flashes its peer, the other stick, with the Rust firmware of the latest
    release (`scripts/fetch-release-image.sh`), so a failure points at the

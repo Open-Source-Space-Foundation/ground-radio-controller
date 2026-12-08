@@ -1,14 +1,4 @@
-# fprime items
 logs/
-cmake-build-*
-build-artifacts/
-build-fprime-*
-*-template
-*.template.cpp
-*.template.hpp
-
-# Zephyr workspace
-lib/zephyr-workspace/*
 
 # Misc
 /bin/
@@ -18,7 +8,6 @@ lib/zephyr-workspace/*
 /.vscode/
 .DS_Store
 *.gcov
-build
 /bench.toml
 /ansible/inventory.yml
 /hil-images/

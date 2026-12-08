@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Builds the Rust firmware of every stick with Nix and copies it into a
-directory under the names a release carries: `<name>-rust.elf`, `<name>-rust.uf2`
+"""Builds the Rust firmware of every stick, or of the boards named, with Nix
+and copies it into a directory under the names a release carries: `<name>-rust.elf`, `<name>-rust.uf2`
 (RP2350 boards) and one `dictionary.json`. CI builds it once, and the bench, the
 reproducibility check and the release all use these files.
 
-    scripts/stage-rust-firmware.py <directory>
+    scripts/stage-rust-firmware.py <directory> [board ...]
 """
 
 import shutil
@@ -42,11 +42,17 @@ def stage(boards: dict[str, dict], target: Path) -> None:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 1:
-        print(f"usage: {sys.argv[0]} <directory>", file=sys.stderr)
+    if not argv:
+        print(f"usage: {sys.argv[0]} <directory> [board ...]", file=sys.stderr)
         return 2
     with (ROOT / "crates" / "boards.toml").open("rb") as file:
-        stage(tomllib.load(file), Path(argv[0]))
+        boards = tomllib.load(file)
+    wanted = argv[1:] or list(boards)
+    unknown = [board for board in wanted if board not in boards]
+    if unknown:
+        print(f"no such board {unknown}; boards are {list(boards)}", file=sys.stderr)
+        return 2
+    stage({board: boards[board] for board in wanted}, Path(argv[0]))
     return 0
 
 

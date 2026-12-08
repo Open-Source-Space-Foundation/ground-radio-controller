@@ -2,7 +2,7 @@
 # Reflash a running RP2350 GRC with no button presses, on Linux or macOS.
 #
 #   scripts/remote-flash.sh --serial 291E95CA969699F2 --gds http://127.0.0.1:5051 \
-#       --uf2 build-artifacts/zephyr.uf2
+#       --uf2 proves_radio_stick_v2-rust.uf2
 #
 # 1. Refuses if anything holds the stick's data port open (a pass may be on).
 # 2. Sends ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER then TRIGGER_BOOTLOADER through the

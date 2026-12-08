@@ -9,10 +9,10 @@
 #   usb_serial  serial number the stick enumerates with (picotool info, or
 #               the iSerial of the "F Prime Ground Radio Controller" device)
 #   family      rp2350 or stm32; picks the tests that apply to the stick
-#   build       CI build name; the image is hil-images/build-artifacts-<build>/
-#               (a name starting with rust-, such as rust-v2, is the Rust port:
-#               `make images` builds it with `nix build .#firmware-v2`)
-#   board       Zephyr BOARD, used by `make images` to build that image
+#   build       the board's release name (`release_name` in
+#               crates/boards.toml, such as proves_radio_stick_v2); the image
+#               is hil-images/<build>/. `make images` builds it with
+#               `nix build .#firmware-v2`.
 #   probe       probe-rs selector VID:PID:SERIAL (`probe-rs list`). Leave it
 #               out for an RP2350 stick without a probe: it is flashed over USB
 #               through BOOTSEL and is not reset between tests.
@@ -23,7 +23,6 @@
 usb_serial = "2037345748455006003B0027"
 family = "stm32"
 build = "proves_radio_stick_v3"
-board = "proves_radio_stick_v3"
 probe = "2e8a:000c:E664A836A33A8037"
 chip = "STM32U575VI"
 
@@ -31,4 +30,3 @@ chip = "STM32U575VI"
 usb_serial = "297879DC695E88EE"
 family = "rp2350"
 build = "proves_radio_stick_v2"
-board = "proves_radio_stick_v2/rp2350a/m33"

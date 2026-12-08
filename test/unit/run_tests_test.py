@@ -17,7 +17,6 @@ STICK = bench.Stick(
     usb_serial="0",
     family="stm32",
     build="stub",
-    board="stub",
     probe=None,
     chip=None,
 )

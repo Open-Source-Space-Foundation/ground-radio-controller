@@ -1,7 +1,7 @@
 # Contributing to the Rust workspace
 
-This covers `crates/`. For the F Prime and Zephyr firmware see `AGENTS.md` and
-`test/README.md`. The design is in `research/rust-spike/`.
+This covers `crates/`, the firmware. For the hardware tests see `AGENTS.md`
+and `test/README.md`. The design is in `research/rust-spike/`.
 
 ## Setup
 

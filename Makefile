@@ -88,15 +88,6 @@ rust-repro: ## Check that a second Nix build of each stick's firmware is identic
 		nix build ".#firmware-$$kind" --no-link && nix build ".#firmware-$$kind" --rebuild --no-link || exit 1; \
 	done
 
-# Tooling lives in the flake: `nix run .#setup`, `.#generate`, `.#build`, `.#flash`.
-.PHONY: build
-build:
-	nix run .#build
-
-.PHONY: menuconfig
-menuconfig:
-	fprime-util build --target menuconfig
-
 ##@ Hardware-in-the-loop (bench described by $(BENCH); see test/README.md)
 
 # The bench file. CI runners set BENCH in their environment.

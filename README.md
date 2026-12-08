@@ -47,8 +47,16 @@ flag, so every byte you read is silently send back out as output too!
 ### Commanding
 
 Commands are sent via the control port with the F Prime GDS app in the usual
-way. There is only *one* important command: `SET_FREQ`, which sets the center
-frequency of the broadcast.
+way. The GDS needs the dictionary `crates/grc-fprime/dictionary.json` (a
+release carries it too). Two commands matter:
+
+- `SET_FREQ` sets the center frequency of the broadcast. It rejects a
+  frequency outside the radio's band.
+- `SET_SPREADING_FACTOR` picks SF7 or SF8. The stick boots at SF8 and does not
+  remember the choice. Both ends of a link must use the same one.
+
+The firmware supports a part of the commands and telemetry of the F Prime
+firmware it replaced: see the notes of the release that introduced it.
 
 ## Development
 
@@ -56,8 +64,8 @@ frequency of the broadcast.
 
 The only prerequisites are [Nix](https://nixos.org/download/) with flakes
 enabled (`experimental-features = nix-command flakes`) and, optionally,
-[direnv](https://direnv.net/). The flake provides every tool: the ARM
-toolchain, CMake, Ninja, Python 3.14, uv, probe-rs, picotool, and the linters.
+[direnv](https://direnv.net/). The flake provides every tool: the
+Rust toolchain, Python 3.14, uv, probe-rs, picotool, and the linters.
 Nothing is downloaded outside Nix and the Python venv.
 
 Enter the environment with `direnv allow` (uses `.envrc`) or `nix develop`.
@@ -67,30 +75,25 @@ pre-commit and commit-msg git hooks. Commit subjects, and PR titles, must be
 [conventional commits](https://www.conventionalcommits.org/) such as
 `fix: ...` or `feat(radio): ...`: every merge to `main` that is a `fix`,
 `feat`, `perf` or breaking change is tagged `vX.Y.Z` and published as a GitHub
-release with its board images attached.
+release with its firmware attached.
 
-Then, once per clone, fetch the submodules and set up the Zephyr workspace:
-
-```sh
-nix run .#setup
-```
-
-Build with:
+Build the firmware of a board with Nix, which gives its ELF and, on the
+RP2350 boards, a UF2 (`CONTRIBUTING.md` has the other commands):
 
 ```sh
-nix run .#generate
-nix run .#build
+nix build .#firmware-v2    # or -v1, -v3, -v5e
 ```
 
-To flash a board, plug it in via USB, hold BOOTSEL, press RST, release
-BOOTSEL, then run:
+To flash an RP2350 board, plug it in via USB, hold BOOTSEL, press RST, release
+BOOTSEL, then copy the UF2 (`result/grc-board-v2.uf2`, or `<board>-rust.uf2`
+from a release) onto the `RP2350` USB storage device that appeared on your PC.
+With a debug probe, `make rust-run BOARD=v2` flashes the board and shows its
+RTT log. The V3 (STM32U575) has no USB bootloader until firmware is on it, so
+flash it over SWD (J22 or the STDC14 header):
 
 ```sh
-nix run .#flash
+probe-rs download --chip STM32U575VI --probe <selector> result/grc-board-v3.elf
 ```
-
-(Or copy `build-artifacts/zephyr.uf2` onto the `RP2350` USB storage device
-that appeared on your PC.)
 
 ### Remote Flashing (no buttons)
 
@@ -114,7 +117,7 @@ plugged into, Linux or macOS:
 
 ```sh
 scripts/remote-flash.sh --serial 291E95CA969699F2 \
-    --gds http://127.0.0.1:5051 --uf2 build-artifacts/zephyr.uf2
+    --gds http://127.0.0.1:5051 --uf2 proves_radio_stick_v2-rust.uf2
 ```
 
 It refuses to start while any process holds the stick's data port open,
@@ -151,43 +154,27 @@ Screenshots from a bench run: [docs/remote-flash](docs/remote-flash)
 
 ### Supported Boards
 
-CI builds every board below. Select one with
-`BOARD=<value> nix run .#generate`, or set it in `settings.ini`; regenerate
-after changing boards.
+CI builds every board below. `crates/boards.toml` names each one's crate,
+chip and release name.
 
 <!-- markdownlint-disable MD013 -->
 
-| Board | `BOARD` value | MCU | LoRa radio |
-| --- | --- | --- | --- |
-| Ground Radio Controller (default) | `ground_radio_controller/rp2350a/m33` | RP2350A | SX1276 |
-| PROVES Flight Control Board v5e | `proves_flight_control_board_v5e/rp2350a/m33` | RP2350A | SX1268 (E22-400M30S) |
-| PROVES Radio Stick V2 | `proves_radio_stick_v2/rp2350a/m33` | RP2350A | SX1268 (E22-400M30S) |
-| PROVES Radio Stick V3 | `proves_radio_stick_v3` | STM32U575 | SX1268 (E22-400M30S) |
+| Board | `nix build` | Release files | MCU | LoRa radio |
+| --- | --- | --- | --- | --- |
+| Ground Radio Controller (V1) | `.#firmware-v1` | `proves_radio_stick_v1-rust.*` | RP2350A | SX1276 |
+| PROVES Radio Stick V2 | `.#firmware-v2` | `proves_radio_stick_v2-rust.*` | RP2350A | SX1268 (E22-400M30S) |
+| PROVES Radio Stick V3 | `.#firmware-v3` | `proves_radio_stick_v3-rust.elf` | STM32U575 | SX1268 (E22-400M30S) |
+| PROVES Flight Control Board v5e | `.#firmware-v5e` | `proves_flight_control_board_v5e-rust.*` | RP2350A | SX1268 (E22-400M30S) |
 
 <!-- markdownlint-enable MD013 -->
-
-The LoRa driver is picked from the board devicetree. Boards with an SX126x
-radio need the wake-up fix in `patches/`, which `nix run .#setup` applies.
-
-### Software Flashing
-
-To flash the software onto the board either drag the uf2 to the board as
-described above or...
-
-`probe-rs` is provided by the Nix flake. Note the repo previously pinned
-version 0.30.0 to work around probe-rs
-[#3805](https://github.com/probe-rs/probe-rs/issues/3805); the flake uses
-whatever version nixpkgs ships, so check that issue if flashing misbehaves.
-
-Now you may use the flash commands defined in the `Makefile`.
 
 ### Hardware Setup & Configuration Files
 
 The hardware-in-the-loop tests run on a bench of two sticks joined over RF,
 described by a `bench.toml` in the root (copy `bench.example.toml`). Each stick
-entry names its USB serial number, chip family, image and, if it has one, its
-debug probe. See [`test/README.md`](test/README.md) for how to wire the bench
-(the RF path needs attenuators) and what each test covers.
+entry names its USB serial number, chip family, the board it runs and, if it
+has one, its debug probe. See [`test/README.md`](test/README.md) for how to
+wire the bench (the RF path needs attenuators) and what each test covers.
 
 You can get a stick's USB serial number once it runs the firmware:
 
@@ -200,57 +187,11 @@ $ ls /dev/serial/by-id/usb-F_Prime_Ground_Radio_Controller_*
 and a debug probe's selector with `probe-rs list`. A bench with only stick
 one runs the one-board tests.
 
-To flash the GRC software on a PROVES Radio Stick V2 (RP2350A with an
-SX1268-based E22-400M30S LoRa module), edit `settings.ini` and set
-`BOARD=proves_radio_stick_v2/rp2350a/m33`. The right LoRa driver is picked
-automatically from the board devicetree. This board also needs the SX126x
-wake-up fix from `patches/` applied to the Zephyr submodule (see
-`patches/README.md`; `nix run .#setup` applies it). Select the board with
-`BOARD=proves_radio_stick_v2/rp2350a/m33 nix run .#generate` (this overrides
-`settings.ini`), then `nix run .#build`. After changing boards, regenerate
-before building.
-
-The PROVES Radio Stick V3 swaps the RP2350 for an STM32U575 and keeps the
-E22-400M30S. Select it with `BOARD=proves_radio_stick_v3 nix run .#generate`,
-then `nix run .#build`. It has no USB
-bootloader until firmware is on it, so flash the first image over SWD
-(J22 or the STDC14 header), for example with a Raspberry Pi Debug Probe:
-
-```sh
-openocd -f interface/cmsis-dap.cfg -c "adapter serial <probe S/N>" \
-    -f target/stm32u5x.cfg -c "program build-artifacts/zephyr.hex verify reset exit"
-```
-
-V3 status LEDs: D1 blinks once a second while the firmware runs. D2 is lit
-while the radio transmits and blinks briefly when the radio raises an
-interrupt while receiving. Boards opt in through the `heartbeat-led` and
-`activity-led` devicetree aliases; boards without them are unchanged.
-
-Finally, if you want to flash the GRC software on a PROVES flight controller
-board rather than the radio controller board, you need to edit `settings.ini`
-and change:
-
-```diff
--BOARD=ground_radio_controller/rp2350a/m33
-+BOARD=proves_flight_control_board_v5e/rp2350a/m33
-```
-
-The v5e board carries an SX1268-based E22-400M30S LoRa module.
-The right LoRa driver is picked automatically from the board devicetree.
-Select it with
-`BOARD=proves_flight_control_board_v5e/rp2350a/m33 nix run .#generate`,
-then `nix run .#build`. After changing boards, regenerate before building.
-
-The v5e additionally needs the SX126x wake-up fix from `patches/` applied to
-the Zephyr submodule (see `patches/README.md`; `nix run .#setup` applies it);
-without it, `SET_FREQ`
-intermittently fails to retune the radio in release builds.
-
 ### Workflow
 
 Most important operations in this repo have a Make helper.
 
-There are BFT (Build-Flash-Test) targets that build each stick's image, flash
+There are BFT (Build-Flash-Test) targets that build each stick's firmware, flash
 the stick(s), then run the tests. They are:
 
 - `bft1` for the one-board tests
@@ -275,38 +216,12 @@ If you want to access the RTT logging backend for more reliable logging under
 race conditions, crashes, etc. then you can use `make attach1` and `make
 attach2` to connect to those streams.
 
-### Zephyr Menuconfig
-
-Zephyr is a bit complicated to configure, so I have found the menuconfig tool
-helpful in exploring and setting configuration options:
-
-```sh
-make menuconfig
-```
-
-It loads by default the combination of Kconfig fragments `prj.conf` and the
-board's `defconfig`. The resulting configuration is in
-`./build-fprime-automatic-zephyr/zephyr/.config`.
-
-The workflow for seeing how to change `prj.conf` looks like this:
-
-- Press `D` to export a minimal config, call it `before`
-- Poke around `menuconfig` and change what you want to change
-- Press `D` again to export a minimal config, call it `after`
-- Quit `menuconfig`
-- Compare `before` and `after` with this command:
-
-```sh
-$(find -name diffconfig) $(find -name before) $(find -name after)
-```
-
 ## GDS Notes
 
-With the current LoRa settings in
-`FprimeZephyrReference/project/config/LoRaCfg.hpp` (`SF8`, `125 kHz`, `CR 4/5`,
-no payload header), the Semtech LoRa calculator reports about `901.63 ms` time
-on air for a `252`-byte payload. So to be safe you should set the packet
-cooldown to about 1 second.
+With the default LoRa settings (`SF8`, `125 kHz`, `CR 4/5`, no payload header;
+`crates/grc-stick/src/config.rs`), the Semtech LoRa calculator reports about
+`901.63 ms` time on air for a `252`-byte payload. So to be safe you should set
+the packet cooldown to about 1 second.
 
 Also note that GDS data writes can be split up by the GRC arbitrarily before
 radio transmission, so a single host-side write is not guaranteed to map to a

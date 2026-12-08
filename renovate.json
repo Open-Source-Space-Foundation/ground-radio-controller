@@ -1,11 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
-  "ignorePaths": [
-    "pyproject.toml",
-    "requirements.txt",
-    "requirements-overrides.txt"
-  ],
+  "ignorePaths": ["pyproject.toml", "requirements.txt"],
   "automerge": true,
   "packageRules": [
     {

@@ -4,9 +4,9 @@
 extend-ignore-re = ["[0-9a-f]{16,}"]
 
 [files]
-# Lock files hold hashes, the submodules are upstream code, and DXF files are
-# generated (their header variables, like $USERR1, aren't words).
-extend-exclude = ["uv.lock", "flake.lock", "lib/", "*.dxf"]
+# Lock files hold hashes, and DXF files are generated (their header
+# variables, like $USERR1, aren't words).
+extend-exclude = ["uv.lock", "flake.lock", "*.dxf"]
 
 [default.extend-words]
 # FPP packet name; renaming it changes the telemetry interface.
