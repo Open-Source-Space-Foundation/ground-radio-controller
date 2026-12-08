@@ -88,15 +88,6 @@ rust-repro: ## Check that a second Nix build of each stick's firmware is identic
 		nix build ".#firmware-$$kind" --no-link && nix build ".#firmware-$$kind" --rebuild --no-link || exit 1; \
 	done
 
-# Tooling lives in the flake: `nix run .#setup`, `.#generate`, `.#build`, `.#flash`.
-.PHONY: build
-build:
-	nix run .#build
-
-.PHONY: menuconfig
-menuconfig:
-	fprime-util build --target menuconfig
-
 ##@ Hardware-in-the-loop (bench described by $(BENCH); see test/README.md)
 
 # The bench file. CI runners set BENCH in their environment.
@@ -114,7 +105,11 @@ check-no-gds:
 
 .PHONY: images
 images: ## Build every bench stick's image into hil-images/
-	$(BENCH_PY) build$(if $(RUST_ONLY), --rust-only)
+	$(BENCH_PY) build
+
+.PHONY: install-images
+install-images: ## Install the Rust images in SRC (a directory of <name>-rust.elf files) into hil-images/
+	$(BENCH_PY) install "$(SRC)"
 
 .PHONY: gds
 gds: check-no-gds ## Run a GDS with the web UI on stick one

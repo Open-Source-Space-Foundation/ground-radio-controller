@@ -1,7 +1,7 @@
 name: rust-nightly
 
 # Slow checks for the Rust spike: advisories, mutation testing, coverage,
-# and the long fuzz run. Kani and a short fuzz run are in rust.yaml.
+# and the long fuzz run. Kani and a short fuzz run are in ci.yaml.
 on:
   schedule:
     - cron: "17 3 * * *"

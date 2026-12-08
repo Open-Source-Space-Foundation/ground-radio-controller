@@ -1,9 +1,6 @@
 [workspace]
 resolver = "3"
 members = ["crates/*"]
-# The F Prime and Zephyr trees hold their own Cargo packages (the Wasm
-# sequencer). They are not part of this workspace.
-exclude = ["lib"]
 # The board crate only builds for the stick, so a plain `cargo build` on a
 # host builds the portable crates. Build the firmware with `make rust-build`.
 default-members = [

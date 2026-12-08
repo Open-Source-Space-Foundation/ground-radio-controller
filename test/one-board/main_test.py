@@ -86,7 +86,6 @@ def test_bootloader_rejects_another_boards_key(fprime_test_api, data_port_one, s
     )
 
 
-@pytest.mark.rust_only  # the Zephyr driver (a submodule) accepts any frequency
 def test_set_freq_outside_the_band_is_rejected(fprime_test_api, data_port_one):
     fprime_test_api.send_command("ReferenceDeployment.uhf.SET_FREQ", [1])
 
@@ -100,7 +99,6 @@ def test_set_freq_outside_the_band_is_rejected(fprime_test_api, data_port_one):
     )
 
 
-@pytest.mark.rust_only  # the Zephyr firmware has no SET_SPREADING_FACTOR
 def test_set_spreading_factor_is_accepted(fprime_test_api, data_port_one):
     # The stick boots at SF8, and the next test resets it.
     fprime_test_api.send_and_assert_command(
@@ -108,7 +106,6 @@ def test_set_spreading_factor_is_accepted(fprime_test_api, data_port_one):
     )
 
 
-@pytest.mark.rust_only
 def test_set_spreading_factor_outside_7_and_8_is_rejected(
     fprime_test_api, data_port_one
 ):

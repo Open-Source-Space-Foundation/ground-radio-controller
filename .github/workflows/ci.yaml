@@ -37,8 +37,8 @@ jobs:
           nix develop -c make fmt
 
   # A pull request that touches only docs, research notes or markdown has
-  # nothing to build or run on the bench, so `build` (and with it `hil`) skip.
-  # Pushes always build: main's artifacts are the peer images the bench uses.
+  # nothing to build or run on the bench, so `build` and the Rust jobs (and
+  # with them `hil`) skip. Pushes always build.
   changes:
     name: changes
     runs-on: ubuntu-latest
@@ -95,9 +95,126 @@ jobs:
       - name: Nothing to build or run
         run: echo "This pull request changes only docs, so there is nothing to build or run on the bench."
 
-  # Builds the boards the bench tests. `hil` waits only for these; the boards
-  # in `build-other` are not on the bench, so they must not delay it. Both jobs
-  # report as `build (<board>)`, the check names the ruleset on main requires.
+  # The Rust workspace. Nothing here needs the bench.
+  basics:
+    name: basics
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # fmt, taplo, clippy, rustdoc and the tests, in the Nix sandbox.
+      - name: nix flake check
+        run: nix flake check
+      - name: no-panic
+        run: nix develop -c make rust-no-panic
+      - name: unused dependencies
+        run: nix develop -c cargo machete
+      - name: portable crates build without std
+        run: |
+          nix develop -c cargo check --locked --target thumbv8m.main-none-eabihf \
+            -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio
+
+  msrv:
+    name: msrv
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: portable crates on the lowest supported compiler
+        run: |
+          msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$msrv" --profile minimal
+          RUSTUP_TOOLCHAIN="$msrv" cargo check --locked
+
+  test:
+    name: test
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-test
+
+  miri:
+    name: miri
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # The pinned nightly comes from the flake and never builds the firmware.
+      - run: nix develop .#nightly -c cargo miri test --locked
+
+  kani:
+    name: kani
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-kani
+
+  fuzz:
+    name: fuzz
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      # Thirty seconds a target; the nightly run goes longer.
+      - run: nix develop -c make rust-fuzz FUZZ_SECONDS=30
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+
+  deny:
+    name: deny
+    needs: basics
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c cargo deny check
+
+  # Builds the Rust firmware of each board, once. `hil` flashes it, `release`
+  # ships it and `reproducible` checks that a build on another machine gives
+  # the same bytes. The ruleset on main requires these checks by name.
   build:
     name: build (${{ matrix.name }})
     needs: changes
@@ -108,67 +225,70 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: proves_radio_stick_v2
-            board: proves_radio_stick_v2/rp2350a/m33
-          - name: proves_radio_stick_v3
-            board: proves_radio_stick_v3
-    env:
-      # Zephyr compiles through ccache; the directory is cached by the action.
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 300M
-    steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/build-board # zizmor: ignore[self-repository]
-        with:
-          name: ${{ matrix.name }}
-          board: ${{ matrix.board }}
-
-  # The boards the bench does not test. Keep the check names, matrix and steps
-  # in step with `build`.
-  build-other:
-    name: build (${{ matrix.name }})
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-latest
-    strategy:
-      # One broken board must not hide the results of the others.
-      fail-fast: false
-      matrix:
-        include:
           - name: proves_radio_stick_v1
-            board: ground_radio_controller/rp2350a/m33
+            board: v1
+          - name: proves_radio_stick_v2
+            board: v2
+          - name: proves_radio_stick_v3
+            board: v3
           - name: proves_flight_control_board_v5e
-            board: proves_flight_control_board_v5e/rp2350a/m33
-    env:
-      # Zephyr compiles through ccache; the directory is cached by the action.
-      CCACHE_DIR: ${{ github.workspace }}/.ccache
-      CCACHE_MAXSIZE: 300M
+            board: v5e
     steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-
-      - uses: ./.github/actions/build-board # zizmor: ignore[self-repository]
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
         with:
-          name: ${{ matrix.name }}
-          board: ${{ matrix.board }}
+          extra_nix_config: |
+            experimental-features = nix-command flakes
 
-  # Tags the commit that `build` built and publishes a GitHub release for it,
-  # with release notes generated from its conventional commits. Commits that
-  # are not releasable (chore, docs, ci, ...) produce no release. Nothing is
-  # committed back, so the tag sits on the commit whose images are attached.
-  # Re-running it is safe: semantic-release does nothing when the commit is
-  # already tagged, and the last step recreates a missing release and
-  # re-uploads the images, so a run that failed halfway heals. It releases
-  # only images that passed every hil job on the bench.
+      - name: Build the firmware
+        env:
+          BOARD: ${{ matrix.board }}
+        run: scripts/stage-rust-firmware.py "rust-firmware" "$BOARD"
+
+      - name: Size
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          nix develop -c rust-size -A "$(nix build ".#firmware-$BOARD" --no-link --print-out-paths)/grc-board-$BOARD.elf"
+
+      - name: Upload the firmware
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-firmware-${{ matrix.name }}
+          path: rust-firmware
+          if-no-files-found: error
+
+  # A build on another machine must give the same bytes as the one above.
+  reproducible:
+    name: reproducible
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Download the firmware
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rust-firmware-*
+          merge-multiple: true
+          path: rust-firmware
+
+      - name: Build it again
+        run: scripts/stage-rust-firmware.py rebuilt
+
+      - name: Compare
+        run: diff -r rust-firmware rebuilt
+
   release:
     name: release
-    needs: [build, build-other, hil]
+    needs: [build, reproducible, hil]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -193,44 +313,14 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Download the build artifacts
+      # <board>-rust.elf, and a .uf2 where the board has one, with the
+      # dictionary the GDS loads (the same in every artifact).
+      - name: Download the firmware
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: build-artifacts-*
-          path: artifacts
-
-      # The release names each file for its board. Every board builds a
-      # zephyr.elf; only the RP2350 boards build a zephyr.uf2 (the STM32 board
-      # is flashed from its ELF), so the .uf2 is copied where it exists.
-      - name: Name the release assets
-        run: |
-          mkdir release-assets
-          for dir in artifacts/build-artifacts-*; do
-            board="${dir#artifacts/build-artifacts-}"
-            cp "$dir/zephyr.elf" "release-assets/$board-zephyr.elf"
-            if [ -f "$dir/zephyr.uf2" ]; then
-              cp "$dir/zephyr.uf2" "release-assets/$board-zephyr.uf2"
-            fi
-          done
-
-      # The Rust firmware of every stick, built from this commit with Nix:
-      # <board>-rust.elf, and a .uf2 where the board has one, with the
-      # dictionary the GDS loads.
-      - name: Build the Rust firmware
-        run: |
-          for entry in v1:proves_radio_stick_v1 v2:proves_radio_stick_v2 \
-              v3:proves_radio_stick_v3 v5e:proves_flight_control_board_v5e; do
-            board="${entry%%:*}"
-            name="${entry#*:}"
-            out="$(nix build ".#firmware-$board" --no-link --print-out-paths)"
-            # Store files are read-only; `install` gives each copy a mode a
-            # later board can overwrite (dictionary.json is the same for all).
-            install -m 644 "$out/grc-board-$board.elf" "release-assets/$name-rust.elf"
-            if [ -f "$out/grc-board-$board.uf2" ]; then
-              install -m 644 "$out/grc-board-$board.uf2" "release-assets/$name-rust.uf2"
-            fi
-            install -m 644 "$out/dictionary.json" release-assets/dictionary.json
-          done
+          pattern: rust-firmware-*
+          merge-multiple: true
+          path: release-assets
 
       - name: Release
         env:
@@ -253,9 +343,9 @@ jobs:
           fi
           gh release upload "$tag" release-assets/* --clobber
 
-  # Tests one board on a hardware-in-the-loop bench: flashes it with the image
-  # `build` made, flashes its peer at the other end of the RF link with the
-  # peer board's image from the latest passing run on main, and runs the tests
+  # Tests one board on a hardware-in-the-loop bench: flashes it with the Rust
+  # firmware built from this commit, flashes its peer at the other end of the
+  # RF link with the Rust firmware of the latest release, and runs the tests
   # with the board under test as stick one. The runner's bench file ($BENCH,
   # set in the runner's .env) says which sticks are plugged in; test/README.md
   # describes the bench and the runner setup.
@@ -270,8 +360,7 @@ jobs:
     runs-on: [self-hosted, grc-hil] # zizmor: ignore[self-hosted-runner]
     timeout-minutes: 45
     permissions:
-      contents: read # checks out the repository
-      actions: read # downloads the peer's image from an earlier run
+      contents: read # checks out the repository and downloads the peer's release assets
     strategy:
       fail-fast: false
       matrix:
@@ -288,11 +377,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The test venv reads requirements from these two; the tests need no
-      # Zephyr workspace, so this skips `nix run .#setup`.
-      - name: Fetch the submodules the venv needs
-        run: git submodule update --init --depth 1 lib/fprime lib/zephyr-workspace/zephyr
-
       # Evaluating the flake takes about 10 s on the runner, so it happens once
       # here and every later step sources the result (scripts/devshell-bash).
       - name: Evaluate the dev shell
@@ -305,31 +389,33 @@ jobs:
           # the modification times uv gives them), 9 s on the first suite.
           echo "PYTHONPYCACHEPREFIX=$HOME/.cache/grc-pycache" >> "$GITHUB_ENV"
 
-      # The stick under test runs the Rust firmware: the runner's bench file
-      # names it by its F Prime build, and this copy names it `rust-v3` or
-      # `rust-v2` instead, which test/bench.py builds with Nix. Its peer still
-      # runs the image from main, until main has a Rust release to flash.
-      - name: Test the Rust firmware on the stick under test
-        env:
-          DUT: ${{ matrix.dut }}
-        run: |
-          board="${DUT#proves_radio_stick_}"
-          sed "s/^build = \"$DUT\"/build = \"rust-$board\"/" "$BENCH" > "$RUNNER_TEMP/bench.toml"
-          grep -q "^build = \"rust-$board\"" "$RUNNER_TEMP/bench.toml"
-          echo "BENCH=$RUNNER_TEMP/bench.toml" >> "$GITHUB_ENV"
-          # The stick under test is now named by its Rust build.
-          echo "NEAR=rust-$board" >> "$GITHUB_ENV"
+      - name: Download the firmware built from this commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rust-firmware-*
+          merge-multiple: true
+          path: hil-firmware
 
-      - name: Build the image under test
-        shell: devshell-bash {0}
-        run: make images RUST_ONLY=1
-
-      - name: Download the peer's image from main
+      - name: Download the peer's firmware from the latest release
         env:
           GH_TOKEN: ${{ github.token }}
           PEER: ${{ matrix.peer }}
         shell: devshell-bash {0}
-        run: scripts/fetch-main-image.sh "$PEER"
+        run: scripts/fetch-release-image.sh "$PEER" hil-peer
+
+      # The stick under test gets this commit's image and its peer the
+      # release's, each under the name its stick has in the bench file.
+      - name: Install the images
+        env:
+          DUT: ${{ matrix.dut }}
+        shell: devshell-bash {0}
+        run: |
+          # The release's files are the peer's; the stick under test takes
+          # this commit's (and its dictionary) over them.
+          mkdir hil-images-src
+          cp hil-peer/* hil-images-src/
+          cp "hil-firmware/${DUT}-rust".* hil-firmware/dictionary.json hil-images-src/
+          make install-images SRC=hil-images-src
 
       # An earlier job can leave sticks off USB or probes not answering; this
       # resets those sticks, the runner's USB controller, or the USB power,

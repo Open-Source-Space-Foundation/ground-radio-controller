@@ -5,6 +5,8 @@
 
 [v2]
 crate = "grc-board-v2"
+# What the release and CI call the board: its files are `<release_name>-rust.elf`.
+release_name = "proves_radio_stick_v2"
 # The probe-rs target of the chip (RP2350).
 chip = "RP235x"
 # The picotool family, for the UF2 the boot ROM loads. A board without one has
@@ -13,15 +15,21 @@ uf2_family = "rp2350-arm-s"
 
 [v3]
 crate = "grc-board-v3"
+# What the release and CI call the board: its files are `<release_name>-rust.elf`.
+release_name = "proves_radio_stick_v3"
 # The STM32U575VI: probe-rs cannot detect it.
 chip = "STM32U575VI"
 
 [v1]
 crate = "grc-board-v1"
+# What the release and CI call the board: its files are `<release_name>-rust.elf`.
+release_name = "proves_radio_stick_v1"
 chip = "RP235x"
 uf2_family = "rp2350-arm-s"
 
 [v5e]
 crate = "grc-board-v5e"
+# What the release and CI call the board: its files are `<release_name>-rust.elf`.
+release_name = "proves_flight_control_board_v5e"
 chip = "RP235x"
 uf2_family = "rp2350-arm-s"

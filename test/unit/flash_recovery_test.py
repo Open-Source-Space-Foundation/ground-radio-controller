@@ -37,7 +37,6 @@ STICK = bench.Stick(
     usb_serial="0",
     family="stm32",
     build="stub",
-    board="stub",
     probe="2e8a:000c:STUB",
     chip="STM32U575VI",
 )
@@ -59,7 +58,7 @@ def stub(tmp_path, monkeypatch):
     script = tmp_path / "bin" / "probe-rs"
     script.write_text(STUB)
     script.chmod(0o755)
-    image = tmp_path / "zephyr.elf"
+    image = tmp_path / "firmware.elf"
     image.write_text("image")
     monkeypatch.setenv("STUB_DIR", str(tmp_path))
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")

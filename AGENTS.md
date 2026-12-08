@@ -7,9 +7,8 @@ run commands under `nix develop -c <cmd>`. Entering the shell creates and syncs
 the venv `./fprime-venv` (Python packages from `requirements.txt`)
 automatically.
 
-One-time workspace setup (submodules, west workspace, SX126x patch):
-`nix run .#setup`. Other apps: `nix run .#generate` (`BOARD=<board>` selects
-the board), `nix run .#build`, `nix run .#flash` (BOOTSEL board via picotool).
+Build with Nix (`nix build .#firmware-v2`, `-v3`, `-v1`, `-v5e`) or
+`make rust-build`; `make rust-run BOARD=v2` flashes a stick over a probe.
 Lint and format with `make fmt` (runs pre-commit).
 
 The pre-commit git hook needs the flake's tools on PATH, or it fails with
@@ -37,16 +36,6 @@ Every test fails if a stick reboots while it runs. Mark a test that reboots a
 stick on purpose with `@pytest.mark.reboots`, and one that only applies to one
 chip family with `@pytest.mark.family("rp2350")` or `("stm32")`.
 
-Sometimes, especially after the user has polluted the workspace with lots of
-worktree changes via git, the generate cache is corrupted and you will get an
-inexplicable build error. Running `nix run .#generate` will force a clean
-generate and can sometimes fix these errors.
-
-There are three submodules, `lib/fprime`, `lib/fprime-zephyr`, and
-`lib/zephyr-workspace/zephyr`. Avoid editing them unless you are working on a
-solution that unambiguously belongs in the upstream submodule or you are
-adding logging statements which will later be removed.
-
 When you are writing tests:
 
 - Keep them *as concise as possible*
@@ -72,7 +61,7 @@ Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See
 
 ## Rust workspace
 
-`crates/` holds the Rust and Embassy spike for the v2 stick (see
-`research/rust-spike/` and `CONTRIBUTING.md`). `make rust-check` and
-`make rust-test` run its checks. It does not replace the F Prime firmware yet,
-so the HIL tests above still flash the Zephyr images.
+`crates/` holds the firmware: Rust and Embassy for the v1, v2, v3 and v5e
+sticks (see `CONTRIBUTING.md`; the design is in `research/rust-spike/` and
+`docs/adr/`). `make rust-check` and `make rust-test` run its checks, and the
+HIL tests above flash what `nix build .#firmware-<board>` makes.
