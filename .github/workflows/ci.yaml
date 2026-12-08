@@ -223,11 +223,13 @@ jobs:
             board="${entry%%:*}"
             name="${entry#*:}"
             out="$(nix build ".#firmware-$board" --no-link --print-out-paths)"
-            cp "$out/grc-board-$board.elf" "release-assets/$name-rust.elf"
+            # Store files are read-only; `install` gives each copy a mode a
+            # later board can overwrite (dictionary.json is the same for all).
+            install -m 644 "$out/grc-board-$board.elf" "release-assets/$name-rust.elf"
             if [ -f "$out/grc-board-$board.uf2" ]; then
-              cp "$out/grc-board-$board.uf2" "release-assets/$name-rust.uf2"
+              install -m 644 "$out/grc-board-$board.uf2" "release-assets/$name-rust.uf2"
             fi
-            cp "$out/dictionary.json" release-assets/dictionary.json
+            install -m 644 "$out/dictionary.json" release-assets/dictionary.json
           done
 
       - name: Release
