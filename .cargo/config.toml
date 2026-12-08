@@ -5,7 +5,7 @@
 # v2's, for a bare `cargo run`).
 linker = "flip-link"
 runner = "probe-rs run --chip RP235x"
-rustflags = ["-C", "link-arg=--nmagic", "-C", "link-arg=-Tlink.x", "-C", "link-arg=-Tdefmt.x"]
+# The rustflags are in flake.nix (`firmwareLinkFlags`).
 
 [env]
 DEFMT_LOG = "info"
