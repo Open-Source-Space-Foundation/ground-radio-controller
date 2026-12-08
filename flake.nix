@@ -40,6 +40,12 @@
       # The compiler the firmware builds with, read from rust-toolchain.toml.
       rustToolchain = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
+      # How the firmware links: the memory layout and the defmt sections. They
+      # are set here and not in .cargo/config.toml, because a cargo that finds
+      # rustflags in the environment ignores the ones in its config, and the
+      # build needs the environment for its own flags.
+      firmwareLinkFlags = "-C link-arg=--nmagic -C link-arg=-Tlink.x -C link-arg=-Tdefmt.x";
+
       # Kani is not in nixpkgs. This unpacks the release bundle the way
       # `cargo kani setup` would, and links the nightly it was built against,
       # so nothing is downloaded or installed outside the store. Built on
@@ -221,9 +227,9 @@
               GRC_VERSION = self.rev or self.dirtyRev;
               # The build directory differs from one build to the next on a
               # Mac, and it ends up in the debug info. Remapped, two builds
-              # give the same ELF. Cargo adds these to .cargo/config.toml's flags.
+              # give the same ELF.
               preBuild = ''
-                export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="--remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo"
+                export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="${firmwareLinkFlags} --remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo"
               '';
             };
           # The image the HIL bench flashes: the `rust-v2` and `rust-v3` build
@@ -339,6 +345,7 @@
         {
           # Marker the Makefile checks to confirm it runs inside the flake.
           GRC_NIX_SHELL = "1";
+          CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS = firmwareLinkFlags;
           # Zephyr builds with the Nix-provided ARM toolchain rather than the
           # downloaded Zephyr SDK.
           ZEPHYR_TOOLCHAIN_VARIANT = "gnuarmemb";
