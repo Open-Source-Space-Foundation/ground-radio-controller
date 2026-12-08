@@ -9,10 +9,11 @@
   "automerge": true,
   "packageRules": [
     {
-      "description": "The Embassy crates share types, so they move together",
+      "description": "The Embassy crates share types, so they move together, and only once every one has a release that agrees (approve it on the dashboard)",
       "matchManagers": ["cargo"],
       "matchPackageNames": ["/^embassy-/"],
-      "groupName": "embassy"
+      "groupName": "embassy",
+      "dependencyDashboardApproval": true
     }
   ],
   "nix": { "enabled": true }
