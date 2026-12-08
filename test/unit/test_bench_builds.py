@@ -41,15 +41,28 @@ def test_an_f_prime_build_is_not_the_rust_port():
     assert not bench.is_rust_build(sticks["two"])
 
 
-def test_a_rust_only_build_leaves_the_f_prime_image_alone(monkeypatch):
-    built = []
-    monkeypatch.setattr(
-        bench, "_build_rust_image", lambda stick: built.append(stick.build)
-    )
-    monkeypatch.setattr(
-        bench, "_run", lambda *a, **k: pytest.fail("built an F Prime image")
-    )
+def test_install_puts_each_sticks_release_files_where_flashing_looks(
+    monkeypatch, tmp_path
+):
+    source, images = tmp_path / "source", tmp_path / "images"
+    source.mkdir()
+    for name in ("proves_radio_stick_v2-rust.elf", "proves_radio_stick_v2-rust.uf2"):
+        (source / name).write_text(name)
+    (source / "proves_radio_stick_v3-rust.elf").write_text("v3")
+    (source / "dictionary.json").write_text("{}")
+    monkeypatch.setattr(bench, "IMAGES", images)
 
-    bench.build_images(bench.parse(TWO_KINDS), rust_only=True)
+    bench.install_images(bench.parse(TWO_KINDS), source)
 
-    assert built == ["rust-v2"]
+    assert (images / "build-artifacts-rust-v2" / "zephyr.uf2").is_file()
+    assert (images / "build-artifacts-proves_radio_stick_v3" / "zephyr.elf").is_file()
+    assert not (
+        images / "build-artifacts-proves_radio_stick_v3" / "zephyr.uf2"
+    ).exists()
+
+
+def test_install_fails_when_a_stick_has_no_image(tmp_path):
+    (tmp_path / "dictionary.json").write_text("{}")
+
+    with pytest.raises(bench.BenchError, match="proves_radio_stick_v2-rust.elf"):
+        bench.install_images(bench.parse(TWO_KINDS), tmp_path)

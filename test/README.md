@@ -108,8 +108,9 @@ NEAR=proves_radio_stick_v2 make test1   # the stick with that build as stick one
 ```
 
 `make images` builds each stick's image into `hil-images/`, the same layout
-the CI job downloads into. Each `test*` target starts its own GDS on stick
-one's control port and stops it afterwards. `make gds` starts one with the
+the CI job installs Rust images into with `make install-images SRC=<dir>`.
+Each `test*` target starts its own GDS on stick one's control port and stops it
+afterwards. `make gds` starts one with the
 web UI for interactive use.
 
 Tests marked `@pytest.mark.family("rp2350")` or `("stm32")` only apply to that
@@ -127,7 +128,8 @@ per board. Each run:
    as soon as the bench is whole, then resets once a stick it finds in
    BOOTSEL; it recovers again before each suite after the first, and before
    a test whose stick reset fails;
-2. flashes the board under test with the Rust firmware `build` just made;
+2. flashes the board under test with the Rust firmware the `firmware` job built
+   from this commit;
 3. flashes its peer, the other stick, with the Rust firmware of the latest
    release (`scripts/fetch-release-image.sh`), so a failure points at the
    change and not at both ends of the link;

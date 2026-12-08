@@ -253,37 +253,71 @@ def rust_board_name(stick: Stick) -> str:
     return stick.build.removeprefix(RUST_BUILD_PREFIX)
 
 
+def _write_rust_image(
+    stick: Stick, elf_file: Path, uf2_file: Path | None, dictionary_file: Path
+) -> None:
+    """Put a Rust image where flashing, attach, gdb and the tests look for it:
+    today's file names, so none of them needs another change."""
+    target = image_dir(stick)
+    if target.exists():
+        shutil.rmtree(target)
+    target.mkdir(parents=True)
+    shutil.copy(elf_file, target / "zephyr.elf")
+    if uf2_file is not None:
+        shutil.copy(uf2_file, target / "zephyr.uf2")
+    dictionary_path = target / DICTIONARY
+    dictionary_path.parent.mkdir(parents=True)
+    shutil.copy(dictionary_file, dictionary_path)
+
+
 def _build_rust_image(stick: Stick) -> None:
-    """Build the Rust firmware with nix and copy it to today's file names, so
-    flashing, attach, gdb and the tests need no other change."""
+    """Build the Rust firmware with nix."""
     # rust-v2 builds .#firmware-v2, and likewise for the other boards. The
     # board crate and its files are named for the board.
-    kind = stick.build.removeprefix(RUST_BUILD_PREFIX)
-    package = "firmware-" + kind
+    package = "firmware-" + rust_board_name(stick)
     # crates/boards.toml names the board's crate and says whether it has a UF2.
     board = rust_boards()[rust_board_name(stick)]
     crate = board["crate"]
     command = ["nix", "build", f".#{package}", "--no-link", "--print-out-paths"]
     print("+", " ".join(command), flush=True)
-    out = subprocess.run(
-        command, check=True, capture_output=True, text=True, cwd=ROOT
-    ).stdout.strip()
-    target = image_dir(stick)
-    if target.exists():
-        shutil.rmtree(target)
-    target.mkdir(parents=True)
-    shutil.copy(Path(out) / f"{crate}.elf", target / "zephyr.elf")
-    if "uf2_family" in board:
-        shutil.copy(Path(out) / f"{crate}.uf2", target / "zephyr.uf2")
-    dictionary_path = target / DICTIONARY
-    dictionary_path.parent.mkdir(parents=True)
-    shutil.copy(Path(out) / "dictionary.json", dictionary_path)
+    out = Path(
+        subprocess.run(
+            command, check=True, capture_output=True, text=True, cwd=ROOT
+        ).stdout.strip()
+    )
+    _write_rust_image(
+        stick,
+        out / f"{crate}.elf",
+        out / f"{crate}.uf2" if "uf2_family" in board else None,
+        out / "dictionary.json",
+    )
 
 
-def build_images(sticks: dict[str, Stick], rust_only: bool = False) -> None:
+def release_name(stick: Stick) -> str:
+    """What the release calls the stick's board, as in `proves_radio_stick_v2-rust.elf`."""
+    if is_rust_build(stick):
+        return rust_boards()[rust_board_name(stick)]["release_name"]
+    return stick.build
+
+
+def install_images(sticks: dict[str, Stick], source: Path) -> None:
+    """Install each stick's Rust firmware from `source`, a directory of the
+    files a release carries: `<name>-rust.elf`, `<name>-rust.uf2` (RP2350
+    boards) and `dictionary.json`. Fails when a stick's ELF or the
+    dictionary is missing."""
+    for stick in {stick.build: stick for stick in sticks.values()}.values():
+        name = release_name(stick)
+        uf2_file = source / f"{name}-rust.uf2"
+        _write_rust_image(
+            stick,
+            _existing(source / f"{name}-rust.elf"),
+            uf2_file if uf2_file.is_file() else None,
+            _existing(source / "dictionary.json"),
+        )
+
+
+def build_images(sticks: dict[str, Stick]) -> None:
     """Build each distinct image the bench needs and copy it into hil-images/.
-    `rust_only` leaves out the F Prime images, for a bench whose other sticks
-    run an image that was downloaded.
 
     Each build keeps its own build cache, so a rebuild is incremental. A
     cache that never finished generating, or was generated for another
@@ -293,8 +327,6 @@ def build_images(sticks: dict[str, Stick], rust_only: bool = False) -> None:
     for stick in {stick.build: stick for stick in sticks.values()}.values():
         if is_rust_build(stick):
             _build_rust_image(stick)
-            continue
-        if rust_only:
             continue
         cache = ROOT / f"build-hil-{stick.build}"
         stamp = cache / GENERATED_STAMP
@@ -940,11 +972,12 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
         help="make the stick with this CI build stick one (default: the bench file's roles)",
     )
     commands = parser.add_subparsers(dest="command", required=True)
-    build = commands.add_parser("build")
-    build.add_argument(
-        "--rust-only",
-        action="store_true",
-        help="build only the Rust images (the other sticks' images are downloaded)",
+    commands.add_parser("build")
+    install = commands.add_parser("install")
+    install.add_argument(
+        "source",
+        type=Path,
+        help="a directory of <name>-rust.elf, <name>-rust.uf2 and dictionary.json files",
     )
     commands.add_parser("gds")
     commands.add_parser("recover")
@@ -968,7 +1001,9 @@ def main(argv: list[str]) -> int:
     sticks = load(args.bench, args.near)
     match args.command:
         case "build":
-            build_images(sticks, rust_only=args.rust_only)
+            build_images(sticks)
+        case "install":
+            install_images(sticks, args.source)
         case "recover":
             recover(sticks)
         case "flash":

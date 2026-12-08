@@ -114,7 +114,11 @@ check-no-gds:
 
 .PHONY: images
 images: ## Build every bench stick's image into hil-images/
-	$(BENCH_PY) build$(if $(RUST_ONLY), --rust-only)
+	$(BENCH_PY) build
+
+.PHONY: install-images
+install-images: ## Install the Rust images in SRC (a directory of <name>-rust.elf files) into hil-images/
+	$(BENCH_PY) install "$(SRC)"
 
 .PHONY: gds
 gds: check-no-gds ## Run a GDS with the web UI on stick one
