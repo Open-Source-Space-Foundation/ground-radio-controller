@@ -253,15 +253,14 @@ jobs:
           fi
           gh release upload "$tag" release-assets/* --clobber
 
-  # Tests one board on a hardware-in-the-loop bench: flashes it with the image
-  # `build` made, flashes its peer at the other end of the RF link with the
-  # peer board's image from the latest passing run on main, and runs the tests
+  # Tests one board on a hardware-in-the-loop bench: flashes it with the Rust
+  # firmware built from this commit, flashes its peer at the other end of the
+  # RF link with the Rust firmware of the latest release, and runs the tests
   # with the board under test as stick one. The runner's bench file ($BENCH,
   # set in the runner's .env) says which sticks are plugged in; test/README.md
   # describes the bench and the runner setup.
   hil:
     name: hil (${{ matrix.dut }})
-    needs: build
     # A self-hosted runner must never run code from a fork's pull request.
     if: >-
       github.event_name == 'push' ||
@@ -270,8 +269,7 @@ jobs:
     runs-on: [self-hosted, grc-hil] # zizmor: ignore[self-hosted-runner]
     timeout-minutes: 45
     permissions:
-      contents: read # checks out the repository
-      actions: read # downloads the peer's image from an earlier run
+      contents: read # checks out the repository and downloads the peer's release assets
     strategy:
       fail-fast: false
       matrix:
@@ -307,8 +305,8 @@ jobs:
 
       # The stick under test runs the Rust firmware: the runner's bench file
       # names it by its F Prime build, and this copy names it `rust-v3` or
-      # `rust-v2` instead, which test/bench.py builds with Nix. Its peer still
-      # runs the image from main, until main has a Rust release to flash.
+      # `rust-v2` instead, which test/bench.py builds with Nix. Its peer keeps its
+      # name, and its image is the release's, downloaded below.
       - name: Test the Rust firmware on the stick under test
         env:
           DUT: ${{ matrix.dut }}
@@ -324,12 +322,12 @@ jobs:
         shell: devshell-bash {0}
         run: make images RUST_ONLY=1
 
-      - name: Download the peer's image from main
+      - name: Download the peer's firmware from the latest release
         env:
           GH_TOKEN: ${{ github.token }}
           PEER: ${{ matrix.peer }}
         shell: devshell-bash {0}
-        run: scripts/fetch-main-image.sh "$PEER"
+        run: scripts/fetch-release-image.sh "$PEER"
 
       # An earlier job can leave sticks off USB or probes not answering; this
       # resets those sticks, the runner's USB controller, or the USB power,

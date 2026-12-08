@@ -127,10 +127,10 @@ per board. Each run:
    as soon as the bench is whole, then resets once a stick it finds in
    BOOTSEL; it recovers again before each suite after the first, and before
    a test whose stick reset fails;
-2. flashes the board under test with the image `build` just made;
-3. flashes its peer, the other stick, with the peer board's image from the
-   latest passing run on `main` (`scripts/fetch-main-image.sh`), so a failure
-   points at the change and not at both ends of the link;
+2. flashes the board under test with the Rust firmware `build` just made;
+3. flashes its peer, the other stick, with the Rust firmware of the latest
+   release (`scripts/fetch-release-image.sh`), so a failure points at the
+   change and not at both ends of the link;
 4. runs the one-board and two-board suites with the board under test as stick
    one (`NEAR`), so the GDS watches it and the `family` tests follow it, plus
    the long suite on pushes to `main`;

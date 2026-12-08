@@ -332,7 +332,7 @@
           # Sets up the HIL runner (ansible/).
           ansible
           ansible-lint
-          # Fetches the peer's image from main in the hil job.
+          # Downloads the peer's release in the hil job.
           gh
           # Checks commit messages are conventional commits (commit-msg hook).
           cocogitto

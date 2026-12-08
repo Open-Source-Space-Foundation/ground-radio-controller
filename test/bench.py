@@ -282,7 +282,8 @@ def _build_rust_image(stick: Stick) -> None:
 
 def build_images(sticks: dict[str, Stick], rust_only: bool = False) -> None:
     """Build each distinct image the bench needs and copy it into hil-images/.
-    `rust_only` leaves out the F Prime images, for a bench that downloads them.
+    `rust_only` leaves out the F Prime images, for a bench whose other sticks
+    run an image that was downloaded.
 
     Each build keeps its own build cache, so a rebuild is incremental. A
     cache that never finished generating, or was generated for another
@@ -943,7 +944,7 @@ def _arguments(argv: list[str]) -> argparse.Namespace:
     build.add_argument(
         "--rust-only",
         action="store_true",
-        help="build only the Rust images (the F Prime ones are downloaded)",
+        help="build only the Rust images (the other sticks' images are downloaded)",
     )
     commands.add_parser("gds")
     commands.add_parser("recover")
