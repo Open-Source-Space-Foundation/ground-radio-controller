@@ -284,7 +284,6 @@ mod tests {
         assert_eq!(found[1].0, APID_TELEMETRY);
         assert!(found[1].2.ends_with(hash.as_bytes()));
 
-        // Re-reporting FirmwareVersion on a later VERSION command still sends it.
         downlink.record_telemetry(Telemetry::FirmwareVersion(hash), 20);
         let second = *downlink.take_frame(30).unwrap();
         let second_found = packets(&second);

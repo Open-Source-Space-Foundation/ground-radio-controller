@@ -7,6 +7,12 @@
 //! that call the generic functions here with its own driver type.
 #![no_std]
 
+#[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
+pub(crate) static MOCK_CLOCK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 pub mod board;
 #[doc(hidden)]
 pub use defmt;

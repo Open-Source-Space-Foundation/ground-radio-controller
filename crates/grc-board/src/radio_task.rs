@@ -2,9 +2,10 @@
 //! on command. The policy is `grc_stick::radio::Machine`; this file awaits the
 //! real events and carries out the action it returns.
 
-use crate::bus::{Bus, Packet, RadioCommand, now_ms};
+use crate::bus::{Bus, Packet, RadioRequest, now_ms};
+use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
-use embassy_futures::select::{Either4, select4};
+use embassy_futures::select::{Either, Either4, select, select4};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use grc_fprime::{
     ContinuousWaveRejectReason, ContinuousWaveState, Event, LoRaMode, SendFailureCause, Telemetry,
@@ -15,10 +16,10 @@ use grc_stick::config::{
     BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_CW_DURATION_S, MAX_LORA_PAYLOAD,
     RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
 };
-use grc_stick::control::Report;
+use grc_stick::control::{RadioOp, Report};
 use grc_stick::link::{build_packet, strip_header};
 use grc_stick::pool::Handle;
-use grc_stick::radio::{Action, Input, Machine, State};
+use grc_stick::radio::{Action, Input, Machine};
 use grc_stick::throttle::Throttle;
 
 /// Longest a send may take: more than the air time of the largest frame at
@@ -123,27 +124,18 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
         ContinuousWaveState::Off,
     )));
     loop {
-        let in_cw = matches!(machine.state(), State::ContinuousWave { .. });
-        let deadline = match machine.state() {
-            State::ReArmWait { deadline_ms } | State::ContinuousWave { deadline_ms } => {
-                Some(Instant::from_millis(deadline_ms))
-            }
-            _ => None,
-        };
+        let deadline = machine.deadline_ms().map(Instant::from_millis);
         let event = select4(
+            bus.radio_command.receive(),
             async {
-                if !in_cw {
+                if machine.accepts_uplink() {
                     bus.uplink.receive().await
                 } else {
                     core::future::pending().await
                 }
             },
-            bus.radio_command.receive(),
             async {
-                if started
-                    && !in_cw
-                    && !matches!(machine.state(), State::Failed | State::ReArmWait { .. })
-                {
+                if machine.accepts_irq() {
                     radio.irq().await
                 } else {
                     core::future::pending().await
@@ -158,65 +150,11 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
         )
         .await;
         match event {
-            Either4::First(handle) => {
+            Either4::First(req) => {
+                handle_command(&mut radio, &mut machine, &mut stats, bus, req).await
+            }
+            Either4::Second(handle) => {
                 uplink(&mut radio, &mut machine, &mut stats, bus, handle).await
-            }
-            Either4::Second(RadioCommand::SetFrequency {
-                seq,
-                hz,
-                deadline_ms,
-            }) => {
-                change_link(
-                    &mut radio,
-                    &mut machine,
-                    &mut stats,
-                    bus,
-                    (seq, Change::Frequency(hz), deadline_ms),
-                )
-                .await
-            }
-            Either4::Second(RadioCommand::SetSpreadingFactor {
-                seq,
-                sf,
-                deadline_ms,
-            }) => {
-                change_link(
-                    &mut radio,
-                    &mut machine,
-                    &mut stats,
-                    bus,
-                    (seq, Change::SpreadingFactor(sf), deadline_ms),
-                )
-                .await
-            }
-            Either4::Second(RadioCommand::SetTransmit {
-                seq,
-                enabled,
-                deadline_ms,
-            }) => {
-                set_transmit(
-                    &mut radio,
-                    &mut machine,
-                    &mut stats,
-                    bus,
-                    (seq, enabled, deadline_ms),
-                )
-                .await
-            }
-            Either4::Second(RadioCommand::ContinuousWave {
-                seq,
-                active,
-                duration_s,
-                deadline_ms,
-            }) => {
-                continuous_wave(
-                    &mut radio,
-                    &mut machine,
-                    &mut stats,
-                    bus,
-                    (seq, active, duration_s, deadline_ms),
-                )
-                .await
             }
             Either4::Third(Ok(())) => packet(&mut radio, &mut machine, &mut stats, bus).await,
             Either4::Third(Err(error)) => {
@@ -225,15 +163,6 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
             }
             Either4::Fourth(()) => on_timer(&mut radio, &mut machine, &mut stats, bus).await,
         }
-    }
-}
-
-/// Clears `bus.tx_in_flight` on drop so timeouts or cancellations never leave it stuck.
-struct TxGuard<'a>(&'a Bus);
-
-impl Drop for TxGuard<'_> {
-    fn drop(&mut self) {
-        self.0.tx_in_flight.store(false, Ordering::Release);
     }
 }
 
@@ -258,25 +187,52 @@ async fn uplink<R: Radio>(
             let len = bus
                 .pool
                 .lock(|pool| build_packet(pool.borrow().get(handle), &mut packet));
+            let mut pending_cmd: Option<RadioRequest> = None;
             let sent: Result<usize, SendFailureCause> = match len.and_then(|len| packet.get(..len))
             {
                 Some(_) if !on_carrier => Err(SendFailureCause::CarrierUnsettled),
                 Some(bytes) => {
-                    bus.tx_in_flight.store(true, Ordering::Release);
-                    let _tx_guard = TxGuard(bus);
                     if GRC_INJECT_TX_TIMEOUT.swap(0, Ordering::AcqRel) != 0 {
                         defmt::warn!("radio send: timed out (injected)");
                         Err(SendFailureCause::TxTimeout)
                     } else {
-                        match with_timeout(TX_TIMEOUT, radio.send(bytes)).await {
-                            Ok(Ok(())) => Ok(bytes.len()),
-                            Ok(Err(error)) => {
-                                defmt::warn!("radio send: {}", defmt::Debug2Format(&error));
-                                Err(failure_cause(error.kind()))
-                            }
-                            Err(_timed_out) => {
-                                defmt::warn!("radio send: timed out");
-                                Err(SendFailureCause::TxTimeout)
+                        let mut send_fut = pin!(with_timeout(TX_TIMEOUT, radio.send(bytes)));
+                        loop {
+                            match select(send_fut.as_mut(), async {
+                                if pending_cmd.is_none() {
+                                    bus.radio_command.receive().await
+                                } else {
+                                    core::future::pending().await
+                                }
+                            })
+                            .await
+                            {
+                                Either::First(Ok(Ok(()))) => break Ok(bytes.len()),
+                                Either::First(Ok(Err(error))) => {
+                                    defmt::warn!("radio send: {}", defmt::Debug2Format(&error));
+                                    break Err(failure_cause(error.kind()));
+                                }
+                                Either::First(Err(_timed_out)) => {
+                                    defmt::warn!("radio send: timed out");
+                                    break Err(SendFailureCause::TxTimeout);
+                                }
+                                Either::Second(req) => {
+                                    if now_ms() >= req.deadline_ms {
+                                        bus.radio_reply.signal((req.seq, false));
+                                    } else if let RadioOp::StartCw { duration_s } = req.op {
+                                        let duration_ms =
+                                            u64::from(duration_s).saturating_mul(1_000);
+                                        if let Action::RejectCw(reason) =
+                                            machine.step(Input::StartCw { duration_ms }, now_ms())
+                                        {
+                                            reject_cw(bus, req.seq, reason);
+                                        } else {
+                                            bus.radio_reply.signal((req.seq, false));
+                                        }
+                                    } else {
+                                        pending_cmd = Some(req);
+                                    }
+                                }
                             }
                         }
                     }
@@ -303,6 +259,9 @@ async fn uplink<R: Radio>(
                         bus.report(Report::Event(Event::SendFailed { status: cause }));
                     }
                 }
+            }
+            if let Some(req) = pending_cmd {
+                handle_command(radio, machine, stats, bus, req).await;
             }
         }
         Action::DropTxDisabled => {
@@ -363,11 +322,51 @@ async fn settle<R: Radio>(radio: &mut R, stats: &mut Stats) -> bool {
     settled
 }
 
-/// A change to the link the operator asked for.
-#[derive(Clone, Copy)]
-enum Change {
-    Frequency(u32),
-    SpreadingFactor(u8),
+async fn handle_command<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+    req: RadioRequest,
+) {
+    // The sender gave up and told the operator it failed: do not run it now.
+    // Its own timer fires at the deadline, so the deadline itself is late.
+    if now_ms() >= req.deadline_ms {
+        bus.radio_reply.signal((req.seq, false));
+        return;
+    }
+    match req.op {
+        RadioOp::SetFreq(hz) => {
+            change_link(radio, machine, stats, bus, req, Input::SetFreq(hz)).await
+        }
+        RadioOp::SetSpreadingFactor(sf) => {
+            change_link(
+                radio,
+                machine,
+                stats,
+                bus,
+                req,
+                Input::SetSpreadingFactor(sf),
+            )
+            .await
+        }
+        RadioOp::SetTransmit(enabled) => {
+            set_transmit(radio, machine, stats, bus, req.seq, enabled).await
+        }
+        RadioOp::StartCw { duration_s } => {
+            start_cw(
+                radio,
+                machine,
+                stats,
+                bus,
+                req.seq,
+                duration_s,
+                req.deadline_ms,
+            )
+            .await
+        }
+        RadioOp::StopCw => stop_cw_command(radio, machine, stats, bus, req.seq).await,
+    }
 }
 
 async fn change_link<R: Radio>(
@@ -375,18 +374,9 @@ async fn change_link<R: Radio>(
     machine: &mut Machine,
     stats: &mut Stats,
     bus: &Bus,
-    (seq, change, deadline_ms): (u32, Change, u64),
+    req: RadioRequest,
+    input: Input,
 ) {
-    // The sender gave up and told the operator it failed: do not run it now.
-    // Its own timer fires at the deadline, so the deadline itself is late.
-    if now_ms() >= deadline_ms {
-        bus.radio_reply.signal((seq, false));
-        return;
-    }
-    let input = match change {
-        Change::Frequency(hz) => Input::SetFreq(hz),
-        Change::SpreadingFactor(sf) => Input::SetSpreadingFactor(sf),
-    };
     match machine.step(input, now_ms()) {
         Action::Retune(hz) => {
             let applied =
@@ -394,24 +384,24 @@ async fn change_link<R: Radio>(
             // One that failed, or that ended after the sender gave up and told
             // the operator it failed, must leave the confirmed setting in
             // place: the report is the truth.
-            let kept = applied && now_ms() < deadline_ms;
+            let kept = applied && now_ms() < req.deadline_ms;
             if kept {
                 stats.confirmed_hz = hz;
                 stats.carrier_dirty = false;
             }
-            conclude(radio, machine, stats, bus, (seq, kept)).await;
+            conclude(radio, machine, stats, bus, (req.seq, kept)).await;
         }
         Action::SetSpreadingFactor(sf) => {
             let applied =
                 set_sf(radio, stats, sf).await && worked("start_rx", radio.start_rx().await);
-            let kept = applied && now_ms() < deadline_ms;
+            let kept = applied && now_ms() < req.deadline_ms;
             if kept {
                 stats.confirmed_sf = sf;
                 stats.sf_dirty = false;
             }
-            conclude(radio, machine, stats, bus, (seq, kept)).await;
+            conclude(radio, machine, stats, bus, (req.seq, kept)).await;
         }
-        _ => bus.radio_reply.signal((seq, false)),
+        _ => bus.radio_reply.signal((req.seq, false)),
     }
 }
 
@@ -439,34 +429,136 @@ async fn set_transmit<R: Radio>(
     machine: &mut Machine,
     stats: &mut Stats,
     bus: &Bus,
-    (seq, enabled, deadline_ms): (u32, bool, u64),
+    seq: u32,
+    enabled: bool,
 ) {
-    if now_ms() >= deadline_ms {
-        bus.radio_reply.signal((seq, false));
-        return;
-    }
-    match machine.step(Input::SetTransmit(enabled), now_ms()) {
+    let ok = match machine.step(Input::SetTransmit(enabled), now_ms()) {
         Action::SetTransmit(enabled) => {
-            let (event, state) = if enabled {
+            if enabled {
                 stats.tx_dropped_throttle.clear();
-                (Event::TransmitEnabled, TransmitState::Enabled)
-            } else {
-                (Event::TransmitDisabled, TransmitState::Disabled)
-            };
-            bus.report(Report::Event(event));
-            bus.report(Report::Telemetry(Telemetry::TransmitState(state)));
-            bus.radio_reply.signal((seq, true));
+            }
+            report_transmit_state(bus, enabled);
+            true
         }
         Action::StopCwAndDisableTx => {
-            stop_cw_and_resume(radio, machine, stats, bus).await;
-            bus.report(Report::Event(Event::TransmitDisabled));
-            bus.report(Report::Telemetry(Telemetry::TransmitState(
-                TransmitState::Disabled,
-            )));
+            let stopped = stop_cw_and_resume(radio, machine, stats, bus).await;
+            report_transmit_state(bus, false);
+            stopped
+        }
+        _ => false,
+    };
+    bus.radio_reply.signal((seq, ok));
+}
+
+fn report_transmit_state(bus: &Bus, enabled: bool) {
+    let (event, state) = if enabled {
+        (Event::TransmitEnabled, TransmitState::Enabled)
+    } else {
+        (Event::TransmitDisabled, TransmitState::Disabled)
+    };
+    bus.report(Report::Event(event));
+    bus.report(Report::Telemetry(Telemetry::TransmitState(state)));
+}
+
+fn reject_cw(bus: &Bus, seq: u32, reason: ContinuousWaveRejectReason) {
+    bus.report(Report::Event(Event::ContinuousWaveRejected { reason }));
+    bus.radio_reply.signal((seq, false));
+}
+
+async fn start_cw<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+    seq: u32,
+    duration_s: u32,
+    deadline_ms: u64,
+) {
+    if !radio.supports_cw() {
+        reject_cw(bus, seq, ContinuousWaveRejectReason::Unsupported);
+        return;
+    }
+    let bounded_s = duration_s.min(MAX_CW_DURATION_S);
+    let duration_ms = u64::from(bounded_s).saturating_mul(1_000);
+    match machine.step(Input::StartCw { duration_ms }, now_ms()) {
+        Action::StartCw => {
+            let ready = settle(radio, stats).await;
+            let started = ready && worked("start_cw", radio.start_cw().await);
+            let kept = started && now_ms() < deadline_ms;
+            if kept {
+                bus.report(Report::Event(Event::ContinuousWaveChanged {
+                    state: ContinuousWaveState::On,
+                    duration_s: bounded_s,
+                }));
+                bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
+                    ContinuousWaveState::On,
+                )));
+                bus.radio_reply.signal((seq, true));
+            } else {
+                machine.step(Input::StopCw, now_ms());
+                let _stopped = halt_cw_to_rx(radio, machine, stats).await;
+                bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
+                    ContinuousWaveState::Off,
+                )));
+                reject_cw(bus, seq, ContinuousWaveRejectReason::RadioFailed);
+            }
+        }
+        Action::ExtendCw => {
+            bus.report(Report::Event(Event::ContinuousWaveChanged {
+                state: ContinuousWaveState::On,
+                duration_s: bounded_s,
+            }));
             bus.radio_reply.signal((seq, true));
         }
+        Action::RejectCw(reason) => reject_cw(bus, seq, reason),
         _ => bus.radio_reply.signal((seq, false)),
     }
+}
+
+async fn stop_cw_command<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+    seq: u32,
+) {
+    let ok = if machine.step(Input::StopCw, now_ms()) == Action::StopCw {
+        stop_cw_and_resume(radio, machine, stats, bus).await
+    } else {
+        true
+    };
+    bus.radio_reply.signal((seq, ok));
+}
+
+/// Stops CW on the chip, settles link settings, and restarts RX. Returns
+/// whether `stop_cw` itself succeeded.
+async fn halt_cw_to_rx<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats) -> bool {
+    let stopped = worked("stop_cw", radio.stop_cw().await);
+    let settled = settle(radio, stats).await;
+    let resumed = stopped && settled && worked("start_rx", radio.start_rx().await);
+    if !resumed {
+        machine.step(Input::RetuneFailed, now_ms());
+    }
+    stopped
+}
+
+async fn stop_cw_and_resume<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+) -> bool {
+    let stopped = halt_cw_to_rx(radio, machine, stats).await;
+    if stopped {
+        bus.report(Report::Event(Event::ContinuousWaveChanged {
+            state: ContinuousWaveState::Off,
+            duration_s: 0,
+        }));
+        bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
+            ContinuousWaveState::Off,
+        )));
+    }
+    stopped
 }
 
 async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
@@ -536,109 +628,12 @@ fn read_lost(machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
     }
 }
 
-async fn continuous_wave<R: Radio>(
-    radio: &mut R,
-    machine: &mut Machine,
-    stats: &mut Stats,
-    bus: &Bus,
-    (seq, active, duration_s, deadline_ms): (u32, bool, u32, u64),
-) {
-    if now_ms() >= deadline_ms {
-        bus.radio_reply.signal((seq, false));
-        return;
-    }
-    if active {
-        if !radio.supports_cw() {
-            bus.report(Report::Event(Event::ContinuousWaveRejected {
-                reason: ContinuousWaveRejectReason::Unsupported,
-            }));
-            bus.radio_reply.signal((seq, false));
-            return;
-        }
-        let bounded_s = duration_s.min(MAX_CW_DURATION_S);
-        let duration_ms = u64::from(bounded_s).saturating_mul(1_000);
-        match machine.step(Input::StartCw { duration_ms }, now_ms()) {
-            Action::StartCw => {
-                let ready = settle(radio, stats).await;
-                if ready && worked("start_cw", radio.start_cw().await) {
-                    bus.report(Report::Event(Event::ContinuousWaveChanged {
-                        state: ContinuousWaveState::On,
-                        duration_s: bounded_s,
-                    }));
-                    bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
-                        ContinuousWaveState::On,
-                    )));
-                    bus.radio_reply.signal((seq, true));
-                } else {
-                    machine.step(Input::StopCw, now_ms());
-                    let stopped = worked("stop_cw", radio.stop_cw().await);
-                    let settled = settle(radio, stats).await;
-                    let resumed = stopped && settled && worked("start_rx", radio.start_rx().await);
-                    if !resumed {
-                        machine.step(Input::RetuneFailed, now_ms());
-                    }
-                    bus.report(Report::Event(Event::ContinuousWaveRejected {
-                        reason: ContinuousWaveRejectReason::RadioFailed,
-                    }));
-                    bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
-                        ContinuousWaveState::Off,
-                    )));
-                    bus.radio_reply.signal((seq, false));
-                }
-            }
-            Action::RejectCwBusy => {
-                bus.report(Report::Event(Event::ContinuousWaveRejected {
-                    reason: ContinuousWaveRejectReason::RadioBusy,
-                }));
-                bus.radio_reply.signal((seq, false));
-            }
-            Action::RejectCwFailed => {
-                bus.report(Report::Event(Event::ContinuousWaveRejected {
-                    reason: ContinuousWaveRejectReason::RadioFailed,
-                }));
-                bus.radio_reply.signal((seq, false));
-            }
-            Action::RejectCwTxDisabled => {
-                bus.report(Report::Event(Event::ContinuousWaveRejected {
-                    reason: ContinuousWaveRejectReason::TransmitDisabled,
-                }));
-                bus.radio_reply.signal((seq, false));
-            }
-            _ => bus.radio_reply.signal((seq, false)),
-        }
-    } else {
-        if machine.step(Input::StopCw, now_ms()) == Action::StopCw {
-            stop_cw_and_resume(radio, machine, stats, bus).await;
-        }
-        bus.radio_reply.signal((seq, true));
-    }
-}
-
-async fn stop_cw_and_resume<R: Radio>(
-    radio: &mut R,
-    machine: &mut Machine,
-    stats: &mut Stats,
-    bus: &Bus,
-) {
-    let stopped = worked("stop_cw", radio.stop_cw().await);
-    let settled = settle(radio, stats).await;
-    let resumed = stopped && settled && worked("start_rx", radio.start_rx().await);
-    if !resumed {
-        machine.step(Input::RetuneFailed, now_ms());
-    }
-    bus.report(Report::Event(Event::ContinuousWaveChanged {
-        state: ContinuousWaveState::Off,
-        duration_s: 0,
-    }));
-    bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
-        ContinuousWaveState::Off,
-    )));
-}
-
 async fn on_timer<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
     match machine.step(Input::Tick, now_ms()) {
         Action::StartRx => rearm(radio, machine, stats, bus).await,
-        Action::StopCw => stop_cw_and_resume(radio, machine, stats, bus).await,
+        Action::StopCw => {
+            let _stopped = stop_cw_and_resume(radio, machine, stats, bus).await;
+        }
         _ => {}
     }
 }
@@ -668,7 +663,6 @@ async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::pin::pin;
     use embassy_futures::poll_once;
     use embassy_time::MockDriver;
     use grc_radio::fake::FakeRadio;
@@ -676,6 +670,7 @@ mod tests {
 
     #[test]
     fn injected_tx_timeout_fires_once_and_recovers_on_next_frame() {
+        let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
         let bus = Bus::new();
         let radio = FakeRadio::new();
         let mut task = pin!(run(radio, &bus, BOOT_FREQUENCY_HZ));

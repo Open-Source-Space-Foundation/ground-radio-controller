@@ -79,7 +79,7 @@ the same release into the GDS; v1.x dictionaries are not compatible.
 | `0x10017009` | `ReferenceDeployment.uhf.SET_FREQ(freq_hz)` | Sets the center frequency in Hz inside the radio module's band. |
 | `0x1001700A` | `ReferenceDeployment.uhf.SET_SPREADING_FACTOR(sf)` | Sets LoRa spreading factor (`7` or `8`). Boots at `8`; not persisted. |
 | `0x1001700B` | `ReferenceDeployment.uhf.TRANSMIT(state)` | Enables or disables uplink TX (`ENABLED` / `DISABLED`). Boots `ENABLED`. Stops active CW when disabled. |
-| `0x1001700C` | `ReferenceDeployment.uhf.CONTINUOUS_WAVE(state, duration_s)` | Starts an unmodulated carrier bounded by firmware max (`60 s`) or stops it. Refused while TX is disabled or busy. |
+| `0x1001700C` | `ReferenceDeployment.uhf.CONTINUOUS_WAVE(state, duration_s)` | Starts an unmodulated carrier bounded by firmware max (`30 s`) or stops it. Refused while TX is disabled or busy. |
 | `0x1001E000` | `ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER(key)` | Opens the 30 s bootloader-entry window for the board matching `key`. |
 | `0x1001E001` | `ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER(key)` | Reboots into ROM BOOTSEL if armed (RP2350); reports `BootloaderUnsupported` on v3. |
 

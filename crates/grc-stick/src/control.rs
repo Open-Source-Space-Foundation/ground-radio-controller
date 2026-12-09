@@ -16,36 +16,44 @@ pub enum Report {
     Telemetry(Telemetry),
 }
 
+/// A command delegated to the radio task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RadioOp {
+    /// Retune the radio to this range-checked frequency in hertz.
+    SetFreq(u32),
+    /// Change the LoRa spreading factor (range-checked).
+    SetSpreadingFactor(u8),
+    /// Enable or disable uplink transmission.
+    SetTransmit(bool),
+    /// Start an unmodulated continuous wave carrier for a clamped duration in seconds.
+    StartCw {
+        /// Clamped duration in seconds (`1..=MAX_CW_DURATION_S`).
+        duration_s: u32,
+    },
+    /// Stop any active continuous wave carrier.
+    StopCw,
+}
+
+impl RadioOp {
+    /// The dictionary opcode answered once this radio operation finishes.
+    #[must_use]
+    pub const fn opcode(self) -> u32 {
+        match self {
+            Self::SetFreq(_) => grc_fprime::opcode::SET_FREQ,
+            Self::SetSpreadingFactor(_) => grc_fprime::opcode::SET_SPREADING_FACTOR,
+            Self::SetTransmit(_) => grc_fprime::opcode::TRANSMIT,
+            Self::StartCw { .. } | Self::StopCw => grc_fprime::opcode::CONTINUOUS_WAVE,
+        }
+    }
+}
+
 /// What the tasks must do after a command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Effect {
     /// Nothing more.
     None,
-    /// Retune the radio, then call [`Control::set_freq_done`].
-    SetFreq {
-        /// The frequency in hertz, already range-checked.
-        freq_hz: u32,
-    },
-    /// Change the spreading factor, then call
-    /// [`Control::set_spreading_factor_done`].
-    SetSpreadingFactor {
-        /// The spreading factor, already range-checked.
-        sf: u8,
-    },
-    /// Enable or disable uplink transmission, then call
-    /// [`Control::set_transmit_done`].
-    SetTransmit {
-        /// Whether uplink transmission should be enabled.
-        enabled: bool,
-    },
-    /// Turn continuous wave on or off, then call
-    /// [`Control::set_continuous_wave_done`].
-    SetContinuousWave {
-        /// Whether to start (`true`) or stop (`false`) continuous wave.
-        active: bool,
-        /// Clamped duration in seconds (`0` when stopping).
-        duration_s: u32,
-    },
+    /// Run a radio command, then call [`Control::radio_op_done`].
+    Radio(RadioOp),
     /// Flush the TM frame, then reboot into BOOTSEL (section 6.3).
     EnterBootsel,
     /// Flush the TM frame, then warm-restart the stick.
@@ -156,7 +164,7 @@ impl Control {
                     complete(opcode, CmdResponse::ValidationError, report);
                     Effect::None
                 } else {
-                    Effect::SetFreq { freq_hz }
+                    Effect::Radio(RadioOp::SetFreq(freq_hz))
                 }
             }
             Command::SetSpreadingFactor { sf } => {
@@ -165,28 +173,24 @@ impl Control {
                     complete(opcode, CmdResponse::ValidationError, report);
                     Effect::None
                 } else {
-                    Effect::SetSpreadingFactor { sf }
+                    Effect::Radio(RadioOp::SetSpreadingFactor(sf))
                 }
             }
-            Command::Transmit { state } => Effect::SetTransmit {
-                enabled: state == TransmitState::Enabled,
-            },
+            Command::Transmit { state } => {
+                Effect::Radio(RadioOp::SetTransmit(state == TransmitState::Enabled))
+            }
             Command::ContinuousWave { state, duration_s } => match state {
                 ContinuousWaveState::On => {
                     if duration_s == 0 {
                         complete(opcode, CmdResponse::ValidationError, report);
                         Effect::None
                     } else {
-                        Effect::SetContinuousWave {
-                            active: true,
+                        Effect::Radio(RadioOp::StartCw {
                             duration_s: duration_s.min(MAX_CW_DURATION_S),
-                        }
+                        })
                     }
                 }
-                ContinuousWaveState::Off => Effect::SetContinuousWave {
-                    active: false,
-                    duration_s: 0,
-                },
+                ContinuousWaveState::Off => Effect::Radio(RadioOp::StopCw),
             },
             Command::ArmBootloader { key } => {
                 self.bootloader_command(Input::Arm { key }, opcode, now_ms, report)
@@ -204,44 +208,14 @@ impl Control {
         complete(grc_fprime::opcode::FLUSH, CmdResponse::Ok, report);
     }
 
-    /// Answers a `SET_FREQ` the radio task has finished.
-    pub fn set_freq_done(&self, retuned: bool, report: &mut impl FnMut(Report)) {
-        let response = if retuned {
-            CmdResponse::Ok
-        } else {
-            CmdResponse::ExecutionError
-        };
-        complete(grc_fprime::opcode::SET_FREQ, response, report);
-    }
-
-    /// Answers a `SET_SPREADING_FACTOR` the radio task has finished.
-    pub fn set_spreading_factor_done(&self, changed: bool, report: &mut impl FnMut(Report)) {
-        let response = if changed {
-            CmdResponse::Ok
-        } else {
-            CmdResponse::ExecutionError
-        };
-        complete(grc_fprime::opcode::SET_SPREADING_FACTOR, response, report);
-    }
-
-    /// Answers a `TRANSMIT` the radio task has finished.
-    pub fn set_transmit_done(&self, ok: bool, report: &mut impl FnMut(Report)) {
+    /// Answers a [`RadioOp`] the radio task has finished.
+    pub fn radio_op_done(&self, op: RadioOp, ok: bool, report: &mut impl FnMut(Report)) {
         let response = if ok {
             CmdResponse::Ok
         } else {
             CmdResponse::ExecutionError
         };
-        complete(grc_fprime::opcode::TRANSMIT, response, report);
-    }
-
-    /// Answers a `CONTINUOUS_WAVE` the radio task has finished.
-    pub fn set_continuous_wave_done(&self, ok: bool, report: &mut impl FnMut(Report)) {
-        let response = if ok {
-            CmdResponse::Ok
-        } else {
-            CmdResponse::ExecutionError
-        };
-        complete(grc_fprime::opcode::CONTINUOUS_WAVE, response, report);
+        complete(op.opcode(), response, report);
     }
 
     fn dispatch(&mut self, opcode: u32, report: &mut impl FnMut(Report)) {
@@ -411,12 +385,7 @@ mod tests {
             }),
             0,
         );
-        assert_eq!(
-            effect,
-            Effect::SetFreq {
-                freq_hz: 437_000_000
-            }
-        );
+        assert_eq!(effect, Effect::Radio(RadioOp::SetFreq(437_000_000)));
         assert_eq!(events(&reports).len(), 1, "the reply waits for the radio");
     }
 
@@ -441,7 +410,7 @@ mod tests {
         let mut control = Control::new(KEY, RANGE);
         for freq_hz in [410_000_000, 493_000_000] {
             let (effect, _) = run(&mut control, Ok(Command::SetFreq { freq_hz }), 0);
-            assert_eq!(effect, Effect::SetFreq { freq_hz });
+            assert_eq!(effect, Effect::Radio(RadioOp::SetFreq(freq_hz)));
         }
     }
 
@@ -449,7 +418,7 @@ mod tests {
     fn a_finished_set_freq_is_answered() {
         let control = Control::new(KEY, RANGE);
         let mut ok = Vec::new();
-        control.set_freq_done(true, &mut |r| ok.push(r));
+        control.radio_op_done(RadioOp::SetFreq(437_000_000), true, &mut |r| ok.push(r));
         assert_eq!(
             ok,
             [Report::Event(Event::OpCodeCompleted {
@@ -457,7 +426,9 @@ mod tests {
             })]
         );
         let mut failed = Vec::new();
-        control.set_freq_done(false, &mut |r| failed.push(r));
+        control.radio_op_done(RadioOp::SetFreq(437_000_000), false, &mut |r| {
+            failed.push(r)
+        });
         assert_eq!(
             failed,
             [Report::Event(Event::OpCodeError {
@@ -472,7 +443,7 @@ mod tests {
         let mut control = Control::new(KEY, RANGE);
         for sf in [7, 8] {
             let (effect, _) = run(&mut control, Ok(Command::SetSpreadingFactor { sf }), 0);
-            assert_eq!(effect, Effect::SetSpreadingFactor { sf });
+            assert_eq!(effect, Effect::Radio(RadioOp::SetSpreadingFactor(sf)));
         }
     }
 
@@ -496,7 +467,7 @@ mod tests {
     fn a_finished_spreading_factor_change_is_answered() {
         let control = Control::new(KEY, RANGE);
         let mut ok = Vec::new();
-        control.set_spreading_factor_done(true, &mut |r| ok.push(r));
+        control.radio_op_done(RadioOp::SetSpreadingFactor(7), true, &mut |r| ok.push(r));
         assert_eq!(
             ok,
             [Report::Event(Event::OpCodeCompleted {
@@ -509,7 +480,9 @@ mod tests {
     fn a_failed_spreading_factor_change_is_an_execution_error() {
         let control = Control::new(KEY, RANGE);
         let mut failed = Vec::new();
-        control.set_spreading_factor_done(false, &mut |r| failed.push(r));
+        control.radio_op_done(RadioOp::SetSpreadingFactor(7), false, &mut |r| {
+            failed.push(r)
+        });
         assert_eq!(
             failed,
             [Report::Event(Event::OpCodeError {
@@ -529,7 +502,7 @@ mod tests {
             }),
             0,
         );
-        assert_eq!(effect, Effect::SetTransmit { enabled: false });
+        assert_eq!(effect, Effect::Radio(RadioOp::SetTransmit(false)));
         assert_eq!(events(&reports).len(), 1, "the reply waits for the radio");
 
         let (effect, _) = run(
@@ -539,14 +512,14 @@ mod tests {
             }),
             1,
         );
-        assert_eq!(effect, Effect::SetTransmit { enabled: true });
+        assert_eq!(effect, Effect::Radio(RadioOp::SetTransmit(true)));
     }
 
     #[test]
     fn a_finished_transmit_command_is_answered() {
         let control = Control::new(KEY, RANGE);
         let mut ok = Vec::new();
-        control.set_transmit_done(true, &mut |r| ok.push(r));
+        control.radio_op_done(RadioOp::SetTransmit(false), true, &mut |r| ok.push(r));
         assert_eq!(
             ok,
             [Report::Event(Event::OpCodeCompleted {
@@ -554,7 +527,7 @@ mod tests {
             })]
         );
         let mut failed = Vec::new();
-        control.set_transmit_done(false, &mut |r| failed.push(r));
+        control.radio_op_done(RadioOp::SetTransmit(false), false, &mut |r| failed.push(r));
         assert_eq!(
             failed,
             [Report::Event(Event::OpCodeError {
@@ -756,10 +729,9 @@ mod tests {
         );
         assert_eq!(
             effect,
-            Effect::SetContinuousWave {
-                active: true,
+            Effect::Radio(RadioOp::StartCw {
                 duration_s: MAX_CW_DURATION_S,
-            }
+            })
         );
 
         let (effect, _) = run(
@@ -770,20 +742,16 @@ mod tests {
             }),
             2,
         );
-        assert_eq!(
-            effect,
-            Effect::SetContinuousWave {
-                active: false,
-                duration_s: 0,
-            }
-        );
+        assert_eq!(effect, Effect::Radio(RadioOp::StopCw));
     }
 
     #[test]
     fn a_finished_continuous_wave_is_answered() {
         let control = Control::new(KEY, RANGE);
         let mut ok = Vec::new();
-        control.set_continuous_wave_done(true, &mut |r| ok.push(r));
+        control.radio_op_done(RadioOp::StartCw { duration_s: 5 }, true, &mut |r| {
+            ok.push(r)
+        });
         assert_eq!(
             ok,
             [Report::Event(Event::OpCodeCompleted {
@@ -791,7 +759,7 @@ mod tests {
             })]
         );
         let mut failed = Vec::new();
-        control.set_continuous_wave_done(false, &mut |r| failed.push(r));
+        control.radio_op_done(RadioOp::StopCw, false, &mut |r| failed.push(r));
         assert_eq!(
             failed,
             [Report::Event(Event::OpCodeError {

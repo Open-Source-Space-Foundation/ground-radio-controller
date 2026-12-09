@@ -13,7 +13,6 @@ use grc_stick::throttle::Throttle;
 
 const PACKET: usize = 64;
 
-/// Overflow counter and throttle owned by the data port's receive task.
 struct UplinkQueueHealth {
     overflows: u32,
     throttle: Throttle,
@@ -165,7 +164,6 @@ mod tests {
         assert_eq!(bus.pool.lock(|p| p.borrow().in_use()), UPLINK_QUEUE_DEPTH);
         while bus.reports.try_receive().is_ok() {}
 
-        // 17th..19th frames: pool still has 1 free slot, but queue is full.
         for i in 0..3_u8 {
             feed_frame(&mut detector, &mut health, &bus, 0x80 + i);
         }
@@ -190,7 +188,6 @@ mod tests {
         assert_eq!(overflow_events, u32::from(EVENT_THROTTLE));
         assert_eq!(max_overflows_tlm, 3);
 
-        // Once a frame is dequeued and another enqueues, the throttle clears.
         let taken = bus.uplink.try_receive().unwrap();
         bus.pool.lock(|p| p.borrow_mut().release(taken));
         feed_frame(&mut detector, &mut health, &bus, 0xFE);
@@ -212,7 +209,6 @@ mod tests {
         let mut detector = TcFrameDetector::new();
         let mut health = UplinkQueueHealth::new();
 
-        // Simulate 1 frame in flight on the radio.
         let in_flight = bus.pool.lock(|p| p.borrow_mut().store(&[1, 2, 3])).unwrap();
         for i in 0..UPLINK_QUEUE_DEPTH {
             feed_frame(&mut detector, &mut health, &bus, i as u8);
@@ -220,7 +216,6 @@ mod tests {
         assert_eq!(bus.pool.lock(|p| p.borrow().in_use()), UPLINK_FRAME_BUFFERS);
         while bus.reports.try_receive().is_ok() {}
 
-        // 18th frame hits empty pool while queue is also full.
         feed_frame(&mut detector, &mut health, &bus, 0xAA);
 
         let mut saw_no_buffer = false;

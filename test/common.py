@@ -136,7 +136,72 @@ def set_peer_spreading_factor(stick: bench.Stick, opcode: int, sf: int) -> None:
             if chunk:
                 buf.extend(chunk)
                 if completed.search(buf):
+                    # Finish reading any partial 1024-byte TM frame so a second
+                    # call does not see leftover bytes from this reply.
+                    rem = len(buf) % _TM_FRAME_LEN
+                    if rem:
+                        ctrl.read(_TM_FRAME_LEN - rem)
                     return
     raise AssertionError(
         f"stick {stick.role} did not complete SET_SPREADING_FACTOR({sf}) within 5s"
     )
+
+
+def assert_version_matches(fprime_test_api, stick: bench.Stick) -> None:
+    """Send VERSION and verify events and telemetry match the stick's ELF and board."""
+    expected = bench.firmware_version(bench.elf(stick))
+    start_ev = fprime_test_api.get_event_test_history().size()
+    start_tlm = fprime_test_api.get_telemetry_test_history().size()
+    fprime_test_api.send_and_assert_command("CdhCore.version.VERSION", timeout=5)
+    assert fprime_test_api.await_event(
+        "CdhCore.version.FirmwareVersion",
+        args=[expected],
+        start=start_ev,
+        timeout=2,
+    )
+    assert fprime_test_api.await_event(
+        "CdhCore.version.BoardName",
+        args=[stick.build],
+        start=start_ev,
+        timeout=2,
+    )
+    assert fprime_test_api.await_telemetry(
+        "CdhCore.version.FirmwareVersion",
+        value=expected,
+        start=start_tlm,
+        timeout=2,
+    )
+
+
+def assert_tx_timeout_recovers(
+    fprime_test_api, data_port_one, data_port_two, stick: bench.Stick
+) -> None:
+    """Inject a one-shot TX timeout, verify SendFailed(TX_TIMEOUT), and confirm recovery."""
+    ev_start = fprime_test_api.get_event_test_history().size()
+    tlm_start = fprime_test_api.get_telemetry_test_history().size()
+    bench.inject_tx_timeout(stick)
+    data_port_one.write(tc_frame(b"will-fail"))
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.SendFailed",
+        args=["TX_TIMEOUT"],
+        start=ev_start,
+        timeout=5,
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.SendFailures",
+        value=1,
+        start=tlm_start,
+        timeout=5,
+    )
+    next_frame = tc_frame(b"after-fail")
+    data_port_one.write(next_frame)
+    assert data_port_two.read(len(next_frame)) == next_frame
+
+
+def restart_and_reopen(fprime_test_api, stick: bench.Stick, data_port) -> None:
+    """Close `data_port`, warm-restart `stick`, and reopen `data_port` on the new node."""
+    data_port.close()
+    ports = warm_restart(fprime_test_api, stick)
+    data_port.port = ports.data
+    data_port.open()
+    data_port.reset_input_buffer()

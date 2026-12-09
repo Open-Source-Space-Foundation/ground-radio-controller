@@ -50,8 +50,6 @@ pub struct FakeRadio {
     queued_count: usize,
     /// Fail the next `start_rx` this many times.
     pub fail_start_rx: u8,
-    /// Fail the next `send` with [`RadioErrorKind::Chip`].
-    pub fail_send: bool,
     /// Fail the next `send` with a specific [`RadioErrorKind`].
     pub fail_send_kind: Option<RadioErrorKind>,
     /// Never finish the next `send`, so the caller's timeout fires.
@@ -91,7 +89,6 @@ impl FakeRadio {
             queued: [([0; PACKET], 0); SLOTS],
             queued_count: 0,
             fail_start_rx: 0,
-            fail_send: false,
             fail_send_kind: None,
             hang_send: false,
             fail_init: 0,
@@ -164,9 +161,6 @@ impl Radio for FakeRadio {
         }
         if let Some(kind) = self.fail_send_kind.take() {
             return Err(Failure(kind));
-        }
-        if core::mem::take(&mut self.fail_send) {
-            return Err(Failure(RadioErrorKind::Chip));
         }
         if let (Some(dst), Some(len)) = (
             self.sent.get_mut(self.sent_count),

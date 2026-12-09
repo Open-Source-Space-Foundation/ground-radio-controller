@@ -41,8 +41,11 @@ pub const RADIO_INIT_ATTEMPTS: u8 = 3;
 /// Milliseconds between radio start attempts.
 pub const RADIO_INIT_RETRY_MS: u64 = 100;
 
-/// Longest wait for a `SET_FREQ` reply, in milliseconds.
-pub const SET_FREQ_REPLY_MS: u64 = 2_000;
+/// Longest wait for a radio command reply, in milliseconds.
+pub const RADIO_COMMAND_REPLY_MS: u64 = 2_000;
+
+/// Bounded wait to stop an active CW carrier before resetting or entering BOOTSEL.
+pub const RESET_STOP_CW_MS: u64 = 200;
 
 /// How long the bootloader stays armed, in seconds.
 pub const BOOTLOADER_ARM_WINDOW_S: u32 = 30;

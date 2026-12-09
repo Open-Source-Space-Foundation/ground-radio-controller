@@ -1,18 +1,18 @@
 //! The control port (`if00`): the GDS's commands in, TM frames out.
 
 use crate::board::Board;
-use crate::bus::{Bus, RadioCommand, ResetKind, now_ms};
-use core::sync::atomic::Ordering;
+use crate::bus::{Bus, RadioRequest, ResetKind, now_ms};
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
 use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
-use grc_fprime::{Command, ContinuousWaveRejectReason, Event, Telemetry, decode_command};
+use grc_fprime::{Command, Event, Telemetry, decode_command};
 use grc_stick::config::{
-    BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS,
+    BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, RADIO_COMMAND_REPLY_MS, RESET_FLUSH_DEADLINE_MS,
+    RESET_STOP_CW_MS,
 };
-use grc_stick::control::{Control, Effect, Report};
+use grc_stick::control::{Control, Effect, RadioOp, Report};
 use grc_stick::downlink::Downlink;
 
 const PACKET: usize = 64;
@@ -99,54 +99,18 @@ async fn dispatch(
     let effect = control.handle(decoded, now_ms(), &mut |r| bus.report(r));
     match effect {
         Effect::None => {}
-        Effect::SetFreq { freq_hz } => {
-            let retuned = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::SetFrequency {
-                seq,
-                hz: freq_hz,
-                deadline_ms,
-            })
-            .await;
-            control.set_freq_done(retuned, &mut |r| bus.report(r));
+        Effect::Radio(op) => {
+            let ok = ask_radio(bus, seq, RADIO_COMMAND_REPLY_MS, op).await;
+            control.radio_op_done(op, ok, &mut |r| bus.report(r));
         }
-        Effect::SetSpreadingFactor { sf } => {
-            let changed = ask_radio(bus, seq, |seq, deadline_ms| {
-                RadioCommand::SetSpreadingFactor {
-                    seq,
-                    sf,
-                    deadline_ms,
-                }
-            })
-            .await;
-            control.set_spreading_factor_done(changed, &mut |r| bus.report(r));
+        Effect::EnterBootsel => {
+            let _stopped = ask_radio(bus, seq, RESET_STOP_CW_MS, RadioOp::StopCw).await;
+            bus.reset.signal(ResetKind::Bootsel);
         }
-        Effect::SetTransmit { enabled } => {
-            let ok = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::SetTransmit {
-                seq,
-                enabled,
-                deadline_ms,
-            })
-            .await;
-            control.set_transmit_done(ok, &mut |r| bus.report(r));
+        Effect::Restart => {
+            let _stopped = ask_radio(bus, seq, RESET_STOP_CW_MS, RadioOp::StopCw).await;
+            bus.reset.signal(ResetKind::WarmRestart);
         }
-        Effect::SetContinuousWave { active, duration_s } => {
-            if active && bus.tx_in_flight.load(Ordering::Acquire) {
-                bus.report(Report::Event(Event::ContinuousWaveRejected {
-                    reason: ContinuousWaveRejectReason::RadioBusy,
-                }));
-                control.set_continuous_wave_done(false, &mut |r| bus.report(r));
-            } else {
-                let ok = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::ContinuousWave {
-                    seq,
-                    active,
-                    duration_s,
-                    deadline_ms,
-                })
-                .await;
-                control.set_continuous_wave_done(ok, &mut |r| bus.report(r));
-            }
-        }
-        Effect::EnterBootsel => bus.reset.signal(ResetKind::Bootsel),
-        Effect::Restart => bus.reset.signal(ResetKind::WarmRestart),
         Effect::FlushUplink => {
             let mut dropped = 0_u32;
             while let Ok(handle) = bus.uplink.try_receive() {
@@ -159,19 +123,22 @@ async fn dispatch(
     }
 }
 
-/// Sends the radio task a command and waits for its answer: whether it did it.
-/// `make` builds the command from its sequence number and the deadline.
-async fn ask_radio(bus: &Bus, seq: &mut u32, make: impl FnOnce(u32, u64) -> RadioCommand) -> bool {
+/// Sends the radio task `op` and waits up to `timeout_ms` for its answer.
+async fn ask_radio(bus: &Bus, seq: &mut u32, timeout_ms: u64, op: RadioOp) -> bool {
     *seq = seq.wrapping_add(1);
     let seq = *seq;
     bus.radio_reply.reset();
     // One deadline, handed to the radio and used for the wait, so the two
     // cannot differ. The wait covers the send too: the radio may be busy with
     // an earlier command.
-    let deadline = Instant::now() + Duration::from_millis(SET_FREQ_REPLY_MS);
-    let command = make(seq, deadline.as_millis());
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let request = RadioRequest {
+        seq,
+        deadline_ms: deadline.as_millis(),
+        op,
+    };
     with_deadline(deadline, async {
-        bus.radio_command.send(command).await;
+        bus.radio_command.send(request).await;
         // Replies to earlier commands are skipped. Each one is consumed, so
         // the loop ends by reply or by the deadline.
         loop {
@@ -220,8 +187,12 @@ fn drain_reports(downlink: &mut Downlink, bus: &Bus, now_ms: u64) {
 async fn wait_for_host<D: Driver<'static>>(port: &mut Sender<'static, D>, bus: &Bus) {
     port.wait_connection().await;
     while !port.dtr() && !bus.host_connected.signaled() {
-        let _woken: Either<(), ()> =
-            select(Timer::after_millis(20), bus.host_connected.wait()).await;
+        if matches!(
+            select(Timer::after_millis(20), bus.host_connected.wait()).await,
+            Either::Second(())
+        ) {
+            break;
+        }
     }
     if port.dtr() {
         Timer::after_millis(50).await;
@@ -243,8 +214,6 @@ pub async fn transmit<D: Driver<'static>>(
     let now = now_ms;
     wait_for_host(&mut port, bus).await;
     let boot_ms = now();
-    // Recorded right after USB connects so the first TM frame announces boot
-    // defaults and firmware identity.
     let _booted: Result<(), grc_stick::downlink::Full> = downlink.record_event(
         &Event::Booted {
             freq_hz: BOOT_FREQUENCY_HZ,
@@ -291,7 +260,6 @@ pub async fn transmit<D: Driver<'static>>(
                 }) else {
                     continue;
                 };
-                // Drain what is queued so `EnteringBootloader` or `Rebooting` is in the frame.
                 drain_reports(&mut downlink, bus, now());
                 let flush = async {
                     if let Some(frame) = downlink.take_frame(now()) {
@@ -356,11 +324,21 @@ mod tests {
     }
 
     #[test]
-    fn restart_dispatch_signals_warm_restart_and_reports_rebooting() {
+    fn restart_dispatch_stops_cw_then_signals_warm_restart_and_reports_rebooting() {
+        let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
         let bus = Bus::new();
         let mut control = Control::new(1, (410_000_000, 493_000_000));
         let mut seq = 0;
-        block_on(dispatch(&mut control, &mut seq, &bus, Ok(Command::Restart)));
+        let radio = async {
+            let req = bus.radio_command.receive().await;
+            assert_eq!(req.op, RadioOp::StopCw);
+            assert!(bus.reset.try_take().is_none());
+            bus.radio_reply.signal((req.seq, true));
+        };
+        block_on(join(
+            dispatch(&mut control, &mut seq, &bus, Ok(Command::Restart)),
+            radio,
+        ));
         assert_eq!(bus.reset.try_take(), Some(ResetKind::WarmRestart));
         let mut saw_rebooting = false;
         while let Ok(report) = bus.reports.try_receive() {
@@ -374,7 +352,38 @@ mod tests {
     }
 
     #[test]
+    fn bootsel_dispatch_stops_cw_before_signaling_reset() {
+        let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
+        let bus = Bus::new();
+        let mut control = Control::new(0x1234_5678, (410_000_000, 493_000_000));
+        let mut seq = 0;
+        block_on(dispatch(
+            &mut control,
+            &mut seq,
+            &bus,
+            Ok(Command::ArmBootloader { key: 0x1234_5678 }),
+        ));
+        let radio = async {
+            let req = bus.radio_command.receive().await;
+            assert_eq!(req.op, RadioOp::StopCw);
+            assert!(bus.reset.try_take().is_none());
+            bus.radio_reply.signal((req.seq, true));
+        };
+        block_on(join(
+            dispatch(
+                &mut control,
+                &mut seq,
+                &bus,
+                Ok(Command::TriggerBootloader { key: 0x1234_5678 }),
+            ),
+            radio,
+        ));
+        assert_eq!(bus.reset.try_take(), Some(ResetKind::Bootsel));
+    }
+
+    #[test]
     fn a_late_reply_to_an_earlier_set_freq_is_not_taken_for_the_new_one() {
+        let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
         let bus = Bus::new();
         let mut control = Control::new(1, (410_000_000, 493_000_000));
         let mut seq = 1;
@@ -384,13 +393,10 @@ mod tests {
         // The radio answers the earlier command (an old `seq`, success) before
         // it answers this one (failure).
         let radio = async {
-            let (RadioCommand::SetFrequency { seq: this, .. }
-            | RadioCommand::SetSpreadingFactor { seq: this, .. }
-            | RadioCommand::SetTransmit { seq: this, .. }
-            | RadioCommand::ContinuousWave { seq: this, .. }) = bus.radio_command.receive().await;
-            bus.radio_reply.signal((this - 1, true));
+            let req = bus.radio_command.receive().await;
+            bus.radio_reply.signal((req.seq - 1, true));
             yield_now().await;
-            bus.radio_reply.signal((this, false));
+            bus.radio_reply.signal((req.seq, false));
         };
         block_on(join(dispatch(&mut control, &mut seq, &bus, command), radio));
         let mut failed = false;
@@ -454,33 +460,5 @@ mod tests {
         assert!(saw_depth_zero);
         assert!(saw_flushed_three);
         assert!(saw_completed);
-    }
-
-    #[test]
-    fn continuous_wave_on_while_tx_in_flight_is_rejected_immediately() {
-        let bus = Bus::new();
-        bus.tx_in_flight.store(true, Ordering::Release);
-        let mut control = Control::new(1, (410_000_000, 493_000_000));
-        let mut seq = 0;
-        let command = Ok(Command::ContinuousWave {
-            state: grc_fprime::ContinuousWaveState::On,
-            duration_s: 5,
-        });
-        block_on(dispatch(&mut control, &mut seq, &bus, command));
-        assert!(bus.radio_command.try_receive().is_err());
-        let reports: [Option<Report>; 4] = core::array::from_fn(|_| bus.reports.try_receive().ok());
-        assert!(reports.iter().any(|r| matches!(
-            r,
-            Some(Report::Event(Event::ContinuousWaveRejected {
-                reason: ContinuousWaveRejectReason::RadioBusy,
-            }))
-        )));
-        assert!(reports.iter().any(|r| matches!(
-            r,
-            Some(Report::Event(Event::OpCodeError {
-                opcode: grc_fprime::opcode::CONTINUOUS_WAVE,
-                response: grc_fprime::CmdResponse::ExecutionError,
-            }))
-        )));
     }
 }

@@ -2,19 +2,21 @@
 
 import time
 
-import bench
 import pytest
 from common import (
+    BOOT_FREQUENCY_HZ,
+    BOOT_SPREADING_FACTOR,
     MAX_FRAME_AIRTIME_S,
     UPLINK_FRAME_BUFFERS,
     assert_no_warnings,
+    assert_tx_timeout_recovers,
+    assert_version_matches,
     max_size_tc_frame,
+    restart_and_reopen,
     set_peer_spreading_factor,
     tc_frame,
-    warm_restart,
 )
 
-BASELINE_FREQUENCY_HZ = 437400000
 PASS_FREQUENCY_HZ = 437425000
 FAIL_FREQUENCY_HZ = 437435000
 ALTERNATE_FRAME_IDS = ((0x45, 3), (0x46, 4))
@@ -163,7 +165,7 @@ def test_link_survives_valid_freq_change(fprime_test_api, data_port_one, data_po
 
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.uhf.SET_FREQ",
-        [BASELINE_FREQUENCY_HZ],
+        [BOOT_FREQUENCY_HZ],
         timeout=2,
     )
     try:
@@ -182,7 +184,7 @@ def test_link_survives_valid_freq_change(fprime_test_api, data_port_one, data_po
         assert_no_warnings(fprime_test_api)
         fprime_test_api.send_and_assert_command(
             "ReferenceDeployment.uhf.SET_FREQ",
-            [BASELINE_FREQUENCY_HZ],
+            [BOOT_FREQUENCY_HZ],
             timeout=2,
         )
 
@@ -216,7 +218,7 @@ def test_link_breaks_after_mismatched_freq(
 
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.uhf.SET_FREQ",
-        [BASELINE_FREQUENCY_HZ],
+        [BOOT_FREQUENCY_HZ],
         timeout=2,
     )
     try:
@@ -235,7 +237,7 @@ def test_link_breaks_after_mismatched_freq(
         assert_no_warnings(fprime_test_api)
         fprime_test_api.send_and_assert_command(
             "ReferenceDeployment.uhf.SET_FREQ",
-            [BASELINE_FREQUENCY_HZ],
+            [BOOT_FREQUENCY_HZ],
             timeout=2,
         )
 
@@ -245,7 +247,6 @@ def test_receive_only_drops_uplink_allows_downlink_and_resumes(
 ):
     sent = tc_frame(b"rx-only-uplink")
     downlink = tc_frame(b"rx-only-downlink")
-    tx_disabled = False
 
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.uhf.TRANSMIT", ["DISABLED"], timeout=2
@@ -295,11 +296,7 @@ def test_restart_restores_boot_link_defaults(
         "ReferenceDeployment.uhf.SET_FREQ", [FAIL_FREQUENCY_HZ], timeout=2
     )
 
-    data_port_one.close()
-    ports = warm_restart(fprime_test_api, sticks["one"])
-    data_port_one.port = ports.data
-    data_port_one.open()
-    data_port_one.reset_input_buffer()
+    restart_and_reopen(fprime_test_api, sticks["one"], data_port_one)
 
     sent = tc_frame(b"after-restart")
     data_port_one.write(sent)
@@ -339,27 +336,9 @@ def test_uplink_queue_overflow_and_flush(fprime_test_api, data_port_one, data_po
 def test_send_failure_reports_timeout_and_recovers(
     fprime_test_api, data_port_one, data_port_two, sticks
 ):
-    ev_start = fprime_test_api.get_event_test_history().size()
-    tlm_start = fprime_test_api.get_telemetry_test_history().size()
-    bench.inject_tx_timeout(sticks["one"])
-    data_port_one.write(tc_frame(b"will-fail"))
-
-    assert fprime_test_api.await_event(
-        "ReferenceDeployment.uhf.SendFailed",
-        args=["TX_TIMEOUT"],
-        start=ev_start,
-        timeout=5,
+    assert_tx_timeout_recovers(
+        fprime_test_api, data_port_one, data_port_two, sticks["one"]
     )
-    assert fprime_test_api.await_telemetry(
-        "ReferenceDeployment.uhf.SendFailures",
-        value=1,
-        start=tlm_start,
-        timeout=5,
-    )
-
-    next_frame = tc_frame(b"after-fail")
-    data_port_one.write(next_frame)
-    assert data_port_two.read(len(next_frame)) == next_frame
 
 
 def test_continuous_wave_holds_uplink_and_resumes_link(
@@ -396,42 +375,18 @@ def test_ops_contract_pass_sequence(
     """Replay the station-pass control-port contract against a real stick pair."""
     one = sticks["one"]
     two = sticks["two"]
-    expected_version = bench.firmware_version(bench.elf(one))
     sf_opcode = fprime_test_api.translate_command_name(
         "ReferenceDeployment.uhf.SET_SPREADING_FACTOR"
     )
     peer_on_sf7 = False
 
     try:
-        # 1. Version check.
-        ev_start = fprime_test_api.get_event_test_history().size()
-        tlm_start = fprime_test_api.get_telemetry_test_history().size()
-        fprime_test_api.send_and_assert_command("CdhCore.version.VERSION", timeout=5)
-        assert fprime_test_api.await_event(
-            "CdhCore.version.FirmwareVersion",
-            args=[expected_version],
-            start=ev_start,
-            timeout=2,
-        )
-        assert fprime_test_api.await_event(
-            "CdhCore.version.BoardName",
-            args=[one.build],
-            start=ev_start,
-            timeout=2,
-        )
-        assert fprime_test_api.await_telemetry(
-            "CdhCore.version.FirmwareVersion",
-            value=expected_version,
-            start=tlm_start,
-            timeout=2,
-        )
+        assert_version_matches(fprime_test_api, one)
 
-        # 2. TX enable.
         fprime_test_api.send_and_assert_command(
             "ReferenceDeployment.uhf.TRANSMIT", ["ENABLED"], timeout=2
         )
 
-        # 3. SET_SPREADING_FACTOR 7 and SET_FREQ on the pass frequency.
         set_peer_spreading_factor(two, sf_opcode, 7)
         peer_on_sf7 = True
         fprime_test_api.send_and_assert_command(
@@ -441,61 +396,36 @@ def test_ops_contract_pass_sequence(
             "ReferenceDeployment.uhf.SET_FREQ", [PASS_FREQUENCY_HZ], timeout=2
         )
 
-        # 4. Relay a burst.
         burst = [tc_frame(f"ops-pass-{i}".encode()) for i in range(3)]
         for frame in burst:
             data_port_one.write(frame)
         for frame in burst:
             assert data_port_two.read(len(frame)) == frame
 
-        # 5. Inject a send failure and confirm the next frame still goes out.
-        ev_start = fprime_test_api.get_event_test_history().size()
-        tlm_start = fprime_test_api.get_telemetry_test_history().size()
-        bench.inject_tx_timeout(one)
-        data_port_one.write(tc_frame(b"ops-fail"))
-        assert fprime_test_api.await_event(
-            "ReferenceDeployment.uhf.SendFailed",
-            args=["TX_TIMEOUT"],
-            start=ev_start,
-            timeout=5,
-        )
-        assert fprime_test_api.await_telemetry(
-            "ReferenceDeployment.uhf.SendFailures",
-            value=1,
-            start=tlm_start,
-            timeout=5,
-        )
-        recovered = tc_frame(b"ops-recover")
-        data_port_one.write(recovered)
-        assert data_port_two.read(len(recovered)) == recovered
+        assert_tx_timeout_recovers(fprime_test_api, data_port_one, data_port_two, one)
 
-        # 6. RESTART and wait for the stick to come back.
-        data_port_one.close()
-        ports = warm_restart(fprime_test_api, one)
+        restart_and_reopen(fprime_test_api, one, data_port_one)
         assert fprime_test_api.await_event(
             "CdhCore.fatalHandler.Booted",
-            args=[BASELINE_FREQUENCY_HZ, 8],
+            args=[BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR],
             start=0,
             timeout=2,
         )
-        data_port_one.port = ports.data
-        data_port_one.open()
-        data_port_one.reset_input_buffer()
 
-        # 7. SF8, SET_FREQ, and TX enable again.
-        set_peer_spreading_factor(two, sf_opcode, 8)
+        set_peer_spreading_factor(two, sf_opcode, BOOT_SPREADING_FACTOR)
         peer_on_sf7 = False
         fprime_test_api.send_and_assert_command(
-            "ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [8], timeout=2
+            "ReferenceDeployment.uhf.SET_SPREADING_FACTOR",
+            [BOOT_SPREADING_FACTOR],
+            timeout=2,
         )
         fprime_test_api.send_and_assert_command(
-            "ReferenceDeployment.uhf.SET_FREQ", [BASELINE_FREQUENCY_HZ], timeout=2
+            "ReferenceDeployment.uhf.SET_FREQ", [BOOT_FREQUENCY_HZ], timeout=2
         )
         fprime_test_api.send_and_assert_command(
             "ReferenceDeployment.uhf.TRANSMIT", ["ENABLED"], timeout=2
         )
 
-        # 8. Relay both ways.
         up = tc_frame(b"ops-post-restart-up")
         data_port_one.write(up)
         assert data_port_two.read(len(up)) == up
@@ -504,4 +434,4 @@ def test_ops_contract_pass_sequence(
         assert data_port_one.read(len(down)) == down
     finally:
         if peer_on_sf7:
-            set_peer_spreading_factor(two, sf_opcode, 8)
+            set_peer_spreading_factor(two, sf_opcode, BOOT_SPREADING_FACTOR)

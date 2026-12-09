@@ -9,6 +9,7 @@
 //! re-arm leaves the radio deaf until the next send or command.
 
 use crate::config::{MAX_CW_DURATION_MS, RX_REARM_DELAY_MS, RX_REARM_RETRIES};
+use grc_fprime::ContinuousWaveRejectReason;
 
 /// Where the radio task is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -107,19 +108,17 @@ pub enum Action {
     /// Drop the frame, count it and report `ConfigurationFailed` (throttled).
     DropFrame,
     /// Reply `EXECUTION_ERROR` to a radio command.
-    RejectRetune,
+    RejectCommand,
     /// Start continuous wave transmission.
     StartCw,
+    /// Extend an already-active continuous wave carrier's deadline without restarting TX.
+    ExtendCw,
     /// Stop continuous wave transmission and restore reception.
     StopCw,
     /// Stop continuous wave transmission, disable TX, and restore reception.
     StopCwAndDisableTx,
-    /// Reject `CONTINUOUS_WAVE` because a transmission is already in flight.
-    RejectCwBusy,
-    /// Reject `CONTINUOUS_WAVE` because the radio failed at boot.
-    RejectCwFailed,
-    /// Reject `CONTINUOUS_WAVE` because transmit is disabled (receive-only mode).
-    RejectCwTxDisabled,
+    /// Reject `CONTINUOUS_WAVE` with the given reason.
+    RejectCw(ContinuousWaveRejectReason),
 }
 
 /// The radio task's policy.
@@ -166,6 +165,29 @@ impl Machine {
         self.tx_enabled
     }
 
+    /// Whether the radio task should pull frames from the uplink queue.
+    #[must_use]
+    pub const fn accepts_uplink(&self) -> bool {
+        !matches!(self.state, State::ContinuousWave { .. })
+    }
+
+    /// Whether the radio task should wait on the radio's RX interrupt pin.
+    #[must_use]
+    pub const fn accepts_irq(&self) -> bool {
+        matches!(self.state, State::Listening)
+    }
+
+    /// Next timer deadline in task milliseconds, if any.
+    #[must_use]
+    pub const fn deadline_ms(&self) -> Option<u64> {
+        match self.state {
+            State::ReArmWait { deadline_ms } | State::ContinuousWave { deadline_ms } => {
+                Some(deadline_ms)
+            }
+            State::Listening | State::Sending | State::Failed => None,
+        }
+    }
+
     /// Takes `input` at `now_ms` and returns what to do.
     pub fn step(&mut self, input: Input, now_ms: u64) -> Action {
         match (self.state, input) {
@@ -177,8 +199,10 @@ impl Machine {
             (
                 State::Failed,
                 Input::SetFreq(_) | Input::SetSpreadingFactor(_) | Input::SetTransmit(_),
-            ) => Action::RejectRetune,
-            (State::Failed, Input::StartCw { .. }) => Action::RejectCwFailed,
+            ) => Action::RejectCommand,
+            (State::Failed, Input::StartCw { .. }) => {
+                Action::RejectCw(ContinuousWaveRejectReason::RadioFailed)
+            }
             (State::Failed, _) => Action::None,
 
             (State::Listening | State::ReArmWait { .. }, Input::Uplink) if !self.tx_enabled => {
@@ -212,17 +236,22 @@ impl Machine {
             (
                 State::Listening | State::ReArmWait { .. } | State::ContinuousWave { .. },
                 Input::StartCw { .. },
-            ) if !self.tx_enabled => Action::RejectCwTxDisabled,
-            (
-                State::Listening | State::ReArmWait { .. } | State::ContinuousWave { .. },
-                Input::StartCw { duration_ms },
-            ) => {
+            ) if !self.tx_enabled => Action::RejectCw(ContinuousWaveRejectReason::TransmitDisabled),
+            (State::Listening | State::ReArmWait { .. }, Input::StartCw { duration_ms }) => {
                 self.state = State::ContinuousWave {
                     deadline_ms: now_ms.saturating_add(duration_ms.min(MAX_CW_DURATION_MS)),
                 };
                 Action::StartCw
             }
-            (State::Sending, Input::StartCw { .. }) => Action::RejectCwBusy,
+            (State::ContinuousWave { .. }, Input::StartCw { duration_ms }) => {
+                self.state = State::ContinuousWave {
+                    deadline_ms: now_ms.saturating_add(duration_ms.min(MAX_CW_DURATION_MS)),
+                };
+                Action::ExtendCw
+            }
+            (State::Sending, Input::StartCw { .. }) => {
+                Action::RejectCw(ContinuousWaveRejectReason::RadioBusy)
+            }
             (State::ContinuousWave { .. }, Input::StopCw) => {
                 self.state = State::Listening;
                 Action::StopCw
@@ -232,7 +261,7 @@ impl Machine {
                 Action::StopCw
             }
             (State::ContinuousWave { .. }, Input::SetFreq(_) | Input::SetSpreadingFactor(_)) => {
-                Action::RejectRetune
+                Action::RejectCommand
             }
             (State::Listening, Input::Packet) => {
                 self.rx_lost = 0;
@@ -374,7 +403,10 @@ mod proofs {
         assert_eq!(machine.state(), State::Failed);
         assert!(matches!(
             action,
-            Action::None | Action::DropFrame | Action::RejectRetune | Action::RejectCwFailed
+            Action::None
+                | Action::DropFrame
+                | Action::RejectCommand
+                | Action::RejectCw(ContinuousWaveRejectReason::RadioFailed)
         ));
     }
 
@@ -384,7 +416,10 @@ mod proofs {
         let mut machine = any_machine();
         kani::assume(!machine.tx_enabled);
         let action = machine.step(any_input(), kani::any());
-        assert!(!matches!(action, Action::Send | Action::StartCw));
+        assert!(!matches!(
+            action,
+            Action::Send | Action::StartCw | Action::ExtendCw
+        ));
     }
 
     /// A send starts only from a state that is receiving or waiting to, and a
@@ -623,7 +658,7 @@ mod tests {
         assert_eq!(machine.step(Input::Uplink, 1), Action::DropFrame);
         assert_eq!(
             machine.step(Input::SetFreq(437_000_000), 2),
-            Action::RejectRetune
+            Action::RejectCommand
         );
         assert_eq!(machine.state(), State::Failed);
     }
@@ -643,7 +678,7 @@ mod tests {
                 tx_enabled: true,
             };
             let action = machine.step(Input::SetFreq(437_000_000), 0);
-            assert!(matches!(action, Action::Retune(_) | Action::RejectRetune));
+            assert!(matches!(action, Action::Retune(_) | Action::RejectCommand));
         }
     }
 
@@ -653,7 +688,7 @@ mod tests {
         machine.step(Input::InitFailed, 0);
         assert_eq!(
             machine.step(Input::SetSpreadingFactor(7), 1),
-            Action::RejectRetune
+            Action::RejectCommand
         );
     }
 
@@ -671,7 +706,7 @@ mod tests {
         assert_eq!(machine.step(Input::Uplink, 1), Action::DropTxDisabled);
         assert_eq!(
             machine.step(Input::StartCw { duration_ms: 1_000 }, 2),
-            Action::RejectCwTxDisabled
+            Action::RejectCw(ContinuousWaveRejectReason::TransmitDisabled)
         );
         assert_eq!(machine.state(), State::Listening);
     }
@@ -761,7 +796,7 @@ mod tests {
         machine.step(Input::InitFailed, 0);
         assert_eq!(
             machine.step(Input::SetTransmit(false), 1),
-            Action::RejectRetune
+            Action::RejectCommand
         );
         assert_eq!(machine.state(), State::Failed);
     }
@@ -775,7 +810,7 @@ mod tests {
         );
         assert_eq!(
             machine.step(Input::StartCw { duration_ms: 5_000 }, 500),
-            Action::StartCw
+            Action::ExtendCw
         );
         assert_eq!(
             machine.state(),
@@ -783,7 +818,6 @@ mod tests {
         );
         assert_eq!(machine.step(Input::StopCw, 600), Action::StopCw);
         assert_eq!(machine.state(), State::Listening);
-        // Stopping while already off is idempotent.
         assert_eq!(machine.step(Input::StopCw, 600), Action::None);
     }
 
@@ -793,7 +827,7 @@ mod tests {
         machine.step(Input::Uplink, 0);
         assert_eq!(
             machine.step(Input::StartCw { duration_ms: 2_000 }, 1),
-            Action::RejectCwBusy
+            Action::RejectCw(ContinuousWaveRejectReason::RadioBusy)
         );
         assert_eq!(machine.state(), State::Sending);
         machine.step(Input::TxDone, 2);
@@ -804,18 +838,18 @@ mod tests {
         );
         assert_eq!(
             machine.step(Input::SetFreq(437_000_000), 4),
-            Action::RejectRetune
+            Action::RejectCommand
         );
         assert_eq!(
             machine.step(Input::SetSpreadingFactor(7), 4),
-            Action::RejectRetune
+            Action::RejectCommand
         );
         assert_eq!(machine.step(Input::Packet, 4), Action::None);
 
         machine.step(Input::InitFailed, 5);
         assert_eq!(
             machine.step(Input::StartCw { duration_ms: 2_000 }, 6),
-            Action::RejectCwFailed
+            Action::RejectCw(ContinuousWaveRejectReason::RadioFailed)
         );
         assert_eq!(machine.step(Input::StopCw, 6), Action::None);
     }
