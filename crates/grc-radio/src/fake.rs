@@ -1,7 +1,7 @@
 //! A radio that does nothing on a host: it records what is sent and hands out
 //! packets the test queues. It is the second adapter behind the `Radio` trait.
 
-use crate::{Radio, RxMeta};
+use crate::{ErrorKind, Radio, RadioErrorKind, RxMeta};
 
 /// Sent packets and queued received ones kept at most.
 const SLOTS: usize = 32;
@@ -24,7 +24,13 @@ pub enum Call {
 
 /// A command the fake was told to fail.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct Failure;
+pub struct Failure(pub RadioErrorKind);
+
+impl ErrorKind for Failure {
+    fn kind(&self) -> RadioErrorKind {
+        self.0
+    }
+}
 
 /// The fake radio.
 #[derive(Debug)]
@@ -40,8 +46,12 @@ pub struct FakeRadio {
     queued_count: usize,
     /// Fail the next `start_rx` this many times.
     pub fail_start_rx: u8,
-    /// Fail the next `send`.
+    /// Fail the next `send` with [`RadioErrorKind::Chip`].
     pub fail_send: bool,
+    /// Fail the next `send` with a specific [`RadioErrorKind`].
+    pub fail_send_kind: Option<RadioErrorKind>,
+    /// Never finish the next `send`, so the caller's timeout fires.
+    pub hang_send: bool,
     /// Fail the next `init` this many times.
     pub fail_init: u8,
     /// Fail the next `read_packet`.
@@ -72,6 +82,8 @@ impl FakeRadio {
             queued_count: 0,
             fail_start_rx: 0,
             fail_send: false,
+            fail_send_kind: None,
+            hang_send: false,
             fail_init: 0,
             fail_read: false,
             fail_set_frequency_to: None,
@@ -127,15 +139,21 @@ impl Radio for FakeRadio {
         self.note(Call::Init);
         if self.fail_init > 0 {
             self.fail_init = self.fail_init.saturating_sub(1);
-            return Err(Failure);
+            return Err(Failure(RadioErrorKind::Chip));
         }
         Ok(())
     }
 
     async fn send(&mut self, payload: &[u8]) -> Result<(), Failure> {
         self.note(Call::Send(payload.len()));
+        if core::mem::take(&mut self.hang_send) {
+            core::future::pending::<()>().await;
+        }
+        if let Some(kind) = self.fail_send_kind.take() {
+            return Err(Failure(kind));
+        }
         if core::mem::take(&mut self.fail_send) {
-            return Err(Failure);
+            return Err(Failure(RadioErrorKind::Chip));
         }
         if let (Some(dst), Some(len)) = (
             self.sent.get_mut(self.sent_count),
@@ -153,7 +171,7 @@ impl Radio for FakeRadio {
         self.note(Call::SetFrequency(hz));
         if self.fail_set_frequency_to == Some(hz) {
             self.fail_set_frequency_to = None;
-            return Err(Failure);
+            return Err(Failure(RadioErrorKind::Chip));
         }
         Ok(())
     }
@@ -162,7 +180,7 @@ impl Radio for FakeRadio {
         self.note(Call::SetSpreadingFactor(sf));
         if self.fail_set_spreading_factor_to == Some(sf) {
             self.fail_set_spreading_factor_to = None;
-            return Err(Failure);
+            return Err(Failure(RadioErrorKind::Chip));
         }
         Ok(())
     }
@@ -171,7 +189,7 @@ impl Radio for FakeRadio {
         self.note(Call::StartRx);
         if self.fail_start_rx > 0 {
             self.fail_start_rx = self.fail_start_rx.saturating_sub(1);
-            return Err(Failure);
+            return Err(Failure(RadioErrorKind::Chip));
         }
         Ok(())
     }
@@ -187,7 +205,7 @@ impl Radio for FakeRadio {
 
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Failure> {
         if core::mem::take(&mut self.fail_read) {
-            return Err(Failure);
+            return Err(Failure(RadioErrorKind::Chip));
         }
         let Some(front) = self
             .queued

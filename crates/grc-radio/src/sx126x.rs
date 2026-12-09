@@ -6,7 +6,7 @@
 //! between a send and the next receive; `irq` waits for DIO1 and nothing else,
 //! so the task can cancel it; and every wait on BUSY has a deadline.
 
-use crate::{Bandwidth, LoraPhy, Radio, RxMeta};
+use crate::{Bandwidth, ErrorKind, LoraPhy, Radio, RadioErrorKind, RxMeta};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
 use embedded_hal_async::delay::DelayNs;
@@ -76,6 +76,17 @@ pub enum Error {
     Busy,
     /// The chip reported a timeout or no TX done.
     Chip,
+}
+
+impl ErrorKind for Error {
+    fn kind(&self) -> RadioErrorKind {
+        match self {
+            Self::Spi => RadioErrorKind::Spi,
+            Self::Pin => RadioErrorKind::Pin,
+            Self::Busy => RadioErrorKind::Busy,
+            Self::Chip => RadioErrorKind::Chip,
+        }
+    }
 }
 
 /// The chip's bandwidth register code.

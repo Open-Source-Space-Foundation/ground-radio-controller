@@ -40,6 +40,9 @@ pub enum Effect {
     EnterBootsel,
     /// Flush the TM frame, then warm-restart the stick.
     Restart,
+    /// Drop every frame waiting in the uplink queue, then call
+    /// [`Control::flush_uplink_done`].
+    FlushUplink,
 }
 
 /// Command handling state.
@@ -141,7 +144,14 @@ impl Control {
             Command::TriggerBootloader { key } => {
                 self.bootloader_command(Input::Trigger { key }, opcode, now_ms, report)
             }
+            Command::FlushUplink => Effect::FlushUplink,
         }
+    }
+
+    /// Answers a `FLUSH` after the control task has drained the uplink queue.
+    pub fn flush_uplink_done(&self, dropped: u32, report: &mut impl FnMut(Report)) {
+        report(Report::Event(Event::QueueFlushed { dropped }));
+        complete(grc_fprime::opcode::FLUSH, CmdResponse::Ok, report);
     }
 
     /// Answers a `SET_FREQ` the radio task has finished.
@@ -601,6 +611,32 @@ mod tests {
                 Event::OpCodeError {
                     opcode: opcode::TRIGGER_BOOTLOADER,
                     response: CmdResponse::ExecutionError
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn flush_uplink_returns_effect_and_completes_with_dropped_count() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(&mut control, Ok(Command::FlushUplink), 0);
+        assert_eq!(effect, Effect::FlushUplink);
+        assert_eq!(
+            events(&reports),
+            [Event::OpCodeDispatched {
+                opcode: opcode::FLUSH,
+                port: 0
+            }]
+        );
+
+        let mut done = Vec::new();
+        control.flush_uplink_done(5, &mut |r| done.push(r));
+        assert_eq!(
+            events(&done),
+            [
+                Event::QueueFlushed { dropped: 5 },
+                Event::OpCodeCompleted {
+                    opcode: opcode::FLUSH
                 },
             ]
         );

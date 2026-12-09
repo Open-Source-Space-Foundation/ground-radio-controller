@@ -11,9 +11,9 @@ use embassy_time::{Duration, MockDriver};
 use futures_executor::block_on;
 use grc_board::bus::{Bus, Packet, RadioCommand};
 use grc_board::radio_task::run;
-use grc_fprime::{Event, LoRaMode, Telemetry, TransmitState};
+use grc_fprime::{Event, LoRaMode, SendFailureCause, Telemetry, TransmitState};
 use grc_radio::fake::{Call, Failure, FakeRadio};
-use grc_radio::{Radio, RxMeta};
+use grc_radio::{Radio, RadioErrorKind, RxMeta};
 use grc_stick::config::{
     BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
     RX_REARM_DELAY_MS, RX_REARM_RETRIES,
@@ -189,7 +189,18 @@ impl Radio for Shared<'_> {
     }
 
     async fn send(&mut self, payload: &[u8]) -> Result<(), Failure> {
-        self.0.borrow_mut().send(payload).await
+        let hang = {
+            let mut radio = self.0.borrow_mut();
+            if core::mem::take(&mut radio.hang_send) {
+                true
+            } else {
+                return radio.send(payload).await;
+            }
+        };
+        if hang {
+            core::future::pending::<()>().await;
+        }
+        Ok(())
     }
 
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Failure> {
@@ -764,4 +775,89 @@ fn an_expired_transmit_command_is_refused_and_leaves_tx_enabled() {
     queue_frame(&bus);
     assert!(poll_once(task.as_mut()).is_pending());
     assert!(calls(&radio).iter().any(|c| matches!(c, Call::Send(7))));
+}
+
+#[test]
+fn send_failure_reports_each_driver_error_kind_and_recovers() {
+    let _clock = serial();
+    for (kind, expected) in [
+        (RadioErrorKind::Spi, SendFailureCause::SpiError),
+        (RadioErrorKind::Pin, SendFailureCause::PinError),
+        (RadioErrorKind::Busy, SendFailureCause::RadioBusy),
+        (RadioErrorKind::Chip, SendFailureCause::ChipError),
+        (RadioErrorKind::Unsupported, SendFailureCause::Unsupported),
+    ] {
+        let bus = Bus::new();
+        let radio = RefCell::new(FakeRadio::new());
+        let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+        assert!(poll_once(task.as_mut()).is_pending());
+
+        radio.borrow_mut().fail_send_kind = Some(kind);
+        queue_frame(&bus);
+        assert!(poll_once(task.as_mut()).is_pending());
+        let reports: Vec<Report> = core::iter::from_fn(|| bus.reports.try_receive().ok()).collect();
+        assert!(
+            reports.contains(&Report::Event(Event::SendFailed { status: expected })),
+            "expected {expected:?} for {kind:?}, got {reports:?}"
+        );
+
+        MockDriver::get().advance(Duration::from_millis(RX_REARM_DELAY_MS));
+        assert!(poll_once(task.as_mut()).is_pending());
+        queue_frame(&bus);
+        assert!(poll_once(task.as_mut()).is_pending());
+        assert_eq!(radio.borrow().sent_count(), 1);
+    }
+}
+
+#[test]
+fn a_hung_send_reports_tx_timeout_and_recovers_on_next_frame() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    assert!(poll_once(task.as_mut()).is_pending());
+
+    radio.borrow_mut().hang_send = true;
+    queue_frame(&bus);
+    assert!(poll_once(task.as_mut()).is_pending());
+
+    // Advance past the 4-second TX_TIMEOUT.
+    MockDriver::get().advance(Duration::from_secs(5));
+    assert!(poll_once(task.as_mut()).is_pending());
+    let reports: Vec<Report> = core::iter::from_fn(|| bus.reports.try_receive().ok()).collect();
+    assert!(reports.contains(&Report::Event(Event::SendFailed {
+        status: SendFailureCause::TxTimeout,
+    })));
+    assert!(reports.contains(&Report::Telemetry(Telemetry::SendFailures(1))));
+
+    // After re-arm delay, the next frame transmits cleanly.
+    MockDriver::get().advance(Duration::from_millis(RX_REARM_DELAY_MS));
+    assert!(poll_once(task.as_mut()).is_pending());
+    queue_frame(&bus);
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(radio.borrow().sent_count(), 1);
+}
+
+#[test]
+fn a_frame_dropped_on_unsettled_carrier_reports_carrier_unsettled() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_set_frequency_to = Some(BOOT_FREQUENCY_HZ);
+    let radio = RefCell::new(fake);
+    let _slow = SlowRetune::of(2_000);
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    block_on(bus.radio_command.send(RadioCommand::SetFrequency {
+        seq: 4,
+        hz: 437_000_000,
+        deadline_ms: embassy_time::Instant::now().as_millis() + 1_000,
+    }));
+    assert!(poll_once(task.as_mut()).is_pending());
+    radio.borrow_mut().fail_set_frequency_to = Some(BOOT_FREQUENCY_HZ);
+    queue_frame(&bus);
+    assert!(poll_once(task.as_mut()).is_pending());
+    let reports: Vec<Report> = core::iter::from_fn(|| bus.reports.try_receive().ok()).collect();
+    assert!(reports.contains(&Report::Event(Event::SendFailed {
+        status: SendFailureCause::CarrierUnsettled,
+    })));
 }

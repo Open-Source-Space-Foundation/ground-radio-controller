@@ -117,23 +117,6 @@
     },
     {
       "kind" : "alias",
-      "qualifiedName" : "FwIdType",
-      "type" : {
-        "name" : "U32",
-        "kind" : "integer",
-        "size" : 32,
-        "signed" : false
-      },
-      "underlyingType" : {
-        "name" : "U32",
-        "kind" : "integer",
-        "size" : 32,
-        "signed" : false
-      },
-      "annotation" : "The id type."
-    },
-    {
-      "kind" : "alias",
       "qualifiedName" : "FwDpIdType",
       "type" : {
         "name" : "U32",
@@ -363,6 +346,68 @@
       }
     },
     {
+      "kind" : "enum",
+      "qualifiedName" : "SendFailureCause",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "TX_TIMEOUT",
+          "value" : 0
+        },
+        {
+          "name" : "SPI_ERROR",
+          "value" : 1
+        },
+        {
+          "name" : "PIN_ERROR",
+          "value" : 2
+        },
+        {
+          "name" : "RADIO_BUSY",
+          "value" : 3
+        },
+        {
+          "name" : "CHIP_ERROR",
+          "value" : 4
+        },
+        {
+          "name" : "CARRIER_UNSETTLED",
+          "value" : 5
+        },
+        {
+          "name" : "UNSUPPORTED",
+          "value" : 6
+        },
+        {
+          "name" : "INVALID_PAYLOAD",
+          "value" : 7
+        }
+      ],
+      "default" : "SendFailureCause.CHIP_ERROR"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwIdType",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "annotation" : "The id type."
+    },
+    {
       "kind" : "alias",
       "qualifiedName" : "FwOpcodeType",
       "type" : {
@@ -441,6 +486,14 @@
       "formalParams" : [
       ],
       "annotation" : "Warm-restart the stick. Returns no command response because the stick resets."
+    },
+    {
+      "name" : "ReferenceDeployment.uplinkComQueue.FLUSH",
+      "commandKind" : "sync",
+      "opcode" : 268451840,
+      "formalParams" : [
+      ],
+      "annotation" : "Drop every frame waiting in the uplink queue"
     },
     {
       "name" : "ReferenceDeployment.uhf.SET_FREQ",
@@ -692,6 +745,48 @@
       "annotation" : "The stick booted with its default link settings"
     },
     {
+      "name" : "ReferenceDeployment.uplinkComQueue.QueueOverflow",
+      "severity" : "WARNING_HI",
+      "formalParams" : [
+        {
+          "name" : "overflows",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268451840,
+      "format" : "Uplink queue full, dropped frame (total: {})",
+      "annotation" : "Uplink queue full, frame dropped",
+      "throttle" : {
+        "count" : 2,
+        "every" : null
+      }
+    },
+    {
+      "name" : "ReferenceDeployment.uplinkComQueue.QueueFlushed",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "dropped",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268451841,
+      "format" : "Flushed {} queued uplink frames",
+      "annotation" : "Uplink queue flushed by command"
+    },
+    {
       "name" : "ReferenceDeployment.uhf.ConfigurationFailed",
       "severity" : "WARNING_HI",
       "formalParams" : [
@@ -719,17 +814,15 @@
         {
           "name" : "status",
           "type" : {
-            "name" : "I32",
-            "kind" : "integer",
-            "size" : 32,
-            "signed" : true
+            "name" : "SendFailureCause",
+            "kind" : "qualifiedIdentifier"
           },
           "ref" : false
         }
       ],
       "id" : 268529665,
       "format" : "Failed to send LoRa message: {}",
-      "annotation" : "Event to indicate configuration failure",
+      "annotation" : "Event to indicate a failed radio send",
       "throttle" : {
         "count" : 2,
         "every" : null
@@ -921,6 +1014,18 @@
       "id" : 268451841,
       "telemetryUpdate" : "always",
       "annotation" : "Depth of queues of Fw::Buffer type"
+    },
+    {
+      "name" : "ReferenceDeployment.uplinkComQueue.QueueOverflows",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "id" : 268451842,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Frames dropped because the uplink queue was full"
     },
     {
       "name" : "ReferenceDeployment.uhf.BytesReceived",

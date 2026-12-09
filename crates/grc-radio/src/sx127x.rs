@@ -9,7 +9,7 @@
 //! Not run on hardware yet: the register values come from the datasheet and
 //! Semtech's reference driver, and the tests pin the bytes.
 
-use crate::{Bandwidth, LoraPhy, Radio, RxMeta};
+use crate::{Bandwidth, ErrorKind, LoraPhy, Radio, RadioErrorKind, RxMeta};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
 use embedded_hal::spi::Operation;
@@ -96,6 +96,17 @@ pub enum Error {
     /// The PHY is one the driver does not run: SF below 7 (needs implicit
     /// header) or 500 kHz (needs the band-specific errata).
     Unsupported,
+}
+
+impl ErrorKind for Error {
+    fn kind(&self) -> RadioErrorKind {
+        match self {
+            Self::Spi => RadioErrorKind::Spi,
+            Self::Pin => RadioErrorKind::Pin,
+            Self::NoChip | Self::Chip => RadioErrorKind::Chip,
+            Self::Unsupported => RadioErrorKind::Unsupported,
+        }
+    }
 }
 
 /// The bandwidth field of `RegModemConfig1`.

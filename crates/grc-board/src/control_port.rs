@@ -7,7 +7,7 @@ use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
 use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
-use grc_fprime::{Command, Event, decode_command};
+use grc_fprime::{Command, Event, Telemetry, decode_command};
 use grc_stick::config::{
     BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS,
 };
@@ -128,6 +128,15 @@ async fn dispatch(
         }
         Effect::EnterBootsel => bus.reset.signal(ResetKind::Bootsel),
         Effect::Restart => bus.reset.signal(ResetKind::WarmRestart),
+        Effect::FlushUplink => {
+            let mut dropped = 0_u32;
+            while let Ok(handle) = bus.uplink.try_receive() {
+                bus.pool.lock(|pool| pool.borrow_mut().release(handle));
+                dropped = dropped.saturating_add(1);
+            }
+            bus.report(Report::Telemetry(Telemetry::UplinkQueueDepth(0)));
+            control.flush_uplink_done(dropped, &mut |r| bus.report(r));
+        }
     }
 }
 
@@ -287,6 +296,8 @@ mod tests {
     #[defmt::global_logger]
     struct NoLogger;
 
+    defmt::timestamp!("");
+
     // SAFETY: it does nothing, so there is nothing to race on.
     unsafe impl defmt::Logger for NoLogger {
         fn acquire() {}
@@ -361,5 +372,57 @@ mod tests {
             ));
         }
         assert!(failed);
+    }
+
+    #[test]
+    fn flush_uplink_drains_queue_releases_pool_and_keeps_in_flight_frame() {
+        let bus = Bus::new();
+        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut seq = 0;
+
+        let in_flight = bus
+            .pool
+            .lock(|pool| pool.borrow_mut().store(&[0xAA, 0xBB]))
+            .unwrap();
+        for i in 0..3_u8 {
+            let handle = bus
+                .pool
+                .lock(|pool| pool.borrow_mut().store(&[i; 4]))
+                .unwrap();
+            bus.uplink.try_send(handle).unwrap();
+        }
+        assert_eq!(bus.uplink.len(), 3);
+        assert_eq!(bus.pool.lock(|pool| pool.borrow().in_use()), 4);
+
+        block_on(dispatch(
+            &mut control,
+            &mut seq,
+            &bus,
+            Ok(Command::FlushUplink),
+        ));
+
+        assert_eq!(bus.uplink.len(), 0);
+        assert_eq!(bus.pool.lock(|pool| pool.borrow().in_use()), 1);
+        assert!(
+            bus.pool
+                .lock(|pool| pool.borrow().get(in_flight) == [0xAA, 0xBB])
+        );
+
+        let mut saw_depth_zero = false;
+        let mut saw_flushed_three = false;
+        let mut saw_completed = false;
+        while let Ok(report) = bus.reports.try_receive() {
+            match report {
+                Report::Telemetry(Telemetry::UplinkQueueDepth(0)) => saw_depth_zero = true,
+                Report::Event(Event::QueueFlushed { dropped: 3 }) => saw_flushed_three = true,
+                Report::Event(Event::OpCodeCompleted {
+                    opcode: grc_fprime::opcode::FLUSH,
+                }) => saw_completed = true,
+                _ => {}
+            }
+        }
+        assert!(saw_depth_zero);
+        assert!(saw_flushed_three);
+        assert!(saw_completed);
     }
 }
