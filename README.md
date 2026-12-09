@@ -8,6 +8,28 @@ It is intended to connect directly to an antenna which is pointed at the
 satellite and exchange data with the satellite. It can also be used for
 testing the radio on new versions of PROVES flight software on the ground.
 
+<!-- markdownlint-disable MD013 -->
+
+> [!WARNING]
+> **Update the whole control stack when you upgrade from v1.x to v2.x.**
+> The v2.x Rust firmware replaces the v1.x F Prime firmware and is not
+> compatible with the v1.x GDS dictionary or with tools written against that
+> dictionary. When you flash v2.x firmware onto a stick, update these parts
+> together:
+>
+> - The stick firmware from the v2.x release.
+> - The `dictionary.json` file loaded into the GDS.
+> - Any scripts or station software that command the stick.
+>
+> Load `dictionary.json` attached to that same v2.x release, or
+> `crates/grc-fprime/dictionary.json` if you build from source. The stick
+> rejects unsupported commands from a v1.x dictionary and emits
+> `CdhCore.cmdDisp.InvalidCommand`. See
+> [issue #97](https://github.com/Open-Source-Space-Foundation/ground-radio-controller/issues/97)
+> for the control-port capabilities being restored.
+
+<!-- markdownlint-enable MD013 -->
+
 ## Usage
 
 The GRC presents two USB serial port devices to the host. One is for
@@ -46,9 +68,17 @@ flag, so every byte you read is silently send back out as output too!
 
 ### Commanding
 
-Commands are sent via the control port with the F Prime GDS app in the usual
-way. The GDS needs the dictionary `crates/grc-fprime/dictionary.json` (a
-release carries it too). Three commands matter:
+> [!WARNING]
+> **The v2.x control port is not compatible with v1.x.** When you upgrade from
+> v1.x to v2.x, update the whole control stack together. Update the stick
+> firmware, the GDS dictionary, and any scripts or station software that
+> command the stick. Load `dictionary.json` attached to the same v2.x release,
+> or `crates/grc-fprime/dictionary.json` if you build from source. The stick
+> rejects unsupported commands from a v1.x dictionary and emits
+> `CdhCore.cmdDisp.InvalidCommand`.
+
+Send commands over the control port with the F Prime GDS loaded with that
+matching `dictionary.json`. The commands you use most:
 
 - `SET_FREQ` sets the center frequency of the broadcast. It rejects a
   frequency outside the radio's band.
@@ -57,8 +87,14 @@ release carries it too). Three commands matter:
 - `CdhCore.fatalHandler.RESTART` warm-restarts the stick back to its boot
   defaults. It returns no command response because the stick resets.
 
-The firmware supports a part of the commands and telemetry of the F Prime
-firmware it replaced: see the notes of the release that introduced it.
+<!-- markdownlint-disable MD013 -->
+
+The v2.x Rust firmware implements a subset of the commands and telemetry from
+the v1.x F Prime firmware. See
+[issue #97](https://github.com/Open-Source-Space-Foundation/ground-radio-controller/issues/97)
+for the control-port capabilities being restored.
+
+<!-- markdownlint-enable MD013 -->
 
 ### Control-Port Parity (v2.x vs v1.x)
 
