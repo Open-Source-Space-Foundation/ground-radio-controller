@@ -31,7 +31,8 @@ pub async fn receive<D: Driver<'static>>(
     board: Board,
 ) -> ! {
     let mut detector = TcFrameDetector::new();
-    let control = Control::new(board.chip_id.key(), board.frequency_range_hz);
+    let control = Control::new(board.chip_id.key(), board.frequency_range_hz)
+        .with_identity(board.board_name, board.version);
     let mut seq = 0u32;
     let mut control = if board.bootloader.is_some() {
         control
@@ -241,14 +242,24 @@ pub async fn transmit<D: Driver<'static>>(
     // everywhere else.
     let now = now_ms;
     wait_for_host(&mut port, bus).await;
-    // Recorded right after USB connects so the first TM frame announces boot defaults.
+    let boot_ms = now();
+    // Recorded right after USB connects so the first TM frame announces boot
+    // defaults and firmware identity.
     let _booted: Result<(), grc_stick::downlink::Full> = downlink.record_event(
         &Event::Booted {
             freq_hz: BOOT_FREQUENCY_HZ,
             sf: BOOT_SPREADING_FACTOR,
         },
-        now(),
+        boot_ms,
     );
+    let _full: Result<(), grc_stick::downlink::Full> = downlink.record_event(
+        &Event::BootVersion {
+            board: board.board_name,
+            version: board.version,
+        },
+        boot_ms,
+    );
+    downlink.record_telemetry(Telemetry::FirmwareVersion(board.version), boot_ms);
     loop {
         let deadline = downlink
             .deadline_ms()

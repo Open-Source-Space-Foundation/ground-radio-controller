@@ -249,6 +249,51 @@ def test_restart_warm_reboots_and_restores_defaults(fprime_test_api, sticks):
     )
 
 
+def test_version_command_reports_embedded_hash(fprime_test_api, data_port_one, sticks):
+    one = sticks["one"]
+    expected = bench.firmware_version(bench.elf(one))
+    start_ev = fprime_test_api.get_event_test_history().size()
+    start_tlm = fprime_test_api.get_telemetry_test_history().size()
+
+    fprime_test_api.send_and_assert_command("CdhCore.version.VERSION", timeout=5)
+
+    assert fprime_test_api.await_event(
+        "CdhCore.version.FirmwareVersion",
+        args=[expected],
+        start=start_ev,
+        timeout=2,
+    )
+    assert fprime_test_api.await_event(
+        "CdhCore.version.BoardName",
+        args=[one.build],
+        start=start_ev,
+        timeout=2,
+    )
+    assert fprime_test_api.await_telemetry(
+        "CdhCore.version.FirmwareVersion",
+        value=expected,
+        start=start_tlm,
+        timeout=2,
+    )
+
+
+@pytest.mark.reboots
+def test_boot_version_event_is_emitted_after_reset(fprime_test_api, sticks):
+    one = sticks["one"]
+    expected = bench.firmware_version(bench.elf(one))
+    fprime_test_api.clear_histories()
+
+    bench.reset(one)
+    bench.wait_for_ports(one)
+
+    assert fprime_test_api.await_event(
+        "CdhCore.version.BootVersion",
+        args=[one.build, expected],
+        start=0,
+        timeout=10,
+    )
+
+
 def test_continuous_wave_times_out_automatically(fprime_test_api, data_port_one):
     tlm_start = fprime_test_api.get_telemetry_test_history().size()
     ev_start = fprime_test_api.get_event_test_history().size()

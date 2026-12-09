@@ -55,6 +55,8 @@ pub enum Command {
     /// `RESTART`: warm-restart the stick. Returns no response because the stick
     /// resets.
     Restart,
+    /// `VERSION`: report the firmware version and board name.
+    Version,
     /// `SET_FREQ`: retune the radio.
     SetFreq {
         /// The new frequency in hertz.
@@ -98,6 +100,7 @@ impl Command {
         match self {
             Self::NoOp => opcode::CMD_NO_OP,
             Self::Restart => opcode::RESTART,
+            Self::Version => opcode::VERSION,
             Self::SetFreq { .. } => opcode::SET_FREQ,
             Self::SetSpreadingFactor { .. } => opcode::SET_SPREADING_FACTOR,
             Self::Transmit { .. } => opcode::TRANSMIT,
@@ -140,6 +143,7 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
     let command = match op {
         opcode::CMD_NO_OP => Some(Command::NoOp),
         opcode::RESTART => Some(Command::Restart),
+        opcode::VERSION => Some(Command::Version),
         opcode::SET_FREQ => reader.u32().map(|freq_hz| Command::SetFreq { freq_hz }),
         opcode::SET_SPREADING_FACTOR => reader.u8().map(|sf| Command::SetSpreadingFactor { sf }),
         opcode::TRANSMIT => reader.u8().and_then(|v| match v {
@@ -188,6 +192,7 @@ mod tests {
     fn a_command_knows_its_opcode() {
         assert_eq!(Command::NoOp.opcode(), opcode::CMD_NO_OP);
         assert_eq!(Command::Restart.opcode(), opcode::RESTART);
+        assert_eq!(Command::Version.opcode(), opcode::VERSION);
         assert_eq!(Command::SetFreq { freq_hz: 1 }.opcode(), opcode::SET_FREQ);
         assert_eq!(
             Command::SetSpreadingFactor { sf: 8 }.opcode(),
@@ -248,6 +253,18 @@ mod tests {
         assert_eq!(
             decode_command(&packet_data(opcode::RESTART, &[0])),
             Err(Rejection::BadArguments(opcode::RESTART))
+        );
+    }
+
+    #[test]
+    fn version_decodes() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::VERSION, &[])),
+            Ok(Command::Version)
+        );
+        assert_eq!(
+            decode_command(&packet_data(opcode::VERSION, &[0])),
+            Err(Rejection::BadArguments(opcode::VERSION))
         );
     }
 

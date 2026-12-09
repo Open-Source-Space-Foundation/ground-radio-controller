@@ -20,6 +20,10 @@ pub struct Board {
     /// Warm-restarts the whole chip, USB controller included, so the host sees
     /// the stick leave and come back.
     pub reset: fn() -> !,
+    /// The board's release name, matching `crates/boards.toml`.
+    pub board_name: &'static str,
+    /// The firmware commit hash from `GRC_VERSION`.
+    pub version: &'static str,
 }
 
 /// The link's LoRa settings. Both sticks must agree, so every board takes

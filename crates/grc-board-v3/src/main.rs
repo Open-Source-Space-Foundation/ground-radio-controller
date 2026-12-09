@@ -89,6 +89,8 @@ async fn main(spawner: Spawner) {
         frequency_range_hz: e22_400m30s::FREQUENCY_RANGE_HZ,
         bootloader: None,
         reset: fault::reset,
+        board_name: "proves_radio_stick_v3",
+        version: VERSION_STR,
     };
 
     // The USB ports come up before the radio starts, so the control port

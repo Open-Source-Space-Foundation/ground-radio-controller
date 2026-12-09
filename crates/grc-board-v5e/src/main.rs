@@ -76,6 +76,8 @@ async fn main(spawner: Spawner) {
         frequency_range_hz: e22_400m30s::FREQUENCY_RANGE_HZ,
         bootloader: Some(grc_rp2350::reboot_into_bootsel),
         reset: grc_rp2350::reset,
+        board_name: "proves_flight_control_board_v5e",
+        version: VERSION_STR,
     };
 
     // The USB ports come up before the radio starts, so the control port

@@ -10,8 +10,9 @@ macro_rules! version {
         const VERSION_STR: &str = env!("GRC_VERSION");
 
         #[used]
+        #[unsafe(no_mangle)]
         #[unsafe(link_section = ".rodata.grc_version")]
-        static VERSION: [u8; VERSION_STR.len()] = {
+        static GRC_FIRMWARE_VERSION: [u8; VERSION_STR.len()] = {
             let mut bytes = [0; VERSION_STR.len()];
             let mut i = 0;
             while i < bytes.len() {

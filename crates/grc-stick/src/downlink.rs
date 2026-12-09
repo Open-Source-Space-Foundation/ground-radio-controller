@@ -14,12 +14,13 @@ use grc_fprime::{
 
 /// Space packet sequence counts wrap at 14 bits.
 const SEQUENCE_MASK: u16 = 0x3FFF;
-/// Room for the largest report packet's data.
-const DATA_LEN: usize = 64;
+/// Room for the largest report packet's data (`BootVersion`: 17-byte header +
+/// two 2-byte length-prefixed 64-byte strings = 149 bytes).
+const DATA_LEN: usize = 160;
 /// The space packet primary header.
 const HEADER_LEN: usize = 6;
 /// How many telemetry channels the stick keeps.
-const CHANNELS: usize = 10;
+const CHANNELS: usize = 11;
 
 /// The frame being built has no room for the packet. Take the frame with
 /// [`Downlink::take_frame`] and record the packet again.
@@ -55,6 +56,7 @@ const fn slot(value: &Telemetry) -> usize {
         Telemetry::TransmitState(_) => 7,
         Telemetry::QueueOverflows(_) => 8,
         Telemetry::ContinuousWaveActive(_) => 9,
+        Telemetry::FirmwareVersion(_) => 10,
     }
 }
 
@@ -98,10 +100,14 @@ impl Downlink {
     }
 
     /// Notes a telemetry value. It is written when the next frame is taken, if
-    /// it differs from the last value written.
+    /// it differs from the last value written. `FirmwareVersion` is always
+    /// written when recorded so a `VERSION` command after boot reports it to a
+    /// GDS that connected late.
     pub fn record_telemetry(&mut self, value: Telemetry, now_ms: u64) {
         let index = slot(&value);
-        if self.latest.get(index).copied().flatten() == Some(value) {
+        if !matches!(value, Telemetry::FirmwareVersion(_))
+            && self.latest.get(index).copied().flatten() == Some(value)
+        {
             return;
         }
         if let (Some(latest), Some(changed)) =
@@ -248,8 +254,42 @@ mod tests {
             Telemetry::ContinuousWaveActive(grc_fprime::ContinuousWaveState::On),
             0,
         );
+        downlink.record_telemetry(Telemetry::FirmwareVersion("deadbeef"), 0);
         let frame = *downlink.take_frame(10).unwrap();
-        assert_eq!(packets(&frame).len(), 10);
+        assert_eq!(packets(&frame).len(), 11);
+    }
+
+    #[test]
+    fn dirty_version_telemetry_and_boot_event_fit_in_a_frame() {
+        let board = "proves_flight_control_board_v5e";
+        let hash = "0123456789abcdef0123456789abcdef01234567-dirty";
+        assert_eq!(hash.len(), 46);
+
+        let mut downlink = Downlink::new();
+        downlink
+            .record_event(
+                &Event::BootVersion {
+                    board,
+                    version: hash,
+                },
+                0,
+            )
+            .unwrap();
+        downlink.record_telemetry(Telemetry::FirmwareVersion(hash), 0);
+        let frame = *downlink.take_frame(10).unwrap();
+        let found = packets(&frame);
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].0, APID_EVENT);
+        assert!(found[0].2.ends_with(hash.as_bytes()));
+        assert_eq!(found[1].0, APID_TELEMETRY);
+        assert!(found[1].2.ends_with(hash.as_bytes()));
+
+        // Re-reporting FirmwareVersion on a later VERSION command still sends it.
+        downlink.record_telemetry(Telemetry::FirmwareVersion(hash), 20);
+        let second = *downlink.take_frame(30).unwrap();
+        let second_found = packets(&second);
+        assert_eq!(second_found.len(), 1);
+        assert_eq!(second_found[0].0, APID_TELEMETRY);
     }
 
     #[test]

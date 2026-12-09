@@ -10,6 +10,10 @@ use crate::{
     CmdResponse, ContinuousWaveState, DeserialStatus, EventInfo, TransmitState, channel, event,
 };
 
+/// Maximum length of the `string size 64` fields on `Version` events and
+/// telemetry, matching `dictionary/Components.fpp`.
+const VERSION_STRING_MAX: usize = 64;
+
 /// The time tag of a report: the uptime, with time base 0 and context 0.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Time {
@@ -177,6 +181,23 @@ pub enum Event {
         /// Why it was rejected.
         reason: ContinuousWaveRejectReason,
     },
+    /// The firmware commit hash, reported by `VERSION`.
+    FirmwareVersion {
+        /// The commit hash (`<hash>-dirty` when built from an unclean tree).
+        version: &'static str,
+    },
+    /// The board release name, reported by `VERSION`.
+    BoardName {
+        /// The board's release name from `crates/boards.toml`.
+        board: &'static str,
+    },
+    /// Emitted once at boot with the board name and firmware version.
+    BootVersion {
+        /// The board's release name from `crates/boards.toml`.
+        board: &'static str,
+        /// The commit hash (`<hash>-dirty` when built from an unclean tree).
+        version: &'static str,
+    },
 }
 
 impl Event {
@@ -209,6 +230,9 @@ impl Event {
             Self::BootloaderUnsupported => event::BOOTLOADER_UNSUPPORTED,
             Self::ContinuousWaveChanged { .. } => event::CONTINUOUS_WAVE_CHANGED,
             Self::ContinuousWaveRejected { .. } => event::CONTINUOUS_WAVE_REJECTED,
+            Self::FirmwareVersion { .. } => event::FIRMWARE_VERSION,
+            Self::BoardName { .. } => event::BOARD_NAME,
+            Self::BootVersion { .. } => event::BOOT_VERSION,
         }
     }
 }
@@ -236,6 +260,8 @@ pub enum Telemetry {
     TransmitState(TransmitState),
     /// Whether continuous wave transmission is currently active.
     ContinuousWaveActive(ContinuousWaveState),
+    /// Firmware commit hash.
+    FirmwareVersion(&'static str),
 }
 
 fn tag(w: &mut Writer<'_>, descriptor: u16, id: u32, time: Time) {
@@ -283,6 +309,12 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
             w.u32(duration_s);
         }
         Event::ContinuousWaveRejected { reason } => w.u8(reason as u8),
+        Event::FirmwareVersion { version } => w.string(version, VERSION_STRING_MAX),
+        Event::BoardName { board } => w.string(board, VERSION_STRING_MAX),
+        Event::BootVersion { board, version } => {
+            w.string(board, VERSION_STRING_MAX);
+            w.string(version, VERSION_STRING_MAX);
+        }
         Event::NoOpReceived
         | Event::Rebooting
         | Event::TransmitEnabled
@@ -310,6 +342,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::LastSnr(_) => channel::LAST_SNR,
         Telemetry::TransmitState(_) => channel::TRANSMIT_STATE,
         Telemetry::ContinuousWaveActive(_) => channel::CONTINUOUS_WAVE_ACTIVE,
+        Telemetry::FirmwareVersion(_) => channel::FIRMWARE_VERSION,
     };
     tag(&mut w, APID_TELEMETRY, info.id, time);
     match *value {
@@ -324,6 +357,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::LastSnr(v) => w.i8(v),
         Telemetry::TransmitState(v) => w.u8(v as u8),
         Telemetry::ContinuousWaveActive(state) => w.u8(state as u8),
+        Telemetry::FirmwareVersion(v) => w.string(v, VERSION_STRING_MAX),
     }
     w.finish()
 }
@@ -335,7 +369,7 @@ mod tests {
     use crate::Severity;
 
     fn encoded(event: &Event) -> Vec<u8> {
-        let mut out = [0_u8; 64];
+        let mut out = [0_u8; 160];
         let len = encode_event(
             event,
             Time {
@@ -452,6 +486,9 @@ mod tests {
         assert_eq!(event::TRANSMIT_DROPPED.severity, Severity::WarningLo);
         assert_eq!(event::REBOOTING.severity, Severity::ActivityHi);
         assert_eq!(event::BOOTED.severity, Severity::ActivityHi);
+        assert_eq!(event::FIRMWARE_VERSION.severity, Severity::ActivityHi);
+        assert_eq!(event::BOARD_NAME.severity, Severity::ActivityHi);
+        assert_eq!(event::BOOT_VERSION.severity, Severity::ActivityHi);
     }
 
     #[test]
@@ -504,6 +541,58 @@ mod tests {
     }
 
     #[test]
+    fn string_events_write_length_prefix_and_raw_utf8_bytes() {
+        let hash = "0123456789abcdef0123456789abcdef01234567-dirty";
+        let bytes = encoded(&Event::FirmwareVersion { version: hash });
+        assert_eq!(&bytes[2..6], &0x0100_2000_u32.to_be_bytes());
+        assert_eq!(&bytes[17..19], &46_u16.to_be_bytes());
+        assert_eq!(&bytes[19..], hash.as_bytes());
+
+        let board = "proves_flight_control_board_v5e";
+        let boot = encoded(&Event::BootVersion {
+            board,
+            version: hash,
+        });
+        assert_eq!(&boot[2..6], &0x0100_2002_u32.to_be_bytes());
+        let b_end = 19 + board.len();
+        assert_eq!(&boot[17..19], &31_u16.to_be_bytes());
+        assert_eq!(&boot[19..b_end], board.as_bytes());
+        assert_eq!(&boot[b_end..b_end + 2], &46_u16.to_be_bytes());
+        assert_eq!(&boot[b_end + 2..], hash.as_bytes());
+    }
+
+    #[test]
+    fn string_encoding_truncates_to_the_dictionary_size_on_a_char_boundary() {
+        const LONG: &str =
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert_eq!(LONG.len(), 80);
+        let bytes = encoded(&Event::BoardName { board: LONG });
+        assert_eq!(&bytes[17..19], &64_u16.to_be_bytes());
+        assert_eq!(bytes[19..].len(), 64);
+
+        // 63 ASCII bytes plus a 2-byte UTF-8 character: truncating at 64 would
+        // split the character, so it drops to 63 bytes.
+        const BOUNDARY: &str =
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u{00e9}";
+        assert_eq!(BOUNDARY.len(), 65);
+        let bytes = encoded(&Event::BoardName { board: BOUNDARY });
+        assert_eq!(&bytes[17..19], &63_u16.to_be_bytes());
+        assert_eq!(bytes[19..].len(), 63);
+    }
+
+    #[test]
+    fn string_telemetry_writes_length_prefix_and_raw_utf8_bytes() {
+        let hash = "0123456789abcdef0123456789abcdef01234567-dirty";
+        let mut out = [0_u8; 96];
+        let len =
+            encode_telemetry(&Telemetry::FirmwareVersion(hash), Time::default(), &mut out).unwrap();
+        assert_eq!(&out[..2], &[0, 1]);
+        assert_eq!(&out[2..6], &channel::FIRMWARE_VERSION.id.to_be_bytes());
+        assert_eq!(&out[17..19], &46_u16.to_be_bytes());
+        assert_eq!(&out[19..len], hash.as_bytes());
+    }
+
+    #[test]
     fn ids_and_names_equal_the_ones_in_the_f_prime_dictionary() {
         assert_eq!(
             opcode_of("CdhCore.cmdDisp.CMD_NO_OP"),
@@ -519,10 +608,21 @@ mod tests {
             crate::opcode::RESTART
         );
         assert_eq!(crate::opcode::RESTART, 0x0100_1000);
+        assert_eq!(opcode_of("CdhCore.version.VERSION"), crate::opcode::VERSION);
+        assert_eq!(crate::opcode::VERSION, 0x0100_2000);
         assert_eq!(event::REBOOTING.name, "CdhCore.fatalHandler.Rebooting");
         assert_eq!(event::REBOOTING.id, 0x0100_1000);
         assert_eq!(event::BOOTED.name, "CdhCore.fatalHandler.Booted");
         assert_eq!(event::BOOTED.id, 0x0100_1001);
+        assert_eq!(
+            event::FIRMWARE_VERSION.name,
+            "CdhCore.version.FirmwareVersion"
+        );
+        assert_eq!(event::FIRMWARE_VERSION.id, 0x0100_2000);
+        assert_eq!(event::BOARD_NAME.name, "CdhCore.version.BoardName");
+        assert_eq!(event::BOARD_NAME.id, 0x0100_2001);
+        assert_eq!(event::BOOT_VERSION.name, "CdhCore.version.BootVersion");
+        assert_eq!(event::BOOT_VERSION.id, 0x0100_2002);
         assert_eq!(event::OP_CODE_ERROR.name, "CdhCore.cmdDisp.OpCodeError");
         assert_eq!(event::OP_CODE_ERROR.id, 0x100_0003);
         assert_eq!(
@@ -577,6 +677,11 @@ mod tests {
         assert_eq!(event::CONTINUOUS_WAVE_CHANGED.id, 0x1001_7008);
         assert_eq!(event::CONTINUOUS_WAVE_REJECTED.id, 0x1001_7009);
         assert_eq!(channel::CONTINUOUS_WAVE_ACTIVE.id, 0x1001_7006);
+        assert_eq!(
+            channel::FIRMWARE_VERSION.name,
+            "CdhCore.version.FirmwareVersion"
+        );
+        assert_eq!(channel::FIRMWARE_VERSION.id, 0x0100_2000);
     }
 
     #[test]

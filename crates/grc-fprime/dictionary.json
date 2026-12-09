@@ -538,6 +538,14 @@
       "annotation" : "Warm-restart the stick. Returns no command response because the stick resets."
     },
     {
+      "name" : "CdhCore.version.VERSION",
+      "commandKind" : "sync",
+      "opcode" : 16785408,
+      "formalParams" : [
+      ],
+      "annotation" : "Report the firmware version and board name"
+    },
+    {
       "name" : "ReferenceDeployment.uplinkComQueue.FLUSH",
       "commandKind" : "sync",
       "opcode" : 268451840,
@@ -819,6 +827,69 @@
       "id" : 16781313,
       "format" : "Booted at {} Hz, SF{}",
       "annotation" : "The stick booted with its default link settings"
+    },
+    {
+      "name" : "CdhCore.version.FirmwareVersion",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "version",
+          "type" : {
+            "name" : "string",
+            "kind" : "string",
+            "size" : 64
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 16785408,
+      "format" : "firmware={}",
+      "annotation" : "Firmware commit hash (with -dirty when unclean)"
+    },
+    {
+      "name" : "CdhCore.version.BoardName",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "board",
+          "type" : {
+            "name" : "string",
+            "kind" : "string",
+            "size" : 64
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 16785409,
+      "format" : "board={}",
+      "annotation" : "Board release name (matches crates/boards.toml)"
+    },
+    {
+      "name" : "CdhCore.version.BootVersion",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "board",
+          "type" : {
+            "name" : "string",
+            "kind" : "string",
+            "size" : 64
+          },
+          "ref" : false
+        },
+        {
+          "name" : "version",
+          "type" : {
+            "name" : "string",
+            "kind" : "string",
+            "size" : 64
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 16785410,
+      "format" : "boot board={} firmware={}",
+      "annotation" : "Emitted once at boot with the board name and firmware version"
     },
     {
       "name" : "ReferenceDeployment.uplinkComQueue.QueueOverflow",
@@ -1124,6 +1195,17 @@
       "id" : 16777216,
       "telemetryUpdate" : "on change",
       "annotation" : "Number of commands dispatched"
+    },
+    {
+      "name" : "CdhCore.version.FirmwareVersion",
+      "type" : {
+        "name" : "string",
+        "kind" : "string",
+        "size" : 64
+      },
+      "id" : 16785408,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Firmware commit hash"
     },
     {
       "name" : "ReferenceDeployment.uplinkComQueue.buffQueueDepth",
