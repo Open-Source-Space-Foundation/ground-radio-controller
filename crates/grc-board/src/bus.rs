@@ -84,6 +84,8 @@ pub struct Bus {
     pub radio_reply: Signal<Raw, (u32, bool)>,
     /// Raised to reset or enter the bootloader once the last TM frame is out.
     pub reset: Signal<Raw, ResetKind>,
+    /// Raised by the control port once the host writes bytes on USB.
+    pub host_connected: Signal<Raw, ()>,
 }
 
 impl Bus {
@@ -99,6 +101,7 @@ impl Bus {
             radio_command: Channel::new(),
             radio_reply: Signal::new(),
             reset: Signal::new(),
+            host_connected: Signal::new(),
         }
     }
 
