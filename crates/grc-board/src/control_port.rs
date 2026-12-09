@@ -1,14 +1,16 @@
 //! The control port (`if00`): the GDS's commands in, TM frames out.
 
 use crate::board::Board;
-use crate::bus::{Bus, RadioCommand, now_ms};
+use crate::bus::{Bus, RadioCommand, ResetKind, now_ms};
 use embassy_futures::select::{Either3, select3};
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
 use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
-use grc_fprime::{Command, decode_command};
-use grc_stick::config::{RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS};
+use grc_fprime::{Command, Event, decode_command};
+use grc_stick::config::{
+    BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS,
+};
 use grc_stick::control::{Control, Effect, Report};
 use grc_stick::downlink::Downlink;
 
@@ -112,7 +114,8 @@ async fn dispatch(
             .await;
             control.set_spreading_factor_done(changed, &mut |r| bus.report(r));
         }
-        Effect::EnterBootsel => bus.bootsel.signal(()),
+        Effect::EnterBootsel => bus.reset.signal(ResetKind::Bootsel),
+        Effect::Restart => bus.reset.signal(ResetKind::WarmRestart),
     }
 }
 
@@ -155,8 +158,8 @@ async fn write_frame<D: Driver<'static>>(
 }
 
 /// Moves what is queued into the frame, so the frame carries
-/// `EnteringBootloader`. At most what is queued now: a busy producer cannot
-/// hold the reset.
+/// `EnteringBootloader` or `Rebooting`. At most what is queued now: a busy
+/// producer cannot hold the reset.
 fn drain_reports(downlink: &mut Downlink, bus: &Bus, now_ms: u64) {
     for _ in 0..bus.reports.len() {
         match bus.reports.try_receive() {
@@ -172,8 +175,9 @@ fn drain_reports(downlink: &mut Downlink, bus: &Bus, now_ms: u64) {
 }
 
 /// Packs reports into TM frames and writes them out. Also the one place that
-/// reboots into the chip's bootloader (`board.bootloader`), after the frame
-/// carrying `EnteringBootloader` is out.
+/// warm-restarts the stick (`board.reset`) or reboots into the chip's
+/// bootloader (`board.bootloader`), after the frame carrying `Rebooting` or
+/// `EnteringBootloader` is out.
 pub async fn transmit<D: Driver<'static>>(
     mut port: Sender<'static, D>,
     bus: &Bus,
@@ -184,17 +188,19 @@ pub async fn transmit<D: Driver<'static>>(
     // everywhere else.
     let now = now_ms;
     port.wait_connection().await;
+    // Recorded right after USB connects so the first TM frame announces boot defaults.
+    let _booted: Result<(), grc_stick::downlink::Full> = downlink.record_event(
+        &Event::Booted {
+            freq_hz: BOOT_FREQUENCY_HZ,
+            sf: BOOT_SPREADING_FACTOR,
+        },
+        now(),
+    );
     loop {
         let deadline = downlink
             .deadline_ms()
             .map_or(Instant::MAX, Instant::from_millis);
-        match select3(
-            bus.reports.receive(),
-            Timer::at(deadline),
-            bus.bootsel.wait(),
-        )
-        .await
-        {
+        match select3(bus.reports.receive(), Timer::at(deadline), bus.reset.wait()).await {
             Either3::First(Report::Event(event)) => {
                 if downlink.record_event(&event, now()).is_err() {
                     if let Some(frame) = downlink.take_frame(now()) {
@@ -212,13 +218,16 @@ pub async fn transmit<D: Driver<'static>>(
                     let _dropped = write_frame(&mut port, frame).await;
                 }
             }
-            Either3::Third(()) => {
-                // A board without a bootloader never raises this; if it did,
+            Either3::Third(kind) => {
+                // A board without a bootloader never raises Bootsel; if it did,
                 // the stick must not reboot on a request it cannot honour.
-                let Some(reboot) = board.bootloader else {
+                let Some(reboot) = (match kind {
+                    ResetKind::Bootsel => board.bootloader,
+                    ResetKind::WarmRestart => Some(board.reset),
+                }) else {
                     continue;
                 };
-                // Drain what is queued so `EnteringBootloader` is in the frame.
+                // Drain what is queued so `EnteringBootloader` or `Rebooting` is in the frame.
                 drain_reports(&mut downlink, bus, now());
                 let flush = async {
                     if let Some(frame) = downlink.take_frame(now()) {
@@ -241,7 +250,6 @@ mod tests {
     use embassy_futures::join::join;
     use embassy_futures::yield_now;
     use futures_executor::block_on;
-    use grc_fprime::Event;
 
     /// `defmt` needs a logger to link; the tests log nowhere.
     #[defmt::global_logger]
@@ -262,6 +270,35 @@ mod tests {
         bus.report(Report::Event(Event::EnteringBootloader));
         drain_reports(&mut Downlink::new(), &bus, 0);
         assert_eq!(bus.reports.len(), 0);
+    }
+
+    #[test]
+    fn the_restart_drain_queues_rebooting_into_the_frame() {
+        let bus = Bus::new();
+        bus.report(Report::Telemetry(grc_fprime::Telemetry::LastRssi(-80)));
+        bus.report(Report::Event(Event::Rebooting));
+        let mut downlink = Downlink::new();
+        drain_reports(&mut downlink, &bus, 0);
+        assert_eq!(bus.reports.len(), 0);
+        assert!(downlink.take_frame(0).is_some());
+    }
+
+    #[test]
+    fn restart_dispatch_signals_warm_restart_and_reports_rebooting() {
+        let bus = Bus::new();
+        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut seq = 0;
+        block_on(dispatch(&mut control, &mut seq, &bus, Ok(Command::Restart)));
+        assert_eq!(bus.reset.try_take(), Some(ResetKind::WarmRestart));
+        let mut saw_rebooting = false;
+        while let Ok(report) = bus.reports.try_receive() {
+            saw_rebooting |= matches!(report, Report::Event(Event::Rebooting));
+            assert!(!matches!(
+                report,
+                Report::Event(Event::OpCodeCompleted { .. } | Event::OpCodeError { .. })
+            ));
+        }
+        assert!(saw_rebooting);
     }
 
     #[test]

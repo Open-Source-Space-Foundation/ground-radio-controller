@@ -47,8 +47,8 @@ pub const SET_FREQ_REPLY_MS: u64 = 2_000;
 /// How long the bootloader stays armed, in seconds.
 pub const BOOTLOADER_ARM_WINDOW_S: u32 = 30;
 
-/// Longest wait for the TM frame with `EnteringBootloader` to leave before
-/// the stick resets anyway, in milliseconds.
+/// Longest wait for the TM frame with `EnteringBootloader` or `Rebooting` to
+/// leave before the stick resets anyway, in milliseconds.
 pub const RESET_FLUSH_DEADLINE_MS: u64 = 500;
 
 /// How long a TM frame may wait to fill before it is sent, in milliseconds.

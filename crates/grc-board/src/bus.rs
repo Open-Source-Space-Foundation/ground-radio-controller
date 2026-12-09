@@ -54,6 +54,15 @@ pub enum RadioCommand {
     },
 }
 
+/// How the stick resets after flushing its last TM frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResetKind {
+    /// Reboot into the chip's ROM USB bootloader (BOOTSEL).
+    Bootsel,
+    /// Warm-restart the chip back into firmware.
+    WarmRestart,
+}
+
 /// Everything the tasks share. A board declares one `static BUS: Bus =
 /// Bus::new()` and gives each task a reference, so a host test can build its
 /// own and run the tasks against a fake radio.
@@ -73,8 +82,8 @@ pub struct Bus {
     /// The radio task's answer to either: the command's `seq` and
     /// whether it retuned.
     pub radio_reply: Signal<Raw, (u32, bool)>,
-    /// Raised to reboot into the bootloader once the last TM frame is out.
-    pub bootsel: Signal<Raw, ()>,
+    /// Raised to reset or enter the bootloader once the last TM frame is out.
+    pub reset: Signal<Raw, ResetKind>,
 }
 
 impl Bus {
@@ -89,7 +98,7 @@ impl Bus {
             delivered: Signal::new(),
             radio_command: Channel::new(),
             radio_reply: Signal::new(),
-            bootsel: Signal::new(),
+            reset: Signal::new(),
         }
     }
 

@@ -2,12 +2,14 @@
 
 import time
 
+import pytest
 from common import (
     MAX_FRAME_AIRTIME_S,
     UPLINK_FRAME_BUFFERS,
     assert_no_warnings,
     max_size_tc_frame,
     tc_frame,
+    warm_restart,
 )
 
 BASELINE_FREQUENCY_HZ = 437400000
@@ -234,3 +236,26 @@ def test_link_breaks_after_mismatched_freq(
             [BASELINE_FREQUENCY_HZ],
             timeout=2,
         )
+
+
+@pytest.mark.reboots
+def test_restart_restores_boot_link_defaults(
+    fprime_test_api, data_port_one, data_port_two, sticks
+):
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.SET_SPREADING_FACTOR", [7], timeout=2
+    )
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.SET_FREQ", [FAIL_FREQUENCY_HZ], timeout=2
+    )
+
+    data_port_one.close()
+    ports = warm_restart(fprime_test_api, sticks["one"])
+    data_port_one.port = ports.data
+    data_port_one.open()
+    data_port_one.reset_input_buffer()
+
+    sent = tc_frame(b"after-restart")
+    data_port_one.write(sent)
+
+    assert data_port_two.read(len(sent)) == sent
