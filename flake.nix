@@ -43,8 +43,11 @@
       # How the firmware links: the memory layout and the defmt sections. They
       # are set here and not in .cargo/config.toml, because a cargo that finds
       # rustflags in the environment ignores the ones in its config, and the
-      # build needs the environment for its own flags.
-      firmwareLinkFlags = "-C link-arg=--nmagic -C link-arg=-Tlink.x -C link-arg=-Tdefmt.x";
+      # build needs the environment for its own flags. The linker is named here
+      # too: rustc 1.100 linked with rust-lld and skipped the flip-link that
+      # .cargo/config.toml names, so the stack stayed above .bss and the v2
+      # never enumerated.
+      firmwareLinkFlags = "-C linker=flip-link -C link-arg=--nmagic -C link-arg=-Tlink.x -C link-arg=-Tdefmt.x";
 
       # Kani is not in nixpkgs. This unpacks the release bundle the way
       # `cargo kani setup` would, and links the nightly it was built against,
