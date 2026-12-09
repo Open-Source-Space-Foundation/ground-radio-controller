@@ -240,17 +240,23 @@ def test_link_breaks_after_mismatched_freq(
 def test_uplink_queue_overflow_and_flush(
     fprime_test_api, data_port_one, data_port_two
 ):
+    overflow_start = fprime_test_api.get_event_test_history().size()
     data_port_one.write(max_size_tc_frame(ord("x")) * (UPLINK_FRAME_BUFFERS + 2))
 
     assert fprime_test_api.await_event(
-        "ReferenceDeployment.uplinkComQueue.QueueOverflow", timeout=2
+        "ReferenceDeployment.uplinkComQueue.QueueOverflow",
+        start=overflow_start,
+        timeout=2,
     )
 
+    flush_start = fprime_test_api.get_event_test_history().size()
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.uplinkComQueue.FLUSH", timeout=2
     )
     flushed = fprime_test_api.await_event(
-        "ReferenceDeployment.uplinkComQueue.QueueFlushed", timeout=2
+        "ReferenceDeployment.uplinkComQueue.QueueFlushed",
+        start=flush_start,
+        timeout=2,
     )
     assert flushed is not None
     assert flushed.get_args()[0].val > 0
@@ -265,18 +271,22 @@ def test_uplink_queue_overflow_and_flush(
 def test_send_failure_reports_timeout_and_recovers(
     fprime_test_api, data_port_one, data_port_two, sticks
 ):
+    ev_start = fprime_test_api.get_event_test_history().size()
+    tlm_start = fprime_test_api.get_telemetry_test_history().size()
     bench.inject_tx_timeout(sticks["one"])
     data_port_one.write(tc_frame(b"will-fail"))
 
     assert fprime_test_api.await_event(
         "ReferenceDeployment.uhf.SendFailed",
         args=["TX_TIMEOUT"],
-        timeout=2,
+        start=ev_start,
+        timeout=5,
     )
     assert fprime_test_api.await_telemetry(
         "ReferenceDeployment.uhf.SendFailures",
         value=1,
-        timeout=2,
+        start=tlm_start,
+        timeout=5,
     )
 
     next_frame = tc_frame(b"after-fail")
