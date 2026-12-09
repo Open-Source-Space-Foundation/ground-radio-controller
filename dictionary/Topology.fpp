@@ -4,6 +4,7 @@
 
 module CdhCore {
   instance cmdDisp: CommandDispatcher base id 0x01000000 queue size 10 priority 1
+  instance version: Version base id 0x01002000
 }
 
 module ReferenceDeployment {
@@ -14,6 +15,7 @@ module ReferenceDeployment {
 
   deployment topology ReferenceDeployment {
     instance CdhCore.cmdDisp
+    instance CdhCore.version
     instance uplinkComQueue
     instance uhf
     instance dataFrameAccumulator

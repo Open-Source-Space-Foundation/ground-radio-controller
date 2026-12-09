@@ -172,3 +172,31 @@ passive component BootloaderTrigger {
   event BootloaderUnsupported \
     severity warning low id 0x4 format "This board cannot enter its bootloader remotely"
 }
+
+passive component Version {
+  command recv port cmdIn
+  command reg port cmdRegOut
+  command resp port cmdResponseOut
+  event port logOut
+  text event port logTextOut
+  telemetry port tlmOut
+  time get port timeCaller
+
+  @ Report the firmware version and board name
+  sync command VERSION opcode 0x0
+
+  @ Firmware commit hash (with -dirty when unclean)
+  event FirmwareVersion(version: string size 64) \
+    severity activity high id 0x0 format "firmware={}"
+
+  @ Board release name (matches crates/boards.toml)
+  event BoardName(board: string size 64) \
+    severity activity high id 0x1 format "board={}"
+
+  @ Emitted once at boot with the board name and firmware version
+  event BootVersion(board: string size 64, version: string size 64) \
+    severity activity high id 0x2 format "boot board={} firmware={}"
+
+  @ Firmware commit hash
+  telemetry FirmwareVersion: string size 64 id 0x0 update on change
+}

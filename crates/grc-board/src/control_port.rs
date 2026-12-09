@@ -7,7 +7,7 @@ use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
 use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
-use grc_fprime::{Command, decode_command};
+use grc_fprime::{Command, Event, Telemetry, decode_command};
 use grc_stick::config::{RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS};
 use grc_stick::control::{Control, Effect, Report};
 use grc_stick::downlink::Downlink;
@@ -28,7 +28,8 @@ pub async fn receive<D: Driver<'static>>(
     board: Board,
 ) -> ! {
     let mut detector = TcFrameDetector::new();
-    let control = Control::new(board.chip_id.key(), board.frequency_range_hz);
+    let control = Control::new(board.chip_id.key(), board.frequency_range_hz)
+        .with_identity(board.board_name, board.version);
     let mut seq = 0u32;
     let mut control = if board.bootloader.is_some() {
         control
@@ -184,6 +185,15 @@ pub async fn transmit<D: Driver<'static>>(
     // everywhere else.
     let now = now_ms;
     port.wait_connection().await;
+    let boot_ms = now();
+    let _full: Result<(), grc_stick::downlink::Full> = downlink.record_event(
+        &Event::BootVersion {
+            board: board.board_name,
+            version: board.version,
+        },
+        boot_ms,
+    );
+    downlink.record_telemetry(Telemetry::FirmwareVersion(board.version), boot_ms);
     loop {
         let deadline = downlink
             .deadline_ms()
@@ -241,7 +251,6 @@ mod tests {
     use embassy_futures::join::join;
     use embassy_futures::yield_now;
     use futures_executor::block_on;
-    use grc_fprime::Event;
 
     /// `defmt` needs a logger to link; the tests log nowhere.
     #[defmt::global_logger]

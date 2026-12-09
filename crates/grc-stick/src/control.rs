@@ -42,6 +42,8 @@ pub struct Control {
     freq_range_hz: (u32, u32),
     /// Whether the board can reboot into its bootloader on command.
     bootloader_entry: bool,
+    board_name: &'static str,
+    version: &'static str,
 }
 
 impl Control {
@@ -54,7 +56,17 @@ impl Control {
             dispatched: 0,
             freq_range_hz,
             bootloader_entry: true,
+            board_name: "",
+            version: "",
         }
+    }
+
+    /// Sets the board release name and firmware version reported by `VERSION`.
+    #[must_use]
+    pub const fn with_identity(mut self, board_name: &'static str, version: &'static str) -> Self {
+        self.board_name = board_name;
+        self.version = version;
+        self
     }
 
     /// For a board that cannot reboot into its bootloader (the v3): a
@@ -98,6 +110,17 @@ impl Control {
         match command {
             Command::NoOp => {
                 report(Report::Event(Event::NoOpReceived));
+                complete(opcode, CmdResponse::Ok, report);
+                Effect::None
+            }
+            Command::Version => {
+                report(Report::Event(Event::FirmwareVersion {
+                    version: self.version,
+                }));
+                report(Report::Event(Event::BoardName {
+                    board: self.board_name,
+                }));
+                report(Report::Telemetry(Telemetry::FirmwareVersion(self.version)));
                 complete(opcode, CmdResponse::Ok, report);
                 Effect::None
             }
@@ -254,6 +277,30 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn version_reports_firmware_version_board_name_telemetry_and_completes() {
+        let hash = "0123456789abcdef0123456789abcdef01234567-dirty";
+        let board = "proves_radio_stick_v2";
+        let mut control = Control::new(KEY, RANGE).with_identity(board, hash);
+        let (effect, reports) = run(&mut control, Ok(Command::Version), 0);
+        assert_eq!(effect, Effect::None);
+        assert_eq!(
+            events(&reports),
+            [
+                Event::OpCodeDispatched {
+                    opcode: opcode::VERSION,
+                    port: 0
+                },
+                Event::FirmwareVersion { version: hash },
+                Event::BoardName { board },
+                Event::OpCodeCompleted {
+                    opcode: opcode::VERSION
+                },
+            ]
+        );
+        assert!(reports.contains(&Report::Telemetry(Telemetry::FirmwareVersion(hash))));
     }
 
     #[test]

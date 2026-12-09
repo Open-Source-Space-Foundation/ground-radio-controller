@@ -27,6 +27,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -214,6 +215,45 @@ def uf2(stick: Stick) -> Path:
 
 def dictionary(stick: Stick) -> Path:
     return image_dir(stick) / DICTIONARY
+
+
+def firmware_version(elf_path: Path) -> str:
+    """The commit hash embedded in an ELF32 firmware image's .rodata.grc_version."""
+    data = _existing(elf_path).read_bytes()
+    if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1:
+        raise BenchError(f"{elf_path} is not a 32-bit ELF file")
+    endian = {1: "<", 2: ">"}.get(data[5])
+    if endian is None:
+        raise BenchError(f"{elf_path} has unknown ELF endianness {data[5]}")
+    (shoff,) = struct.unpack_from(f"{endian}I", data, 32)
+    shentsize, shnum, shstrndx = struct.unpack_from(f"{endian}HHH", data, 46)
+    if shentsize < 40 or shstrndx >= shnum or shoff + shnum * shentsize > len(data):
+        raise BenchError(f"{elf_path} has an invalid ELF section header table")
+
+    def section(index: int) -> tuple[int, int, int]:
+        sh_name, _, _, _, sh_offset, sh_size = struct.unpack_from(
+            f"{endian}IIIIII", data, shoff + index * shentsize
+        )
+        return sh_name, sh_offset, sh_size
+
+    _, str_off, str_size = section(shstrndx)
+    if str_off + str_size > len(data):
+        raise BenchError(f"{elf_path} has an out-of-bounds .shstrtab section")
+    shstrtab = data[str_off : str_off + str_size]
+
+    for index in range(shnum):
+        sh_name, sh_offset, sh_size = section(index)
+        if sh_name >= len(shstrtab):
+            continue
+        name = shstrtab[sh_name:].split(b"\x00", 1)[0]
+        if name == b".rodata.grc_version":
+            if sh_offset + sh_size > len(data) or sh_size == 0:
+                raise BenchError(
+                    f"{elf_path} has an invalid .rodata.grc_version section"
+                )
+            return data[sh_offset : sh_offset + sh_size].rstrip(b"\x00").decode("utf-8")
+
+    raise BenchError(f"{elf_path} has no .rodata.grc_version section")
 
 
 def _existing(path: Path) -> Path:

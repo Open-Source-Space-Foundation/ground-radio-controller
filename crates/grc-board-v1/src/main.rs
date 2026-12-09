@@ -66,6 +66,8 @@ async fn main(spawner: Spawner) {
         chip_id,
         frequency_range_hz: hope_rf::FREQUENCY_RANGE_HZ,
         bootloader: Some(grc_rp2350::reboot_into_bootsel),
+        board_name: "proves_radio_stick_v1",
+        version: VERSION_STR,
     };
 
     // The USB ports come up before the radio starts, so the control port

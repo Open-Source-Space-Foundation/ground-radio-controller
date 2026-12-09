@@ -17,6 +17,10 @@ pub struct Board {
     /// remote way in: the control port then reports the request unsupported
     /// and never reboots.
     pub bootloader: Option<fn() -> !>,
+    /// The board's release name, matching `crates/boards.toml`.
+    pub board_name: &'static str,
+    /// The firmware commit hash from `GRC_VERSION`.
+    pub version: &'static str,
 }
 
 /// The link's LoRa settings. Both sticks must agree, so every board takes

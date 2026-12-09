@@ -56,6 +56,25 @@ impl<'a> Writer<'a> {
         self.bytes(&value.to_be_bytes());
     }
 
+    /// Writes an F Prime string: a 2-byte big-endian length (`FwSizeStoreType`)
+    /// followed by at most `max_len` UTF-8 bytes, without a null terminator.
+    pub(crate) fn string(&mut self, value: &str, max_len: usize) {
+        let mut len = value.len().min(max_len);
+        while len > 0 && !value.is_char_boundary(len) {
+            len = len.saturating_sub(1);
+        }
+        let Ok(wire_len) = u16::try_from(len) else {
+            self.ok = false;
+            return;
+        };
+        let Some(bytes) = value.as_bytes().get(..len) else {
+            self.ok = false;
+            return;
+        };
+        self.u16(wire_len);
+        self.bytes(bytes);
+    }
+
     /// The number of bytes written, or `None` if anything did not fit.
     pub(crate) fn finish(self) -> Option<usize> {
         self.ok.then_some(self.len)
