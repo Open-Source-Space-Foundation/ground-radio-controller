@@ -52,3 +52,29 @@ features, and cargo would unify them.
   them with `.workspace = true`. `cargo deny check` and `cargo machete` must
   pass.
 - **Commits.** Conventional commit subjects, as for the rest of the repo.
+
+## Release notes
+
+The CI release job publishes tags and release notes from conventional commit
+messages through `semantic-release` using `.releaserc.json`. Include the
+warning below at the top of v2.x GitHub release notes while operators are
+upgrading from v1.x.
+
+<!-- markdownlint-disable MD013 -->
+
+```markdown
+> [!WARNING]
+> **Update the whole control stack when you upgrade from v1.x to v2.x.**
+> The v2.x Rust firmware is not compatible with the v1.x F Prime GDS
+> dictionary or with tools written against that dictionary. Flash the stick
+> firmware from this release, update the GDS dictionary, and update any
+> scripts or station software that command the stick over the control port.
+> Load `dictionary.json` attached to this release, or
+> `crates/grc-fprime/dictionary.json` if you build from source. The stick
+> rejects unsupported commands from a v1.x dictionary and emits
+> `CdhCore.cmdDisp.InvalidCommand`. See
+> [issue #97](https://github.com/Open-Source-Space-Foundation/ground-radio-controller/issues/97)
+> for the control-port capabilities being restored.
+```
+
+<!-- markdownlint-enable MD013 -->
