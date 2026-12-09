@@ -237,9 +237,7 @@ def test_link_breaks_after_mismatched_freq(
         )
 
 
-def test_uplink_queue_overflow_and_flush(
-    fprime_test_api, data_port_one, data_port_two
-):
+def test_uplink_queue_overflow_and_flush(fprime_test_api, data_port_one, data_port_two):
     overflow_start = fprime_test_api.get_event_test_history().size()
     data_port_one.write(max_size_tc_frame(ord("x")) * (UPLINK_FRAME_BUFFERS + 2))
 

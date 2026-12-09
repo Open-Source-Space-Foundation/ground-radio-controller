@@ -20,7 +20,9 @@ def _build_elf32(symbols: list[tuple[str, int, int]], endian: str = "<") -> byte
     for name, value, shndx in symbols:
         name_off = len(strtab)
         strtab.extend(name.encode("utf-8") + b"\x00")
-        symtab.extend(struct.pack(f"{endian}IIIBBH", name_off, value, 4, 0x11, 0, shndx))
+        symtab.extend(
+            struct.pack(f"{endian}IIIBBH", name_off, value, 4, 0x11, 0, shndx)
+        )
 
     ehdr_size = 52
     shdr_size = 40
