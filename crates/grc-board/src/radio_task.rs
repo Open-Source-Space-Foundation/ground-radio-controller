@@ -5,7 +5,7 @@
 use crate::bus::{Bus, Packet, RadioCommand, now_ms};
 use embassy_futures::select::{Either4, select4};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use grc_fprime::{Event, LoRaMode, Telemetry};
+use grc_fprime::{Event, LoRaMode, Telemetry, TransmitState};
 use grc_radio::Radio;
 use grc_stick::config::{
     BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS,
@@ -50,9 +50,11 @@ struct Stats {
     bytes_sent: u64,
     bytes_received: u64,
     send_failures: u32,
+    tx_dropped: u32,
     send_failed: Throttle,
     config_failed: Throttle,
     allocation_failed: Throttle,
+    tx_dropped_throttle: Throttle,
 }
 
 impl Stats {
@@ -65,9 +67,11 @@ impl Stats {
             bytes_sent: 0,
             bytes_received: 0,
             send_failures: 0,
+            tx_dropped: 0,
             send_failed: Throttle::new(EVENT_THROTTLE),
             config_failed: Throttle::new(EVENT_THROTTLE),
             allocation_failed: Throttle::new(EVENT_THROTTLE),
+            tx_dropped_throttle: Throttle::new(EVENT_THROTTLE),
         }
     }
 }
@@ -79,6 +83,9 @@ impl Stats {
 pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
     let mut machine = Machine::new();
     let mut stats = Stats::new(boot_hz);
+    bus.report(Report::Telemetry(Telemetry::TransmitState(
+        TransmitState::Enabled,
+    )));
     let mut started = false;
     for attempt in 0..RADIO_INIT_ATTEMPTS {
         if worked("init", radio.init().await) && worked("start_rx", radio.start_rx().await) {
@@ -147,6 +154,11 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
                 )
                 .await
             }
+            Either4::Second(RadioCommand::SetTransmit {
+                seq,
+                enabled,
+                deadline_ms,
+            }) => set_transmit(&mut machine, &mut stats, bus, seq, enabled, deadline_ms),
             Either4::Third(Ok(())) => packet(&mut radio, &mut machine, &mut stats, bus).await,
             Either4::Third(Err(error)) => {
                 defmt::warn!("radio irq: {}", defmt::Debug2Format(&error));
@@ -209,6 +221,15 @@ async fn uplink<R: Radio>(
                         bus.report(Report::Event(Event::SendFailed { status: -1 }));
                     }
                 }
+            }
+        }
+        Action::DropTxDisabled => {
+            bus.pool.lock(|pool| pool.borrow_mut().release(handle));
+            stats.tx_dropped = stats.tx_dropped.saturating_add(1);
+            if stats.tx_dropped_throttle.allow() {
+                bus.report(Report::Event(Event::TransmitDropped {
+                    dropped: stats.tx_dropped,
+                }));
             }
         }
         Action::DropFrame => {
@@ -329,6 +350,34 @@ async fn conclude<R: Radio>(
         }
     }
     bus.radio_reply.signal((seq, kept));
+}
+
+fn set_transmit(
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+    seq: u32,
+    enabled: bool,
+    deadline_ms: u64,
+) {
+    if now_ms() >= deadline_ms {
+        bus.radio_reply.signal((seq, false));
+        return;
+    }
+    match machine.step(Input::SetTransmit(enabled), now_ms()) {
+        Action::SetTransmit(enabled) => {
+            let (event, state) = if enabled {
+                stats.tx_dropped_throttle.clear();
+                (Event::TransmitEnabled, TransmitState::Enabled)
+            } else {
+                (Event::TransmitDisabled, TransmitState::Disabled)
+            };
+            bus.report(Report::Event(event));
+            bus.report(Report::Telemetry(Telemetry::TransmitState(state)));
+            bus.radio_reply.signal((seq, true));
+        }
+        _ => bus.radio_reply.signal((seq, false)),
+    }
 }
 
 async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {

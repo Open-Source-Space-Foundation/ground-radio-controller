@@ -6,6 +6,7 @@ import statistics
 import subprocess
 import time
 
+import bench
 import pytest
 from common import (
     MAX_LORA_DATA_FRAME_SIZE,
@@ -120,6 +121,55 @@ def test_set_spreading_factor_outside_7_and_8_is_rejected(
             "VALIDATION_ERROR",
         ],
         timeout=2,
+    )
+
+
+def test_transmit_toggles_and_reports_state(fprime_test_api, data_port_one):
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["DISABLED"], timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TransmitDisabled", start=0, timeout=2
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="DISABLED",
+        start=0,
+        timeout=2,
+    )
+
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["ENABLED"], timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TransmitEnabled", start=0, timeout=2
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="ENABLED",
+        start=0,
+        timeout=2,
+    )
+
+
+@pytest.mark.reboots
+def test_transmit_boots_enabled_after_reset(fprime_test_api, sticks):
+    one = sticks["one"]
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["DISABLED"], timeout=2
+    )
+    fprime_test_api.clear_histories()
+
+    bench.reset(one)
+    bench.wait_for_ports(one)
+
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="ENABLED",
+        start=0,
+        timeout=10,
     )
 
 

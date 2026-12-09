@@ -166,21 +166,6 @@
     },
     {
       "kind" : "alias",
-      "qualifiedName" : "FwOpcodeType",
-      "type" : {
-        "name" : "FwIdType",
-        "kind" : "qualifiedIdentifier"
-      },
-      "underlyingType" : {
-        "name" : "U32",
-        "kind" : "integer",
-        "size" : 32,
-        "signed" : false
-      },
-      "annotation" : "The type of a command opcode"
-    },
-    {
-      "kind" : "alias",
       "qualifiedName" : "FwTimeBaseStoreType",
       "type" : {
         "name" : "U16",
@@ -376,6 +361,43 @@
         "size" : 16,
         "signed" : false
       }
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwOpcodeType",
+      "type" : {
+        "name" : "FwIdType",
+        "kind" : "qualifiedIdentifier"
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "annotation" : "The type of a command opcode"
+    },
+    {
+      "kind" : "enum",
+      "qualifiedName" : "TransmitState",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "DISABLED",
+          "value" : 0
+        },
+        {
+          "name" : "ENABLED",
+          "value" : 1
+        }
+      ],
+      "default" : "TransmitState.ENABLED",
+      "annotation" : "Whether uplink transmission is enabled"
     }
   ],
   "constants" : [
@@ -447,6 +469,22 @@
         }
       ],
       "annotation" : "Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one."
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.TRANSMIT",
+      "commandKind" : "sync",
+      "opcode" : 268529675,
+      "formalParams" : [
+        {
+          "name" : "state",
+          "type" : {
+            "name" : "TransmitState",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Enable or disable uplink transmission"
     },
     {
       "name" : "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER",
@@ -673,6 +711,47 @@
       }
     },
     {
+      "name" : "ReferenceDeployment.uhf.TransmitEnabled",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+      ],
+      "id" : 268529669,
+      "format" : "Uplink transmission enabled",
+      "annotation" : "Uplink transmission enabled"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.TransmitDisabled",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+      ],
+      "id" : 268529670,
+      "format" : "Uplink transmission disabled",
+      "annotation" : "Uplink transmission disabled"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.TransmitDropped",
+      "severity" : "WARNING_LO",
+      "formalParams" : [
+        {
+          "name" : "dropped",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268529671,
+      "format" : "Dropped uplink frame while TX disabled (total: {})",
+      "annotation" : "Uplink frame dropped while TX disabled",
+      "throttle" : {
+        "count" : 2,
+        "every" : null
+      }
+    },
+    {
       "name" : "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable",
       "severity" : "WARNING_HI",
       "formalParams" : [
@@ -852,6 +931,16 @@
       "id" : 268529668,
       "telemetryUpdate" : "on change",
       "annotation" : "Last received SNR"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.TransmitState",
+      "type" : {
+        "name" : "TransmitState",
+        "kind" : "qualifiedIdentifier"
+      },
+      "id" : 268529669,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Whether uplink transmission is enabled"
     }
   ],
   "records" : [

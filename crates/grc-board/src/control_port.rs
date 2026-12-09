@@ -2,7 +2,7 @@
 
 use crate::board::Board;
 use crate::bus::{Bus, RadioCommand, now_ms};
-use embassy_futures::select::{Either3, select3};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
@@ -39,6 +39,9 @@ pub async fn receive<D: Driver<'static>>(
     loop {
         port.wait_connection().await;
         while let Ok(len) = port.read_packet(&mut chunk).await {
+            if len > 0 {
+                bus.host_connected.signal(());
+            }
             let Some(bytes) = chunk.get(..len) else {
                 continue;
             };
@@ -112,6 +115,15 @@ async fn dispatch(
             .await;
             control.set_spreading_factor_done(changed, &mut |r| bus.report(r));
         }
+        Effect::SetTransmit { enabled } => {
+            let ok = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::SetTransmit {
+                seq,
+                enabled,
+                deadline_ms,
+            })
+            .await;
+            control.set_transmit_done(ok, &mut |r| bus.report(r));
+        }
         Effect::EnterBootsel => bus.bootsel.signal(()),
     }
 }
@@ -171,6 +183,20 @@ fn drain_reports(downlink: &mut Downlink, bus: &Bus, now_ms: u64) {
     }
 }
 
+/// Waits for USB enumeration and for the host to open the control port (DTR)
+/// or send bytes, then briefly settles so boot reports are not discarded by an
+/// unopened TTY driver.
+async fn wait_for_host<D: Driver<'static>>(port: &mut Sender<'static, D>, bus: &Bus) {
+    port.wait_connection().await;
+    while !port.dtr() && !bus.host_connected.signaled() {
+        let _woken: Either<(), ()> =
+            select(Timer::after_millis(20), bus.host_connected.wait()).await;
+    }
+    if port.dtr() {
+        Timer::after_millis(50).await;
+    }
+}
+
 /// Packs reports into TM frames and writes them out. Also the one place that
 /// reboots into the chip's bootloader (`board.bootloader`), after the frame
 /// carrying `EnteringBootloader` is out.
@@ -183,7 +209,7 @@ pub async fn transmit<D: Driver<'static>>(
     // The one clock the whole frame is timed by: milliseconds since boot, as
     // everywhere else.
     let now = now_ms;
-    port.wait_connection().await;
+    wait_for_host(&mut port, bus).await;
     loop {
         let deadline = downlink
             .deadline_ms()
@@ -276,8 +302,8 @@ mod tests {
         // it answers this one (failure).
         let radio = async {
             let (RadioCommand::SetFrequency { seq: this, .. }
-            | RadioCommand::SetSpreadingFactor { seq: this, .. }) =
-                bus.radio_command.receive().await;
+            | RadioCommand::SetSpreadingFactor { seq: this, .. }
+            | RadioCommand::SetTransmit { seq: this, .. }) = bus.radio_command.receive().await;
             bus.radio_reply.signal((this - 1, true));
             yield_now().await;
             bus.radio_reply.signal((this, false));

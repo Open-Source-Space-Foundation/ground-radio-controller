@@ -15,6 +15,12 @@ module Zephyr {
   } default Transmit
 }
 
+@ Whether uplink transmission is enabled
+enum TransmitState : U8 {
+  DISABLED = 0
+  ENABLED = 1
+} default ENABLED
+
 active component CommandDispatcher {
   command recv port cmdIn
   command reg port cmdRegOut
@@ -93,6 +99,9 @@ passive component Radio {
   @ Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one.
   sync command SET_SPREADING_FACTOR(sf: U8) opcode 0xA
 
+  @ Enable or disable uplink transmission
+  sync command TRANSMIT($state: TransmitState) opcode 0xB
+
   @ Event to indicate configuration failure
   event ConfigurationFailed(mode: Zephyr.LoRaMode) \
     severity warning high id 0x0 format "Failed to configure LoRa into mode: {}" throttle 2
@@ -104,6 +113,16 @@ passive component Radio {
   @ Event to indicate allocation failure
   event AllocationFailed(allocation_size: FwSizeType) \
     severity warning high id 0x2 format "Failed to allocate buffer of: {} bytes" throttle 2
+
+  @ Uplink transmission enabled
+  event TransmitEnabled severity activity high id 0x5 format "Uplink transmission enabled"
+
+  @ Uplink transmission disabled
+  event TransmitDisabled severity activity high id 0x6 format "Uplink transmission disabled"
+
+  @ Uplink frame dropped while TX disabled
+  event TransmitDropped(dropped: U32) \
+    severity warning low id 0x7 format "Dropped uplink frame while TX disabled (total: {})" throttle 2
 
   @ Bytes received
   telemetry BytesReceived: FwSizeType id 0x0 update on change
@@ -119,6 +138,9 @@ passive component Radio {
 
   @ Last received SNR
   telemetry LastSnr: I8 id 0x4 update on change
+
+  @ Whether uplink transmission is enabled
+  telemetry TransmitState: TransmitState id 0x5 update on change
 }
 
 passive component FrameAccumulator {

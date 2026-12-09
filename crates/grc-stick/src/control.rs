@@ -3,7 +3,7 @@
 
 use crate::bootloader::{Bootloader, Input, Outcome};
 use crate::config::{BOOTLOADER_ARM_WINDOW_S, SPREADING_FACTORS};
-use grc_fprime::{CmdResponse, Command, Event, Rejection, Telemetry};
+use grc_fprime::{CmdResponse, Command, Event, Rejection, Telemetry, TransmitState};
 
 /// Something the control task reports to the GDS.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +29,12 @@ pub enum Effect {
     SetSpreadingFactor {
         /// The spreading factor, already range-checked.
         sf: u8,
+    },
+    /// Enable or disable uplink transmission, then call
+    /// [`Control::set_transmit_done`].
+    SetTransmit {
+        /// Whether uplink transmission should be enabled.
+        enabled: bool,
     },
     /// Flush the TM frame, then reboot into BOOTSEL (section 6.3).
     EnterBootsel,
@@ -119,6 +125,9 @@ impl Control {
                     Effect::SetSpreadingFactor { sf }
                 }
             }
+            Command::Transmit { state } => Effect::SetTransmit {
+                enabled: state == TransmitState::Enabled,
+            },
             Command::ArmBootloader { key } => {
                 self.bootloader_command(Input::Arm { key }, opcode, now_ms, report)
             }
@@ -146,6 +155,16 @@ impl Control {
             CmdResponse::ExecutionError
         };
         complete(grc_fprime::opcode::SET_SPREADING_FACTOR, response, report);
+    }
+
+    /// Answers a `TRANSMIT` the radio task has finished.
+    pub fn set_transmit_done(&self, ok: bool, report: &mut impl FnMut(Report)) {
+        let response = if ok {
+            CmdResponse::Ok
+        } else {
+            CmdResponse::ExecutionError
+        };
+        complete(grc_fprime::opcode::TRANSMIT, response, report);
     }
 
     fn dispatch(&mut self, opcode: u32, report: &mut impl FnMut(Report)) {
@@ -377,6 +396,51 @@ mod tests {
             failed,
             [Report::Event(Event::OpCodeError {
                 opcode: opcode::SET_SPREADING_FACTOR,
+                response: CmdResponse::ExecutionError
+            })]
+        );
+    }
+
+    #[test]
+    fn transmit_asks_the_radio_task_to_toggle_tx() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(
+            &mut control,
+            Ok(Command::Transmit {
+                state: TransmitState::Disabled,
+            }),
+            0,
+        );
+        assert_eq!(effect, Effect::SetTransmit { enabled: false });
+        assert_eq!(events(&reports).len(), 1, "the reply waits for the radio");
+
+        let (effect, _) = run(
+            &mut control,
+            Ok(Command::Transmit {
+                state: TransmitState::Enabled,
+            }),
+            1,
+        );
+        assert_eq!(effect, Effect::SetTransmit { enabled: true });
+    }
+
+    #[test]
+    fn a_finished_transmit_command_is_answered() {
+        let control = Control::new(KEY, RANGE);
+        let mut ok = Vec::new();
+        control.set_transmit_done(true, &mut |r| ok.push(r));
+        assert_eq!(
+            ok,
+            [Report::Event(Event::OpCodeCompleted {
+                opcode: opcode::TRANSMIT
+            })]
+        );
+        let mut failed = Vec::new();
+        control.set_transmit_done(false, &mut |r| failed.push(r));
+        assert_eq!(
+            failed,
+            [Report::Event(Event::OpCodeError {
+                opcode: opcode::TRANSMIT,
                 response: CmdResponse::ExecutionError
             })]
         );

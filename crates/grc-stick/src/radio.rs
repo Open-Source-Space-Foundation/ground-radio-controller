@@ -37,6 +37,8 @@ pub enum Input {
     SetFreq(u32),
     /// `SET_SPREADING_FACTOR` with a range-checked spreading factor.
     SetSpreadingFactor(u8),
+    /// `TRANSMIT`: enable or disable uplink transmission.
+    SetTransmit(bool),
     /// The radio received a packet.
     Packet,
     /// The send finished.
@@ -72,6 +74,10 @@ pub enum Action {
     Retune(u32),
     /// Stop RX, set the spreading factor, start RX, reply to the command.
     SetSpreadingFactor(u8),
+    /// Update transmit state, emit event and telemetry, reply to the command.
+    SetTransmit(bool),
+    /// Drop the frame without transmitting because TX is disabled.
+    DropTxDisabled,
     /// Handle the received packet: strip the header, hand it to the downlink.
     Deliver,
     /// A send finished: count the bytes and clear the event throttles.
@@ -87,7 +93,7 @@ pub enum Action {
     Reset,
     /// Drop the frame, count it and report `ConfigurationFailed` (throttled).
     DropFrame,
-    /// Reply `EXECUTION_ERROR` to `SET_FREQ` or `SET_SPREADING_FACTOR`.
+    /// Reply `EXECUTION_ERROR` to a radio command.
     RejectRetune,
 }
 
@@ -100,6 +106,9 @@ pub struct Machine {
     /// Packet reads that failed in a row. A restart that works does not clear
     /// it: only a packet that reads well does.
     rx_lost: u8,
+    /// Whether uplink transmission is enabled. Boots `true` and is not
+    /// persisted across reboots.
+    tx_enabled: bool,
 }
 
 impl Default for Machine {
@@ -116,6 +125,7 @@ impl Machine {
             state: State::Listening,
             rx_failures: 0,
             rx_lost: 0,
+            tx_enabled: true,
         }
     }
 
@@ -123,6 +133,12 @@ impl Machine {
     #[must_use]
     pub const fn state(&self) -> State {
         self.state
+    }
+
+    /// Whether uplink transmission is enabled.
+    #[must_use]
+    pub const fn tx_enabled(&self) -> bool {
+        self.tx_enabled
     }
 
     /// Takes `input` at `now_ms` and returns what to do.
@@ -133,11 +149,15 @@ impl Machine {
                 Action::None
             }
             (State::Failed, Input::Uplink) => Action::DropFrame,
-            (State::Failed, Input::SetFreq(_) | Input::SetSpreadingFactor(_)) => {
-                Action::RejectRetune
-            }
+            (
+                State::Failed,
+                Input::SetFreq(_) | Input::SetSpreadingFactor(_) | Input::SetTransmit(_),
+            ) => Action::RejectRetune,
             (State::Failed, _) => Action::None,
 
+            (State::Listening | State::ReArmWait { .. }, Input::Uplink) if !self.tx_enabled => {
+                Action::DropTxDisabled
+            }
             (State::Listening | State::ReArmWait { .. }, Input::Uplink) => {
                 self.state = State::Sending;
                 Action::Send
@@ -149,6 +169,10 @@ impl Machine {
             (State::Listening | State::ReArmWait { .. }, Input::SetSpreadingFactor(sf)) => {
                 self.state = State::Listening;
                 Action::SetSpreadingFactor(sf)
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::SetTransmit(enabled)) => {
+                self.tx_enabled = enabled;
+                Action::SetTransmit(enabled)
             }
             (State::Listening, Input::Packet) => {
                 self.rx_lost = 0;
@@ -232,7 +256,7 @@ mod proofs {
     }
 
     fn any_input() -> Input {
-        match kani::any::<u8>() % 13 {
+        match kani::any::<u8>() % 14 {
             0 => Input::Uplink,
             1 => Input::SetFreq(kani::any()),
             2 => Input::Packet,
@@ -245,6 +269,7 @@ mod proofs {
             9 => Input::RetuneFailed,
             10 => Input::NoPacket,
             11 => Input::SetSpreadingFactor(kani::any()),
+            12 => Input::SetTransmit(kani::any()),
             _ => Input::RxLost,
         }
     }
@@ -258,6 +283,7 @@ mod proofs {
             state: any_state(),
             rx_failures,
             rx_lost,
+            tx_enabled: kani::any(),
         }
     }
 
@@ -275,6 +301,7 @@ mod proofs {
             state: State::Failed,
             rx_failures: kani::any(),
             rx_lost: kani::any(),
+            tx_enabled: kani::any(),
         };
         let action = machine.step(any_input(), kani::any());
         assert_eq!(machine.state(), State::Failed);
@@ -282,6 +309,15 @@ mod proofs {
             action,
             Action::None | Action::DropFrame | Action::RejectRetune
         ));
+    }
+
+    /// A machine with transmit disabled never starts a send.
+    #[kani::proof]
+    fn disabled_tx_never_sends() {
+        let mut machine = any_machine();
+        kani::assume(!machine.tx_enabled);
+        let action = machine.step(any_input(), kani::any());
+        assert_ne!(action, Action::Send);
     }
 
     /// A send starts only from a state that is receiving or waiting to, and a
@@ -511,6 +547,7 @@ mod tests {
                 state: start,
                 rx_failures: 0,
                 rx_lost: 0,
+                tx_enabled: true,
             };
             let action = machine.step(Input::SetFreq(437_000_000), 0);
             assert!(matches!(action, Action::Retune(_) | Action::RejectRetune));
@@ -525,5 +562,66 @@ mod tests {
             machine.step(Input::SetSpreadingFactor(7), 1),
             Action::RejectRetune
         );
+    }
+
+    #[test]
+    fn transmit_boots_enabled_and_disabling_drops_uplinks_without_sending() {
+        let mut machine = Machine::new();
+        assert!(machine.tx_enabled());
+        assert_eq!(
+            machine.step(Input::SetTransmit(false), 0),
+            Action::SetTransmit(false)
+        );
+        assert!(!machine.tx_enabled());
+        assert_eq!(machine.state(), State::Listening);
+
+        assert_eq!(machine.step(Input::Uplink, 1), Action::DropTxDisabled);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn disabling_transmit_in_rearm_wait_preserves_state_and_drops_uplinks() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 100);
+        assert_eq!(
+            machine.step(Input::SetTransmit(false), 101),
+            Action::SetTransmit(false)
+        );
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 105 });
+        assert_eq!(machine.step(Input::Uplink, 102), Action::DropTxDisabled);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 105 });
+    }
+
+    #[test]
+    fn downlink_packets_still_deliver_while_transmit_is_disabled() {
+        let mut machine = Machine::new();
+        machine.step(Input::SetTransmit(false), 0);
+        assert_eq!(machine.step(Input::Packet, 1), Action::Deliver);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn re_enabling_transmit_allows_sending_again() {
+        let mut machine = Machine::new();
+        machine.step(Input::SetTransmit(false), 0);
+        assert_eq!(machine.step(Input::Uplink, 1), Action::DropTxDisabled);
+        assert_eq!(
+            machine.step(Input::SetTransmit(true), 2),
+            Action::SetTransmit(true)
+        );
+        assert!(machine.tx_enabled());
+        assert_eq!(machine.step(Input::Uplink, 3), Action::Send);
+        assert_eq!(machine.state(), State::Sending);
+    }
+
+    #[test]
+    fn a_failed_radio_rejects_transmit_toggle() {
+        let mut machine = Machine::new();
+        machine.step(Input::InitFailed, 0);
+        assert_eq!(
+            machine.step(Input::SetTransmit(false), 1),
+            Action::RejectRetune
+        );
+        assert_eq!(machine.state(), State::Failed);
     }
 }

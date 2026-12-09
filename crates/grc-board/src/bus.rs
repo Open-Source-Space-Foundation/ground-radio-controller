@@ -52,6 +52,16 @@ pub enum RadioCommand {
         /// When the sender stops waiting, in `now_ms` time.
         deadline_ms: u64,
     },
+    /// Enable or disable uplink transmission. The reply and the deadline work
+    /// as for [`Self::SetFrequency`].
+    SetTransmit {
+        /// The command's sequence number.
+        seq: u32,
+        /// Whether uplink transmission is enabled.
+        enabled: bool,
+        /// When the sender stops waiting, in `now_ms` time.
+        deadline_ms: u64,
+    },
 }
 
 /// Everything the tasks share. A board declares one `static BUS: Bus =
@@ -68,13 +78,16 @@ pub struct Bus {
     pub downlink: Channel<Raw, Packet, DOWNLINK_DEPTH>,
     /// Raised by the data port after it wrote a downlink packet to the host.
     pub delivered: Signal<Raw, ()>,
-    /// `SET_FREQ` and `SET_SPREADING_FACTOR` from the control task to the radio task.
+    /// Radio commands (`SET_FREQ`, `SET_SPREADING_FACTOR`, `TRANSMIT`) from the
+    /// control task to the radio task.
     pub radio_command: Channel<Raw, RadioCommand, 1>,
-    /// The radio task's answer to either: the command's `seq` and
-    /// whether it retuned.
+    /// The radio task's answer to a radio command: the command's `seq` and
+    /// whether it succeeded.
     pub radio_reply: Signal<Raw, (u32, bool)>,
     /// Raised to reboot into the bootloader once the last TM frame is out.
     pub bootsel: Signal<Raw, ()>,
+    /// Raised by the control port once the host writes bytes on USB.
+    pub host_connected: Signal<Raw, ()>,
 }
 
 impl Bus {
@@ -90,6 +103,7 @@ impl Bus {
             radio_command: Channel::new(),
             radio_reply: Signal::new(),
             bootsel: Signal::new(),
+            host_connected: Signal::new(),
         }
     }
 
