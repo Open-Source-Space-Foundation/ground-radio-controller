@@ -44,6 +44,7 @@ mod op {
     pub(super) const GET_PACKET_STATUS: u8 = 0x14;
     pub(super) const STOP_TIMER_ON_PREAMBLE: u8 = 0x9F;
     pub(super) const SET_LORA_SYMB_TIMEOUT: u8 = 0xA0;
+    pub(super) const SET_TX_CONTINUOUS_WAVE: u8 = 0xD1;
     pub(super) const WRITE_REGISTER: u8 = 0x0D;
     pub(super) const READ_REGISTER: u8 = 0x1D;
 }
@@ -485,6 +486,18 @@ where
             snr_db: i8::from_be_bytes([snr]) / 4,
         }))
     }
+
+    async fn start_cw(&mut self) -> Result<(), Error> {
+        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
+        self.rf_switch(true, false)?;
+        self.command(&[op::SET_TX_CONTINUOUS_WAVE]).await
+    }
+
+    async fn stop_cw(&mut self) -> Result<(), Error> {
+        // De-energize the PA before switching the RF switch off.
+        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
+        self.rf_switch(false, false)
+    }
 }
 
 #[cfg(test)]
@@ -890,5 +903,107 @@ mod tests {
     #[test]
     fn the_link_bandwidth_becomes_the_register_code_the_v2_ran_with() {
         assert_eq!(bandwidth_code(Bandwidth::Khz125), 4);
+    }
+
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum Step {
+        Spi(Vec<u8>),
+        TxEn(bool),
+        RxEn(bool),
+    }
+
+    type Trace = Rc<RefCell<Vec<Step>>>;
+    type TracedRadio = Sx126x<TracedBus, Pin, Wait0, Wait0, TracedPin, TracedPin, NoDelay>;
+
+    struct TracedBus {
+        trace: Trace,
+    }
+    impl ErrorType for TracedBus {
+        type Error = Infallible;
+    }
+    impl SpiDevice<u8> for TracedBus {
+        async fn transaction(
+            &mut self,
+            operations: &mut [Operation<'_, u8>],
+        ) -> Result<(), Infallible> {
+            for operation in operations {
+                if let Operation::Write(bytes) = operation {
+                    self.trace.borrow_mut().push(Step::Spi(bytes.to_vec()));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    struct TracedPin {
+        trace: Trace,
+        make: fn(bool) -> Step,
+    }
+    impl embedded_hal::digital::ErrorType for TracedPin {
+        type Error = Infallible;
+    }
+    impl OutputPin for TracedPin {
+        fn set_low(&mut self) -> Result<(), Infallible> {
+            self.trace.borrow_mut().push((self.make)(false));
+            Ok(())
+        }
+        fn set_high(&mut self) -> Result<(), Infallible> {
+            self.trace.borrow_mut().push((self.make)(true));
+            Ok(())
+        }
+    }
+
+    fn traced_radio() -> (Trace, TracedRadio) {
+        let trace = Rc::new(RefCell::new(Vec::new()));
+        let radio = Sx126x::new(
+            TracedBus {
+                trace: trace.clone(),
+            },
+            Pins {
+                reset: Pin,
+                busy: Wait0,
+                dio1: Wait0,
+                tx_enable: TracedPin {
+                    trace: trace.clone(),
+                    make: Step::TxEn,
+                },
+                rx_enable: TracedPin {
+                    trace: trace.clone(),
+                    make: Step::RxEn,
+                },
+            },
+            NoDelay,
+            config(),
+        );
+        (trace, radio)
+    }
+
+    #[test]
+    fn start_cw_switches_rf_to_tx_before_enabling_continuous_wave() {
+        let (trace, mut radio) = traced_radio();
+        block_on(radio.start_cw()).unwrap();
+        assert_eq!(
+            *trace.borrow(),
+            [
+                Step::Spi(vec![op::SET_STANDBY, STDBY_XOSC]),
+                Step::TxEn(true),
+                Step::RxEn(false),
+                Step::Spi(vec![op::SET_TX_CONTINUOUS_WAVE]),
+            ]
+        );
+    }
+
+    #[test]
+    fn stop_cw_enters_standby_before_turning_off_the_rf_switch() {
+        let (trace, mut radio) = traced_radio();
+        block_on(radio.stop_cw()).unwrap();
+        assert_eq!(
+            *trace.borrow(),
+            [
+                Step::Spi(vec![op::SET_STANDBY, STDBY_XOSC]),
+                Step::TxEn(false),
+                Step::RxEn(false),
+            ]
+        );
     }
 }

@@ -11,13 +11,12 @@ use embassy_time::{Duration, MockDriver};
 use futures_executor::block_on;
 use grc_board::bus::{Bus, Packet, RadioCommand};
 use grc_board::radio_task::run;
-use grc_fprime::Event;
-use grc_fprime::{LoRaMode, Telemetry};
+use grc_fprime::{ContinuousWaveRejectReason, ContinuousWaveState, Event, LoRaMode, Telemetry};
 use grc_radio::fake::{Call, Failure, FakeRadio};
 use grc_radio::{Radio, RxMeta};
 use grc_stick::config::{
-    BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
-    RX_REARM_DELAY_MS, RX_REARM_RETRIES,
+    BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR, MAX_CW_DURATION_S, RADIO_INIT_ATTEMPTS,
+    RADIO_INIT_RETRY_MS, RX_REARM_DELAY_MS, RX_REARM_RETRIES,
 };
 use grc_stick::control::Report;
 
@@ -220,6 +219,18 @@ impl Radio for Shared<'_> {
 
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Failure> {
         self.0.borrow_mut().read_packet(buf).await
+    }
+
+    fn supports_cw(&self) -> bool {
+        self.0.borrow().supports_cw()
+    }
+
+    async fn start_cw(&mut self) -> Result<(), Failure> {
+        self.0.borrow_mut().start_cw().await
+    }
+
+    async fn stop_cw(&mut self) -> Result<(), Failure> {
+        self.0.borrow_mut().stop_cw().await
     }
 }
 
@@ -603,4 +614,311 @@ fn a_packet_read_that_fails_restarts_rx() {
         .filter(|c| **c == Some(Call::StartRx))
         .count();
     assert_eq!(starts, 2, "the start-up one and the restart");
+}
+
+fn drain_reports(bus: &Bus) -> Vec<Report> {
+    core::iter::from_fn(|| bus.reports.try_receive().ok()).collect()
+}
+
+#[test]
+fn continuous_wave_starts_and_stops_on_command() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert!(
+        drain_reports(&bus).contains(&Report::Telemetry(Telemetry::ContinuousWaveActive(
+            ContinuousWaveState::Off
+        )))
+    );
+
+    block_on(bus.radio_command.send(RadioCommand::ContinuousWave {
+        seq: 10,
+        active: true,
+        duration_s: 10,
+        deadline_ms: u64::MAX,
+    }));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(bus.radio_reply.try_take(), Some((10, true)));
+    let on_reports = drain_reports(&bus);
+    assert!(
+        on_reports.contains(&Report::Event(Event::ContinuousWaveChanged {
+            state: ContinuousWaveState::On,
+            duration_s: 10,
+        }))
+    );
+    assert!(
+        on_reports.contains(&Report::Telemetry(Telemetry::ContinuousWaveActive(
+            ContinuousWaveState::On,
+        )))
+    );
+
+    block_on(bus.radio_command.send(RadioCommand::ContinuousWave {
+        seq: 11,
+        active: false,
+        duration_s: 0,
+        deadline_ms: u64::MAX,
+    }));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(bus.radio_reply.try_take(), Some((11, true)));
+    let off_reports = drain_reports(&bus);
+    assert!(
+        off_reports.contains(&Report::Event(Event::ContinuousWaveChanged {
+            state: ContinuousWaveState::Off,
+            duration_s: 0,
+        }))
+    );
+    assert!(
+        off_reports.contains(&Report::Telemetry(Telemetry::ContinuousWaveActive(
+            ContinuousWaveState::Off,
+        )))
+    );
+    assert_eq!(
+        calls(&radio),
+        [
+            Call::Init,
+            Call::StartRx,
+            Call::StartCw,
+            Call::StopCw,
+            Call::StartRx,
+        ]
+    );
+}
+
+#[test]
+fn continuous_wave_stops_automatically_at_duration() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    assert!(poll_once(task.as_mut()).is_pending());
+    drain_reports(&bus);
+
+    block_on(bus.radio_command.send(RadioCommand::ContinuousWave {
+        seq: 20,
+        active: true,
+        duration_s: 2,
+        deadline_ms: u64::MAX,
+    }));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(bus.radio_reply.try_take(), Some((20, true)));
+    drain_reports(&bus);
+
+    MockDriver::get().advance(Duration::from_millis(1_999));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert!(!calls(&radio).contains(&Call::StopCw));
+
+    MockDriver::get().advance(Duration::from_millis(1));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(
+        calls(&radio),
+        [
+            Call::Init,
+            Call::StartRx,
+            Call::StartCw,
+            Call::StopCw,
+            Call::StartRx,
+        ]
+    );
+    let reports = drain_reports(&bus);
+    assert!(
+        reports.contains(&Report::Event(Event::ContinuousWaveChanged {
+            state: ContinuousWaveState::Off,
+            duration_s: 0,
+        }))
+    );
+    assert!(
+        reports.contains(&Report::Telemetry(Telemetry::ContinuousWaveActive(
+            ContinuousWaveState::Off,
+        )))
+    );
+}
+
+#[test]
+fn continuous_wave_clamps_duration_to_max() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    assert!(poll_once(task.as_mut()).is_pending());
+    drain_reports(&bus);
+
+    block_on(bus.radio_command.send(RadioCommand::ContinuousWave {
+        seq: 21,
+        active: true,
+        duration_s: MAX_CW_DURATION_S + 50,
+        deadline_ms: u64::MAX,
+    }));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(bus.radio_reply.try_take(), Some((21, true)));
+    let reports = drain_reports(&bus);
+    assert!(
+        reports.contains(&Report::Event(Event::ContinuousWaveChanged {
+            state: ContinuousWaveState::On,
+            duration_s: MAX_CW_DURATION_S,
+        }))
+    );
+
+    MockDriver::get().advance(Duration::from_millis(
+        u64::from(MAX_CW_DURATION_S) * 1_000 - 1,
+    ));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert!(!calls(&radio).contains(&Call::StopCw));
+
+    MockDriver::get().advance(Duration::from_millis(1));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert!(calls(&radio).contains(&Call::StopCw));
+}
+
+#[test]
+fn continuous_wave_is_rejected_on_unsupported_radio() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.supports_cw = false;
+    let radio = RefCell::new(fake);
+    block_on(bus.radio_command.send(RadioCommand::ContinuousWave {
+        seq: 22,
+        active: true,
+        duration_s: 5,
+        deadline_ms: u64::MAX,
+    }));
+    run_shared(&radio, &bus, 1, 0);
+    assert_eq!(bus.radio_reply.try_take(), Some((22, false)));
+    assert!(!calls(&radio).contains(&Call::StartCw));
+    assert!(
+        drain_reports(&bus).contains(&Report::Event(Event::ContinuousWaveRejected {
+            reason: ContinuousWaveRejectReason::Unsupported,
+        }))
+    );
+}
+
+#[test]
+fn continuous_wave_reports_radio_failed_when_start_cw_fails() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_start_cw = true;
+    let radio = RefCell::new(fake);
+    block_on(bus.radio_command.send(RadioCommand::ContinuousWave {
+        seq: 23,
+        active: true,
+        duration_s: 5,
+        deadline_ms: u64::MAX,
+    }));
+    run_shared(&radio, &bus, 1, 0);
+    assert_eq!(bus.radio_reply.try_take(), Some((23, false)));
+    assert!(
+        drain_reports(&bus).contains(&Report::Event(Event::ContinuousWaveRejected {
+            reason: ContinuousWaveRejectReason::RadioFailed,
+        }))
+    );
+    assert_eq!(calls(&radio).last(), Some(&Call::StartRx));
+}
+
+#[test]
+fn continuous_wave_holds_uplink_frames_until_carrier_ends() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    assert!(poll_once(task.as_mut()).is_pending());
+
+    block_on(bus.radio_command.send(RadioCommand::ContinuousWave {
+        seq: 24,
+        active: true,
+        duration_s: 2,
+        deadline_ms: u64::MAX,
+    }));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(bus.radio_reply.try_take(), Some((24, true)));
+
+    queue_frame(&bus);
+    MockDriver::get().advance(Duration::from_millis(1_000));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(radio.borrow().sent_count(), 0);
+    assert_eq!(bus.uplink.len(), 1);
+
+    MockDriver::get().advance(Duration::from_millis(1_000));
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert_eq!(radio.borrow().sent_count(), 1);
+    assert_eq!(bus.uplink.len(), 0);
+    assert_eq!(
+        calls(&radio),
+        [
+            Call::Init,
+            Call::StartRx,
+            Call::StartCw,
+            Call::StopCw,
+            Call::StartRx,
+            Call::Send(7),
+        ]
+    );
+}
+
+#[test]
+fn tx_in_flight_flag_is_set_during_send_and_cleared_after() {
+    use core::sync::atomic::Ordering;
+
+    struct YieldingSendRadio {
+        yielded: bool,
+    }
+    impl Radio for YieldingSendRadio {
+        type Error = Failure;
+        async fn init(&mut self) -> Result<(), Failure> {
+            Ok(())
+        }
+        async fn send(&mut self, _payload: &[u8]) -> Result<(), Failure> {
+            let mut done = false;
+            poll_fn(|_| {
+                if done {
+                    Poll::Ready(())
+                } else {
+                    done = true;
+                    self.yielded = true;
+                    Poll::Pending
+                }
+            })
+            .await;
+            Ok(())
+        }
+        async fn set_frequency(&mut self, _hz: u32) -> Result<(), Failure> {
+            Ok(())
+        }
+        async fn set_spreading_factor(&mut self, _sf: u8) -> Result<(), Failure> {
+            Ok(())
+        }
+        async fn start_rx(&mut self) -> Result<(), Failure> {
+            Ok(())
+        }
+        async fn irq(&mut self) -> Result<(), Failure> {
+            core::future::pending().await
+        }
+        async fn read_packet(&mut self, _buf: &mut [u8]) -> Result<Option<RxMeta>, Failure> {
+            Ok(None)
+        }
+        async fn start_cw(&mut self) -> Result<(), Failure> {
+            Ok(())
+        }
+        async fn stop_cw(&mut self) -> Result<(), Failure> {
+            Ok(())
+        }
+    }
+
+    let _clock = serial();
+    let bus = Bus::new();
+    queue_frame(&bus);
+    let mut task = pin!(run(
+        YieldingSendRadio { yielded: false },
+        &bus,
+        BOOT_FREQUENCY_HZ
+    ));
+    // First poll starts send() and yields mid-transmission.
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert!(bus.tx_in_flight.load(Ordering::Acquire));
+
+    // Second poll finishes send() and clears tx_in_flight.
+    assert!(poll_once(task.as_mut()).is_pending());
+    assert!(!bus.tx_in_flight.load(Ordering::Acquire));
 }

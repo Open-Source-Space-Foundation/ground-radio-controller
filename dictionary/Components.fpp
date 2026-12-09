@@ -78,6 +78,17 @@ passive component QueueDepth {
   telemetry buffQueueDepth: Svc.BuffQueueDepth id 0x1
 }
 
+enum ContinuousWaveState : U8 {
+  OFF = 0
+  ON = 1
+} default OFF
+
+enum ContinuousWaveRejectReason : U8 {
+  RADIO_BUSY = 0
+  UNSUPPORTED = 1
+  RADIO_FAILED = 2
+} default RADIO_FAILED
+
 passive component Radio {
   command recv port cmdIn
   command reg port cmdRegOut
@@ -93,6 +104,9 @@ passive component Radio {
   @ Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one.
   sync command SET_SPREADING_FACTOR(sf: U8) opcode 0xA
 
+  @ Turn unmodulated continuous wave carrier on (bounded by duration_s) or off
+  sync command CONTINUOUS_WAVE($state: ContinuousWaveState, duration_s: U32) opcode 0xC
+
   @ Event to indicate configuration failure
   event ConfigurationFailed(mode: Zephyr.LoRaMode) \
     severity warning high id 0x0 format "Failed to configure LoRa into mode: {}" throttle 2
@@ -104,6 +118,14 @@ passive component Radio {
   @ Event to indicate allocation failure
   event AllocationFailed(allocation_size: FwSizeType) \
     severity warning high id 0x2 format "Failed to allocate buffer of: {} bytes" throttle 2
+
+  @ Continuous wave state changed
+  event ContinuousWaveChanged($state: ContinuousWaveState, duration_s: U32) \
+    severity activity high id 0x8 format "Continuous wave {} (duration {} s)"
+
+  @ Continuous wave command was rejected
+  event ContinuousWaveRejected(reason: ContinuousWaveRejectReason) \
+    severity warning low id 0x9 format "Continuous wave rejected: {}"
 
   @ Bytes received
   telemetry BytesReceived: FwSizeType id 0x0 update on change
@@ -119,6 +141,9 @@ passive component Radio {
 
   @ Last received SNR
   telemetry LastSnr: I8 id 0x4 update on change
+
+  @ Whether continuous wave transmission is currently active
+  telemetry ContinuousWaveActive: ContinuousWaveState id 0x6 update on change
 }
 
 passive component FrameAccumulator {

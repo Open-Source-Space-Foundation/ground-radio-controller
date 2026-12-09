@@ -56,3 +56,9 @@ pub const TM_FLUSH_MS: u64 = 10;
 
 /// Events of one kind raised before the next delivery clears them.
 pub const EVENT_THROTTLE: u8 = 2;
+
+/// Hard firmware cap on continuous wave duration, in seconds.
+pub const MAX_CW_DURATION_S: u32 = 30;
+
+/// Hard firmware cap on continuous wave duration, in milliseconds.
+pub const MAX_CW_DURATION_MS: u64 = (MAX_CW_DURATION_S as u64).saturating_mul(1_000);

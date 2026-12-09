@@ -182,3 +182,52 @@ def test_enter_bootloader_reboots_into_bootsel(fprime_test_api, data_port_one, s
         capture_output=True,
         timeout=30,
     )
+
+
+def test_continuous_wave_times_out_automatically(fprime_test_api, data_port_one):
+    tlm_start = fprime_test_api.get_telemetry_test_history().size()
+    ev_start = fprime_test_api.get_event_test_history().size()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.CONTINUOUS_WAVE", ["ON", 2], timeout=5
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="ON",
+        start=tlm_start,
+        timeout=5,
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.ContinuousWaveChanged",
+        args=["OFF", 0],
+        start=ev_start,
+        timeout=5,
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="OFF",
+        start=tlm_start,
+        timeout=5,
+    )
+
+
+def test_continuous_wave_stops_on_off_command(fprime_test_api, data_port_one):
+    on_start = fprime_test_api.get_telemetry_test_history().size()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.CONTINUOUS_WAVE", ["ON", 30], timeout=5
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="ON",
+        start=on_start,
+        timeout=5,
+    )
+    off_start = fprime_test_api.get_telemetry_test_history().size()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.CONTINUOUS_WAVE", ["OFF", 0], timeout=5
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="OFF",
+        start=off_start,
+        timeout=5,
+    )

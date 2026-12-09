@@ -5,6 +5,7 @@
 //! blocks on the host reading a port.
 
 use core::cell::RefCell;
+use core::sync::atomic::AtomicBool;
 use embassy_sync::blocking_mutex::Mutex;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -52,6 +53,17 @@ pub enum RadioCommand {
         /// When the sender stops waiting, in `now_ms` time.
         deadline_ms: u64,
     },
+    /// Start or stop an unmodulated continuous wave carrier.
+    ContinuousWave {
+        /// The command's sequence number.
+        seq: u32,
+        /// `true` to start CW, `false` to stop.
+        active: bool,
+        /// Bounded duration in seconds (`0` when stopping).
+        duration_s: u32,
+        /// When the sender stops waiting, in `now_ms` time.
+        deadline_ms: u64,
+    },
 }
 
 /// Everything the tasks share. A board declares one `static BUS: Bus =
@@ -68,11 +80,14 @@ pub struct Bus {
     pub downlink: Channel<Raw, Packet, DOWNLINK_DEPTH>,
     /// Raised by the data port after it wrote a downlink packet to the host.
     pub delivered: Signal<Raw, ()>,
-    /// `SET_FREQ` and `SET_SPREADING_FACTOR` from the control task to the radio task.
+    /// `SET_FREQ`, `SET_SPREADING_FACTOR` and `CONTINUOUS_WAVE` from the
+    /// control task to the radio task.
     pub radio_command: Channel<Raw, RadioCommand, 1>,
-    /// The radio task's answer to either: the command's `seq` and
-    /// whether it retuned.
+    /// The radio task's answer to a radio command: its `seq` and whether it
+    /// succeeded.
     pub radio_reply: Signal<Raw, (u32, bool)>,
+    /// True while the radio task is actively transmitting an uplink frame.
+    pub tx_in_flight: AtomicBool,
     /// Raised to reboot into the bootloader once the last TM frame is out.
     pub bootsel: Signal<Raw, ()>,
 }
@@ -89,6 +104,7 @@ impl Bus {
             delivered: Signal::new(),
             radio_command: Channel::new(),
             radio_reply: Signal::new(),
+            tx_in_flight: AtomicBool::new(false),
             bootsel: Signal::new(),
         }
     }

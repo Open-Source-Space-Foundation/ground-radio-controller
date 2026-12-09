@@ -2,12 +2,13 @@
 
 use crate::board::Board;
 use crate::bus::{Bus, RadioCommand, now_ms};
+use core::sync::atomic::Ordering;
 use embassy_futures::select::{Either3, select3};
 use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use embassy_usb::class::cdc_acm::{Receiver, Sender};
 use embassy_usb::driver::Driver;
 use grc_ccsds::{SCID, Step, TM_FRAME_LEN, TcFrameDetector, parse_tc_packet, tc_frame_payload};
-use grc_fprime::{Command, decode_command};
+use grc_fprime::{Command, ContinuousWaveRejectReason, Event, decode_command};
 use grc_stick::config::{RESET_FLUSH_DEADLINE_MS, SET_FREQ_REPLY_MS};
 use grc_stick::control::{Control, Effect, Report};
 use grc_stick::downlink::Downlink;
@@ -111,6 +112,23 @@ async fn dispatch(
             })
             .await;
             control.set_spreading_factor_done(changed, &mut |r| bus.report(r));
+        }
+        Effect::SetContinuousWave { active, duration_s } => {
+            if active && bus.tx_in_flight.load(Ordering::Acquire) {
+                bus.report(Report::Event(Event::ContinuousWaveRejected {
+                    reason: ContinuousWaveRejectReason::RadioBusy,
+                }));
+                control.set_continuous_wave_done(false, &mut |r| bus.report(r));
+            } else {
+                let ok = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::ContinuousWave {
+                    seq,
+                    active,
+                    duration_s,
+                    deadline_ms,
+                })
+                .await;
+                control.set_continuous_wave_done(ok, &mut |r| bus.report(r));
+            }
         }
         Effect::EnterBootsel => bus.bootsel.signal(()),
     }
@@ -276,8 +294,8 @@ mod tests {
         // it answers this one (failure).
         let radio = async {
             let (RadioCommand::SetFrequency { seq: this, .. }
-            | RadioCommand::SetSpreadingFactor { seq: this, .. }) =
-                bus.radio_command.receive().await;
+            | RadioCommand::SetSpreadingFactor { seq: this, .. }
+            | RadioCommand::ContinuousWave { seq: this, .. }) = bus.radio_command.receive().await;
             bus.radio_reply.signal((this - 1, true));
             yield_now().await;
             bus.radio_reply.signal((this, false));
@@ -292,5 +310,33 @@ mod tests {
             ));
         }
         assert!(failed);
+    }
+
+    #[test]
+    fn continuous_wave_on_while_tx_in_flight_is_rejected_immediately() {
+        let bus = Bus::new();
+        bus.tx_in_flight.store(true, Ordering::Release);
+        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut seq = 0;
+        let command = Ok(Command::ContinuousWave {
+            state: grc_fprime::ContinuousWaveState::On,
+            duration_s: 5,
+        });
+        block_on(dispatch(&mut control, &mut seq, &bus, command));
+        assert!(bus.radio_command.try_receive().is_err());
+        let reports: [Option<Report>; 4] = core::array::from_fn(|_| bus.reports.try_receive().ok());
+        assert!(reports.iter().any(|r| matches!(
+            r,
+            Some(Report::Event(Event::ContinuousWaveRejected {
+                reason: ContinuousWaveRejectReason::RadioBusy,
+            }))
+        )));
+        assert!(reports.iter().any(|r| matches!(
+            r,
+            Some(Report::Event(Event::OpCodeError {
+                opcode: grc_fprime::opcode::CONTINUOUS_WAVE,
+                response: grc_fprime::CmdResponse::ExecutionError,
+            }))
+        )));
     }
 }

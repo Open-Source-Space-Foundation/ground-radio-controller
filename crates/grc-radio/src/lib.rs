@@ -158,6 +158,18 @@ pub trait Radio {
 
     /// Reads what `irq` signalled. `Ok(None)` when it was not a good packet.
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Self::Error>;
+
+    /// Whether this radio supports continuous wave (unmodulated carrier) mode.
+    fn supports_cw(&self) -> bool {
+        true
+    }
+
+    /// Starts transmitting an unmodulated continuous wave carrier on the
+    /// current frequency.
+    async fn start_cw(&mut self) -> Result<(), Self::Error>;
+
+    /// Stops continuous wave transmission and restores LoRa standby.
+    async fn stop_cw(&mut self) -> Result<(), Self::Error>;
 }
 
 #[cfg(test)]

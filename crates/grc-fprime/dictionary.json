@@ -101,22 +101,6 @@
     },
     {
       "kind" : "alias",
-      "qualifiedName" : "FwEventIdType",
-      "type" : {
-        "name" : "U32",
-        "kind" : "integer",
-        "size" : 32,
-        "signed" : false
-      },
-      "underlyingType" : {
-        "name" : "U32",
-        "kind" : "integer",
-        "size" : 32,
-        "signed" : false
-      }
-    },
-    {
-      "kind" : "alias",
       "qualifiedName" : "FwIdType",
       "type" : {
         "name" : "U32",
@@ -163,21 +147,6 @@
         "size" : 16,
         "signed" : false
       }
-    },
-    {
-      "kind" : "alias",
-      "qualifiedName" : "FwOpcodeType",
-      "type" : {
-        "name" : "FwIdType",
-        "kind" : "qualifiedIdentifier"
-      },
-      "underlyingType" : {
-        "name" : "U32",
-        "kind" : "integer",
-        "size" : 32,
-        "signed" : false
-      },
-      "annotation" : "The type of a command opcode"
     },
     {
       "kind" : "alias",
@@ -376,6 +345,83 @@
         "size" : 16,
         "signed" : false
       }
+    },
+    {
+      "kind" : "enum",
+      "qualifiedName" : "ContinuousWaveState",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "OFF",
+          "value" : 0
+        },
+        {
+          "name" : "ON",
+          "value" : 1
+        }
+      ],
+      "default" : "ContinuousWaveState.OFF"
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwEventIdType",
+      "type" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      }
+    },
+    {
+      "kind" : "alias",
+      "qualifiedName" : "FwOpcodeType",
+      "type" : {
+        "name" : "FwIdType",
+        "kind" : "qualifiedIdentifier"
+      },
+      "underlyingType" : {
+        "name" : "U32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : false
+      },
+      "annotation" : "The type of a command opcode"
+    },
+    {
+      "kind" : "enum",
+      "qualifiedName" : "ContinuousWaveRejectReason",
+      "representationType" : {
+        "name" : "U8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : false
+      },
+      "enumeratedConstants" : [
+        {
+          "name" : "RADIO_BUSY",
+          "value" : 0
+        },
+        {
+          "name" : "UNSUPPORTED",
+          "value" : 1
+        },
+        {
+          "name" : "RADIO_FAILED",
+          "value" : 2
+        }
+      ],
+      "default" : "ContinuousWaveRejectReason.RADIO_FAILED"
     }
   ],
   "constants" : [
@@ -447,6 +493,32 @@
         }
       ],
       "annotation" : "Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one."
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.CONTINUOUS_WAVE",
+      "commandKind" : "sync",
+      "opcode" : 268529676,
+      "formalParams" : [
+        {
+          "name" : "state",
+          "type" : {
+            "name" : "ContinuousWaveState",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false
+        },
+        {
+          "name" : "duration_s",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Turn unmodulated continuous wave carrier on (bounded by duration_s) or off"
     },
     {
       "name" : "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER",
@@ -673,6 +745,50 @@
       }
     },
     {
+      "name" : "ReferenceDeployment.uhf.ContinuousWaveChanged",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "state",
+          "type" : {
+            "name" : "ContinuousWaveState",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false
+        },
+        {
+          "name" : "duration_s",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268529672,
+      "format" : "Continuous wave {} (duration {} s)",
+      "annotation" : "Continuous wave state changed"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.ContinuousWaveRejected",
+      "severity" : "WARNING_LO",
+      "formalParams" : [
+        {
+          "name" : "reason",
+          "type" : {
+            "name" : "ContinuousWaveRejectReason",
+            "kind" : "qualifiedIdentifier"
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268529673,
+      "format" : "Continuous wave rejected: {}",
+      "annotation" : "Continuous wave command was rejected"
+    },
+    {
       "name" : "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable",
       "severity" : "WARNING_HI",
       "formalParams" : [
@@ -852,6 +968,16 @@
       "id" : 268529668,
       "telemetryUpdate" : "on change",
       "annotation" : "Last received SNR"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.ContinuousWaveActive",
+      "type" : {
+        "name" : "ContinuousWaveState",
+        "kind" : "qualifiedIdentifier"
+      },
+      "id" : 268529670,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Whether continuous wave transmission is currently active"
     }
   ],
   "records" : [

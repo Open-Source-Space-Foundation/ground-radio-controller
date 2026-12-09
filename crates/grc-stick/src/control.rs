@@ -2,8 +2,8 @@
 //! and telemetry it raises, and what is left for the tasks to carry out.
 
 use crate::bootloader::{Bootloader, Input, Outcome};
-use crate::config::{BOOTLOADER_ARM_WINDOW_S, SPREADING_FACTORS};
-use grc_fprime::{CmdResponse, Command, Event, Rejection, Telemetry};
+use crate::config::{BOOTLOADER_ARM_WINDOW_S, MAX_CW_DURATION_S, SPREADING_FACTORS};
+use grc_fprime::{CmdResponse, Command, ContinuousWaveState, Event, Rejection, Telemetry};
 
 /// Something the control task reports to the GDS.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,6 +29,14 @@ pub enum Effect {
     SetSpreadingFactor {
         /// The spreading factor, already range-checked.
         sf: u8,
+    },
+    /// Turn continuous wave on or off, then call
+    /// [`Control::set_continuous_wave_done`].
+    SetContinuousWave {
+        /// Whether to start (`true`) or stop (`false`) continuous wave.
+        active: bool,
+        /// Clamped duration in seconds (`0` when stopping).
+        duration_s: u32,
     },
     /// Flush the TM frame, then reboot into BOOTSEL (section 6.3).
     EnterBootsel,
@@ -119,6 +127,23 @@ impl Control {
                     Effect::SetSpreadingFactor { sf }
                 }
             }
+            Command::ContinuousWave { state, duration_s } => match state {
+                ContinuousWaveState::On => {
+                    if duration_s == 0 {
+                        complete(opcode, CmdResponse::ValidationError, report);
+                        Effect::None
+                    } else {
+                        Effect::SetContinuousWave {
+                            active: true,
+                            duration_s: duration_s.min(MAX_CW_DURATION_S),
+                        }
+                    }
+                }
+                ContinuousWaveState::Off => Effect::SetContinuousWave {
+                    active: false,
+                    duration_s: 0,
+                },
+            },
             Command::ArmBootloader { key } => {
                 self.bootloader_command(Input::Arm { key }, opcode, now_ms, report)
             }
@@ -146,6 +171,16 @@ impl Control {
             CmdResponse::ExecutionError
         };
         complete(grc_fprime::opcode::SET_SPREADING_FACTOR, response, report);
+    }
+
+    /// Answers a `CONTINUOUS_WAVE` the radio task has finished.
+    pub fn set_continuous_wave_done(&self, ok: bool, report: &mut impl FnMut(Report)) {
+        let response = if ok {
+            CmdResponse::Ok
+        } else {
+            CmdResponse::ExecutionError
+        };
+        complete(grc_fprime::opcode::CONTINUOUS_WAVE, response, report);
     }
 
     fn dispatch(&mut self, opcode: u32, report: &mut impl FnMut(Report)) {
@@ -515,6 +550,81 @@ mod tests {
                     response: CmdResponse::ExecutionError
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn continuous_wave_on_rejects_zero_duration_and_clamps_above_max() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(
+            &mut control,
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::On,
+                duration_s: 0,
+            }),
+            0,
+        );
+        assert_eq!(effect, Effect::None);
+        assert_eq!(
+            events(&reports).last(),
+            Some(&Event::OpCodeError {
+                opcode: opcode::CONTINUOUS_WAVE,
+                response: CmdResponse::ValidationError,
+            })
+        );
+
+        let (effect, _) = run(
+            &mut control,
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::On,
+                duration_s: MAX_CW_DURATION_S + 100,
+            }),
+            1,
+        );
+        assert_eq!(
+            effect,
+            Effect::SetContinuousWave {
+                active: true,
+                duration_s: MAX_CW_DURATION_S,
+            }
+        );
+
+        let (effect, _) = run(
+            &mut control,
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::Off,
+                duration_s: 99,
+            }),
+            2,
+        );
+        assert_eq!(
+            effect,
+            Effect::SetContinuousWave {
+                active: false,
+                duration_s: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn a_finished_continuous_wave_is_answered() {
+        let control = Control::new(KEY, RANGE);
+        let mut ok = Vec::new();
+        control.set_continuous_wave_done(true, &mut |r| ok.push(r));
+        assert_eq!(
+            ok,
+            [Report::Event(Event::OpCodeCompleted {
+                opcode: opcode::CONTINUOUS_WAVE
+            })]
+        );
+        let mut failed = Vec::new();
+        control.set_continuous_wave_done(false, &mut |r| failed.push(r));
+        assert_eq!(
+            failed,
+            [Report::Event(Event::OpCodeError {
+                opcode: opcode::CONTINUOUS_WAVE,
+                response: CmdResponse::ExecutionError
+            })]
         );
     }
 }
