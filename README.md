@@ -48,12 +48,14 @@ flag, so every byte you read is silently send back out as output too!
 
 Commands are sent via the control port with the F Prime GDS app in the usual
 way. The GDS needs the dictionary `crates/grc-fprime/dictionary.json` (a
-release carries it too). Two commands matter:
+release carries it too). Three commands matter:
 
 - `SET_FREQ` sets the center frequency of the broadcast. It rejects a
   frequency outside the radio's band.
 - `SET_SPREADING_FACTOR` picks SF7 or SF8. The stick boots at SF8 and does not
   remember the choice. Both ends of a link must use the same one.
+- `CdhCore.fatalHandler.RESTART` warm-restarts the stick back to its boot
+  defaults. It returns no command response because the stick resets.
 
 The firmware supports a part of the commands and telemetry of the F Prime
 firmware it replaced: see the notes of the release that introduced it.

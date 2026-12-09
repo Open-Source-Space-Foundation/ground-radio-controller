@@ -9,12 +9,15 @@ import time
 import bench
 import pytest
 from common import (
+    BOOT_FREQUENCY_HZ,
+    BOOT_SPREADING_FACTOR,
     MAX_LORA_DATA_FRAME_SIZE,
     TC_FRAME_OVERHEAD_SIZE,
     UPLINK_FRAME_BUFFERS,
     assert_no_warnings,
     max_size_tc_frame,
     tc_frame,
+    warm_restart,
 )
 
 
@@ -231,4 +234,16 @@ def test_enter_bootloader_reboots_into_bootsel(fprime_test_api, data_port_one, s
         check=True,
         capture_output=True,
         timeout=30,
+    )
+
+
+@pytest.mark.reboots
+def test_restart_warm_reboots_and_restores_defaults(fprime_test_api, sticks):
+    warm_restart(fprime_test_api, sticks["one"])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.fatalHandler.Booted",
+        args=[BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR],
+        start=0,
+        timeout=2,
     )

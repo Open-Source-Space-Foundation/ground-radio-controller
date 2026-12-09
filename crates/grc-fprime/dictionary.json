@@ -435,6 +435,14 @@
       "annotation" : "No-op command"
     },
     {
+      "name" : "CdhCore.fatalHandler.RESTART",
+      "commandKind" : "sync",
+      "opcode" : 16781312,
+      "formalParams" : [
+      ],
+      "annotation" : "Warm-restart the stick. Returns no command response because the stick resets."
+    },
+    {
       "name" : "ReferenceDeployment.uhf.SET_FREQ",
       "commandKind" : "sync",
       "opcode" : 268529673,
@@ -644,6 +652,44 @@
       "id" : 16777223,
       "format" : "Received a NO-OP command",
       "annotation" : "The command dispatcher has successfully received a NO-OP command"
+    },
+    {
+      "name" : "CdhCore.fatalHandler.Rebooting",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+      ],
+      "id" : 16781312,
+      "format" : "Warm-restarting the stick",
+      "annotation" : "The stick is about to warm-restart"
+    },
+    {
+      "name" : "CdhCore.fatalHandler.Booted",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "freq_hz",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        },
+        {
+          "name" : "sf",
+          "type" : {
+            "name" : "U8",
+            "kind" : "integer",
+            "size" : 8,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 16781313,
+      "format" : "Booted at {} Hz, SF{}",
+      "annotation" : "The stick booted with its default link settings"
     },
     {
       "name" : "ReferenceDeployment.uhf.ConfigurationFailed",

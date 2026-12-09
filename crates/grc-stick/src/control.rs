@@ -38,6 +38,8 @@ pub enum Effect {
     },
     /// Flush the TM frame, then reboot into BOOTSEL (section 6.3).
     EnterBootsel,
+    /// Flush the TM frame, then warm-restart the stick.
+    Restart,
 }
 
 /// Command handling state.
@@ -106,6 +108,11 @@ impl Control {
                 report(Report::Event(Event::NoOpReceived));
                 complete(opcode, CmdResponse::Ok, report);
                 Effect::None
+            }
+            Command::Restart => {
+                // No response: the stick is about to reset.
+                report(Report::Event(Event::Rebooting));
+                Effect::Restart
             }
             Command::SetFreq { freq_hz } => {
                 let (low, high) = self.freq_range_hz;
@@ -271,6 +278,23 @@ mod tests {
                 Event::OpCodeCompleted {
                     opcode: opcode::CMD_NO_OP
                 },
+            ]
+        );
+    }
+
+    #[test]
+    fn restart_reports_rebooting_without_a_response() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(&mut control, Ok(Command::Restart), 0);
+        assert_eq!(effect, Effect::Restart);
+        assert_eq!(
+            events(&reports),
+            [
+                Event::OpCodeDispatched {
+                    opcode: opcode::RESTART,
+                    port: 0
+                },
+                Event::Rebooting,
             ]
         );
     }

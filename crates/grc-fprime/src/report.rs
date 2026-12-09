@@ -60,6 +60,15 @@ pub enum Event {
     },
     /// `CMD_NO_OP` ran.
     NoOpReceived,
+    /// The stick is about to warm-restart.
+    Rebooting,
+    /// The stick booted with its default link settings.
+    Booted {
+        /// The boot frequency in hertz.
+        freq_hz: u32,
+        /// The boot LoRa spreading factor.
+        sf: u8,
+    },
     /// The radio could not be set up.
     ConfigurationFailed {
         /// What it was being set up for.
@@ -122,6 +131,8 @@ impl Event {
             Self::MalformedCommand { .. } => event::MALFORMED_COMMAND,
             Self::InvalidCommand { .. } => event::INVALID_COMMAND,
             Self::NoOpReceived => event::NO_OP_RECEIVED,
+            Self::Rebooting => event::REBOOTING,
+            Self::Booted { .. } => event::BOOTED,
             Self::ConfigurationFailed { .. } => event::CONFIGURATION_FAILED,
             Self::SendFailed { .. } => event::SEND_FAILED,
             Self::AllocationFailed { .. } => event::ALLOCATION_FAILED,
@@ -194,7 +205,12 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
             w.u32(key);
             w.u32(expected);
         }
+        Event::Booted { freq_hz, sf } => {
+            w.u32(freq_hz);
+            w.u8(sf);
+        }
         Event::NoOpReceived
+        | Event::Rebooting
         | Event::TransmitEnabled
         | Event::TransmitDisabled
         | Event::NoBufferAvailable
@@ -323,6 +339,8 @@ mod tests {
         assert_eq!(event::TRANSMIT_ENABLED.severity, Severity::ActivityHi);
         assert_eq!(event::TRANSMIT_DISABLED.severity, Severity::ActivityHi);
         assert_eq!(event::TRANSMIT_DROPPED.severity, Severity::WarningLo);
+        assert_eq!(event::REBOOTING.severity, Severity::ActivityHi);
+        assert_eq!(event::BOOTED.severity, Severity::ActivityHi);
     }
 
     #[test]
@@ -360,6 +378,21 @@ mod tests {
     }
 
     #[test]
+    fn rebooting_and_booted_encode_their_ids_and_arguments() {
+        let rebooting = encoded(&Event::Rebooting);
+        assert_eq!(&rebooting[2..6], &0x0100_1000_u32.to_be_bytes());
+        assert_eq!(rebooting.len(), 17);
+
+        let booted = encoded(&Event::Booted {
+            freq_hz: 437_400_000,
+            sf: 8,
+        });
+        assert_eq!(&booted[2..6], &0x0100_1001_u32.to_be_bytes());
+        assert_eq!(&booted[17..21], &437_400_000_u32.to_be_bytes());
+        assert_eq!(&booted[21..], &[8]);
+    }
+
+    #[test]
     fn ids_and_names_equal_the_ones_in_the_f_prime_dictionary() {
         assert_eq!(
             opcode_of("CdhCore.cmdDisp.CMD_NO_OP"),
@@ -370,6 +403,15 @@ mod tests {
             crate::opcode::TRANSMIT
         );
         assert_eq!(crate::opcode::TRANSMIT, 0x1001_700B);
+        assert_eq!(
+            opcode_of("CdhCore.fatalHandler.RESTART"),
+            crate::opcode::RESTART
+        );
+        assert_eq!(crate::opcode::RESTART, 0x0100_1000);
+        assert_eq!(event::REBOOTING.name, "CdhCore.fatalHandler.Rebooting");
+        assert_eq!(event::REBOOTING.id, 0x0100_1000);
+        assert_eq!(event::BOOTED.name, "CdhCore.fatalHandler.Booted");
+        assert_eq!(event::BOOTED.id, 0x0100_1001);
         assert_eq!(event::OP_CODE_ERROR.name, "CdhCore.cmdDisp.OpCodeError");
         assert_eq!(event::OP_CODE_ERROR.id, 0x100_0003);
         assert_eq!(

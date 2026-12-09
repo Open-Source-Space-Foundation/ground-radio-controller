@@ -1,5 +1,9 @@
 """Frames and checks shared by the hardware-in-the-loop tests."""
 
+import os
+import time
+
+import bench
 from fprime_gds.common.communication.ccsds.space_data_link import (
     SpaceDataLinkFramerDeframer,
 )
@@ -7,6 +11,10 @@ from fprime_gds.common.utils.event_severity import EventSeverity
 
 SCID = 0x44
 VCID = 1
+BOOT_FREQUENCY_HZ = 437400000
+BOOT_SPREADING_FACTOR = 8
+BOOT_DEADLINE_S = 10.0
+NO_OP_TIMEOUT_S = 0.5
 # Largest TC frame the stick relays: one LoRa packet.
 MAX_LORA_DATA_FRAME_SIZE = 248
 # TC frame primary header (5 bytes) plus frame error control field (2 bytes).
@@ -44,3 +52,50 @@ def assert_no_warnings(fprime_test_api) -> None:
         if event.get_severity() in _BAD_SEVERITIES
     ]
     assert not warnings, "Unexpected warning events:\n" + "\n".join(warnings)
+
+
+def _port_inodes(ports: bench.Ports) -> tuple[int, int]:
+    return os.stat(ports.control).st_ino, os.stat(ports.data).st_ino
+
+
+def warm_restart(fprime_test_api, stick: bench.Stick) -> bench.Ports:
+    """Send RESTART to stick one, verify Rebooting, wait for USB re-enumeration
+    with new device nodes and an answered NO_OP, and return its new ports."""
+    before_control, before_data = _port_inodes(bench.wait_for_ports(stick))
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_command("CdhCore.fatalHandler.RESTART")
+    assert fprime_test_api.await_event(
+        "CdhCore.fatalHandler.Rebooting", start=0, timeout=2
+    )
+
+    deadline = time.monotonic() + bench.ENUMERATE_S
+    ports = None
+    while time.monotonic() < deadline:
+        found = bench.find_ports(stick)
+        if found is not None:
+            try:
+                control_ino, data_ino = _port_inodes(found)
+            except OSError:
+                pass
+            else:
+                if control_ino != before_control and data_ino != before_data:
+                    ports = found
+                    break
+        time.sleep(bench.RESET_POLL_S)
+    assert ports is not None, (
+        f"stick {stick.role} ({stick.usb_serial}) did not re-enumerate "
+        f"within {bench.ENUMERATE_S:g}s after RESTART"
+    )
+
+    completed = fprime_test_api.get_event_pred(
+        "cmdDisp.OpCodeCompleted",
+        [fprime_test_api.translate_command_name("CdhCore.cmdDisp.CMD_NO_OP")],
+    )
+    assert any(
+        fprime_test_api.send_and_await_event(
+            "CdhCore.cmdDisp.CMD_NO_OP", events=completed, timeout=NO_OP_TIMEOUT_S
+        )
+        is not None
+        for _ in range(int(BOOT_DEADLINE_S / NO_OP_TIMEOUT_S))
+    ), f"stick {stick.role} answered no NO_OP after RESTART"
+    return ports

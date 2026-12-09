@@ -75,6 +75,7 @@ async fn main(spawner: Spawner) {
         chip_id,
         frequency_range_hz: e22_400m30s::FREQUENCY_RANGE_HZ,
         bootloader: Some(grc_rp2350::reboot_into_bootsel),
+        reset: grc_rp2350::reset,
     };
 
     // The USB ports come up before the radio starts, so the control port

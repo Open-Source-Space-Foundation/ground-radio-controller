@@ -74,6 +74,26 @@ active component CommandDispatcher {
   telemetry CommandsDispatched: U32 id 0x0 update on change
 }
 
+passive component FatalHandler {
+  command recv port cmdIn
+  command reg port cmdRegOut
+  command resp port cmdResponseOut
+  event port logOut
+  text event port logTextOut
+  time get port timeCaller
+
+  @ Warm-restart the stick. Returns no command response because the stick resets.
+  sync command RESTART opcode 0x0
+
+  @ The stick is about to warm-restart
+  event Rebooting \
+    severity activity high id 0x0 format "Warm-restarting the stick"
+
+  @ The stick booted with its default link settings
+  event Booted(freq_hz: U32, sf: U8) \
+    severity activity high id 0x1 format "Booted at {} Hz, SF{}"
+}
+
 passive component QueueDepth {
   event port logOut
   text event port logTextOut
