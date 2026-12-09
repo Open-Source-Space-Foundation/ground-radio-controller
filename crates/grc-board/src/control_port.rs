@@ -112,6 +112,15 @@ async fn dispatch(
             .await;
             control.set_spreading_factor_done(changed, &mut |r| bus.report(r));
         }
+        Effect::SetTransmit { enabled } => {
+            let ok = ask_radio(bus, seq, |seq, deadline_ms| RadioCommand::SetTransmit {
+                seq,
+                enabled,
+                deadline_ms,
+            })
+            .await;
+            control.set_transmit_done(ok, &mut |r| bus.report(r));
+        }
         Effect::EnterBootsel => bus.bootsel.signal(()),
     }
 }
@@ -276,8 +285,8 @@ mod tests {
         // it answers this one (failure).
         let radio = async {
             let (RadioCommand::SetFrequency { seq: this, .. }
-            | RadioCommand::SetSpreadingFactor { seq: this, .. }) =
-                bus.radio_command.receive().await;
+            | RadioCommand::SetSpreadingFactor { seq: this, .. }
+            | RadioCommand::SetTransmit { seq: this, .. }) = bus.radio_command.receive().await;
             bus.radio_reply.signal((this - 1, true));
             yield_now().await;
             bus.radio_reply.signal((this, false));

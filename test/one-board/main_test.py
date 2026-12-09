@@ -123,6 +123,43 @@ def test_set_spreading_factor_outside_7_and_8_is_rejected(
     )
 
 
+def test_transmit_boots_enabled_and_toggles(fprime_test_api, data_port_one):
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="ENABLED",
+        start=0,
+        timeout=2,
+    )
+
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["DISABLED"], timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TransmitDisabled", start=0, timeout=2
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="DISABLED",
+        start=0,
+        timeout=2,
+    )
+
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["ENABLED"], timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TransmitEnabled", start=0, timeout=2
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="ENABLED",
+        start=0,
+        timeout=2,
+    )
+
+
 def test_enter_bootloader_needs_arm(fprime_test_api, data_port_one, sticks):
     fprime_test_api.send_command(
         "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER",

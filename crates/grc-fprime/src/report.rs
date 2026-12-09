@@ -6,7 +6,7 @@
 
 use crate::wire::Writer;
 use crate::{APID_EVENT, APID_TELEMETRY};
-use crate::{CmdResponse, DeserialStatus, EventInfo, channel, event};
+use crate::{CmdResponse, DeserialStatus, EventInfo, TransmitState, channel, event};
 
 /// The time tag of a report: the uptime, with time base 0 and context 0.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -75,6 +75,15 @@ pub enum Event {
         /// The size wanted.
         size: u64,
     },
+    /// Uplink transmission was enabled.
+    TransmitEnabled,
+    /// Uplink transmission was disabled.
+    TransmitDisabled,
+    /// An uplink frame was dropped because transmission is disabled.
+    TransmitDropped {
+        /// Total uplink frames dropped while TX was disabled.
+        dropped: u32,
+    },
     /// The uplink had no frame buffer.
     NoBufferAvailable,
     /// A header claimed a frame larger than the stick relays.
@@ -116,6 +125,9 @@ impl Event {
             Self::ConfigurationFailed { .. } => event::CONFIGURATION_FAILED,
             Self::SendFailed { .. } => event::SEND_FAILED,
             Self::AllocationFailed { .. } => event::ALLOCATION_FAILED,
+            Self::TransmitEnabled => event::TRANSMIT_ENABLED,
+            Self::TransmitDisabled => event::TRANSMIT_DISABLED,
+            Self::TransmitDropped { .. } => event::TRANSMIT_DROPPED,
             Self::NoBufferAvailable => event::NO_BUFFER_AVAILABLE,
             Self::FrameDetectionSizeError { .. } => event::FRAME_DETECTION_SIZE_ERROR,
             Self::BootloaderArmed { .. } => event::BOOTLOADER_ARMED,
@@ -144,6 +156,8 @@ pub enum Telemetry {
     LastRssi(i16),
     /// SNR of the last packet, in dB.
     LastSnr(i8),
+    /// Whether uplink transmission is enabled.
+    TransmitState(TransmitState),
 }
 
 fn tag(w: &mut Writer<'_>, descriptor: u16, id: u32, time: Time) {
@@ -174,12 +188,15 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
         Event::ConfigurationFailed { mode } => w.u8(mode as u8),
         Event::SendFailed { status } => w.i32(status),
         Event::AllocationFailed { size } | Event::FrameDetectionSizeError { size } => w.u64(size),
+        Event::TransmitDropped { dropped } => w.u32(dropped),
         Event::BootloaderArmed { window_s } => w.u32(window_s),
         Event::BootloaderKeyRejected { key, expected } => {
             w.u32(key);
             w.u32(expected);
         }
         Event::NoOpReceived
+        | Event::TransmitEnabled
+        | Event::TransmitDisabled
         | Event::NoBufferAvailable
         | Event::BootloaderNotArmed
         | Event::EnteringBootloader
@@ -200,6 +217,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::SendFailures(_) => channel::SEND_FAILURES,
         Telemetry::LastRssi(_) => channel::LAST_RSSI,
         Telemetry::LastSnr(_) => channel::LAST_SNR,
+        Telemetry::TransmitState(_) => channel::TRANSMIT_STATE,
     };
     tag(&mut w, APID_TELEMETRY, info.id, time);
     match *value {
@@ -211,6 +229,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::BytesReceived(v) | Telemetry::BytesSent(v) => w.u64(v),
         Telemetry::LastRssi(v) => w.i16(v),
         Telemetry::LastSnr(v) => w.i8(v),
+        Telemetry::TransmitState(v) => w.u8(v as u8),
     }
     w.finish()
 }
@@ -301,6 +320,43 @@ mod tests {
         );
         assert_eq!(event::BOOTLOADER_KEY_REJECTED.severity, Severity::WarningLo);
         assert_eq!(event::ENTERING_BOOTLOADER.severity, Severity::ActivityHi);
+        assert_eq!(event::TRANSMIT_ENABLED.severity, Severity::ActivityHi);
+        assert_eq!(event::TRANSMIT_DISABLED.severity, Severity::ActivityHi);
+        assert_eq!(event::TRANSMIT_DROPPED.severity, Severity::WarningLo);
+    }
+
+    #[test]
+    fn transmit_events_and_telemetry_encode() {
+        let enabled = encoded(&Event::TransmitEnabled);
+        assert_eq!(&enabled[2..6], &event::TRANSMIT_ENABLED.id.to_be_bytes());
+        assert_eq!(enabled.len(), 17);
+
+        let disabled = encoded(&Event::TransmitDisabled);
+        assert_eq!(&disabled[2..6], &event::TRANSMIT_DISABLED.id.to_be_bytes());
+        assert_eq!(disabled.len(), 17);
+
+        let dropped = encoded(&Event::TransmitDropped { dropped: 42 });
+        assert_eq!(&dropped[2..6], &event::TRANSMIT_DROPPED.id.to_be_bytes());
+        assert_eq!(&dropped[17..], &42_u32.to_be_bytes());
+
+        let mut out = [0_u8; 32];
+        let len = encode_telemetry(
+            &Telemetry::TransmitState(TransmitState::Disabled),
+            Time::default(),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(&out[..2], &[0, 1]);
+        assert_eq!(&out[2..6], &channel::TRANSMIT_STATE.id.to_be_bytes());
+        assert_eq!(&out[17..len], &[0]);
+
+        let len = encode_telemetry(
+            &Telemetry::TransmitState(TransmitState::Enabled),
+            Time::default(),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(&out[17..len], &[1]);
     }
 
     #[test]
@@ -309,9 +365,34 @@ mod tests {
             opcode_of("CdhCore.cmdDisp.CMD_NO_OP"),
             crate::opcode::CMD_NO_OP
         );
+        assert_eq!(
+            opcode_of("ReferenceDeployment.uhf.TRANSMIT"),
+            crate::opcode::TRANSMIT
+        );
+        assert_eq!(crate::opcode::TRANSMIT, 0x1001_700B);
         assert_eq!(event::OP_CODE_ERROR.name, "CdhCore.cmdDisp.OpCodeError");
         assert_eq!(event::OP_CODE_ERROR.id, 0x100_0003);
+        assert_eq!(
+            event::TRANSMIT_ENABLED.name,
+            "ReferenceDeployment.uhf.TransmitEnabled"
+        );
+        assert_eq!(event::TRANSMIT_ENABLED.id, 0x1001_7005);
+        assert_eq!(
+            event::TRANSMIT_DISABLED.name,
+            "ReferenceDeployment.uhf.TransmitDisabled"
+        );
+        assert_eq!(event::TRANSMIT_DISABLED.id, 0x1001_7006);
+        assert_eq!(
+            event::TRANSMIT_DROPPED.name,
+            "ReferenceDeployment.uhf.TransmitDropped"
+        );
+        assert_eq!(event::TRANSMIT_DROPPED.id, 0x1001_7007);
         assert_eq!(channel::LAST_SNR.name, "ReferenceDeployment.uhf.LastSnr");
+        assert_eq!(
+            channel::TRANSMIT_STATE.name,
+            "ReferenceDeployment.uhf.TransmitState"
+        );
+        assert_eq!(channel::TRANSMIT_STATE.id, 0x1001_7005);
         assert_eq!(
             channel::BUFF_QUEUE_DEPTH.name,
             "ReferenceDeployment.uplinkComQueue.buffQueueDepth"

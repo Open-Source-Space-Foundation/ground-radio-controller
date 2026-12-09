@@ -19,7 +19,7 @@ const DATA_LEN: usize = 64;
 /// The space packet primary header.
 const HEADER_LEN: usize = 6;
 /// How many telemetry channels the stick keeps.
-const CHANNELS: usize = 7;
+const CHANNELS: usize = 8;
 
 /// The frame being built has no room for the packet. Take the frame with
 /// [`Downlink::take_frame`] and record the packet again.
@@ -52,6 +52,7 @@ const fn slot(value: &Telemetry) -> usize {
         Telemetry::SendFailures(_) => 4,
         Telemetry::LastRssi(_) => 5,
         Telemetry::LastSnr(_) => 6,
+        Telemetry::TransmitState(_) => 7,
     }
 }
 
@@ -236,8 +237,12 @@ mod tests {
         downlink.record_telemetry(Telemetry::LastSnr(5), 0);
         downlink.record_telemetry(Telemetry::UplinkQueueDepth(6), 0);
         downlink.record_telemetry(Telemetry::CommandsDispatched(7), 0);
+        downlink.record_telemetry(
+            Telemetry::TransmitState(grc_fprime::TransmitState::Enabled),
+            0,
+        );
         let frame = *downlink.take_frame(10).unwrap();
-        assert_eq!(packets(&frame).len(), 7);
+        assert_eq!(packets(&frame).len(), 8);
     }
 
     #[test]

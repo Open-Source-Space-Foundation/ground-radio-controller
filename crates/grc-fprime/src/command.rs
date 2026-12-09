@@ -29,6 +29,15 @@ pub enum DeserialStatus {
     SizeMismatch = 5,
 }
 
+/// Whether uplink transmission is enabled (`TransmitState`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TransmitState {
+    /// Uplink frames are dropped instead of transmitted.
+    Disabled = 0,
+    /// Uplink frames are transmitted normally.
+    Enabled = 1,
+}
+
 /// A command the stick runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -43,6 +52,11 @@ pub enum Command {
     SetSpreadingFactor {
         /// The new spreading factor.
         sf: u8,
+    },
+    /// `TRANSMIT`: enable or disable uplink transmission.
+    Transmit {
+        /// The desired transmit state.
+        state: TransmitState,
     },
     /// `ARM_BOOTLOADER`: start the arm window.
     ArmBootloader {
@@ -64,6 +78,7 @@ impl Command {
             Self::NoOp => opcode::CMD_NO_OP,
             Self::SetFreq { .. } => opcode::SET_FREQ,
             Self::SetSpreadingFactor { .. } => opcode::SET_SPREADING_FACTOR,
+            Self::Transmit { .. } => opcode::TRANSMIT,
             Self::ArmBootloader { .. } => opcode::ARM_BOOTLOADER,
             Self::TriggerBootloader { .. } => opcode::TRIGGER_BOOTLOADER,
         }
@@ -102,6 +117,15 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
         opcode::CMD_NO_OP => Some(Command::NoOp),
         opcode::SET_FREQ => reader.u32().map(|freq_hz| Command::SetFreq { freq_hz }),
         opcode::SET_SPREADING_FACTOR => reader.u8().map(|sf| Command::SetSpreadingFactor { sf }),
+        opcode::TRANSMIT => reader.u8().and_then(|v| match v {
+            0 => Some(Command::Transmit {
+                state: TransmitState::Disabled,
+            }),
+            1 => Some(Command::Transmit {
+                state: TransmitState::Enabled,
+            }),
+            _ => None,
+        }),
         opcode::ARM_BOOTLOADER => reader.u32().map(|key| Command::ArmBootloader { key }),
         opcode::TRIGGER_BOOTLOADER => reader.u32().map(|key| Command::TriggerBootloader { key }),
         _ => return Err(Rejection::InvalidOpcode(op)),
@@ -128,6 +152,13 @@ mod tests {
         assert_eq!(
             Command::SetSpreadingFactor { sf: 8 }.opcode(),
             opcode::SET_SPREADING_FACTOR
+        );
+        assert_eq!(
+            Command::Transmit {
+                state: TransmitState::Enabled
+            }
+            .opcode(),
+            opcode::TRANSMIT
         );
         assert_eq!(
             Command::ArmBootloader { key: 1 }.opcode(),
@@ -172,6 +203,32 @@ mod tests {
             decode_command(&packet_data(opcode::SET_SPREADING_FACTOR, &[])),
             Err(Rejection::BadArguments(opcode::SET_SPREADING_FACTOR))
         );
+    }
+
+    #[test]
+    fn transmit_decodes_disabled_and_enabled() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::TRANSMIT, &[0])),
+            Ok(Command::Transmit {
+                state: TransmitState::Disabled
+            })
+        );
+        assert_eq!(
+            decode_command(&packet_data(opcode::TRANSMIT, &[1])),
+            Ok(Command::Transmit {
+                state: TransmitState::Enabled
+            })
+        );
+    }
+
+    #[test]
+    fn transmit_with_invalid_or_missing_argument_is_a_bad_argument() {
+        for args in [&[][..], &[2], &[u8::MAX], &[1, 0]] {
+            assert_eq!(
+                decode_command(&packet_data(opcode::TRANSMIT, args)),
+                Err(Rejection::BadArguments(opcode::TRANSMIT))
+            );
+        }
     }
 
     #[test]

@@ -234,3 +234,47 @@ def test_link_breaks_after_mismatched_freq(
             [BASELINE_FREQUENCY_HZ],
             timeout=2,
         )
+
+
+def test_receive_only_drops_uplink_allows_downlink_and_resumes(
+    fprime_test_api, data_port_one, data_port_two
+):
+    sent = tc_frame(b"rx-only-uplink")
+    downlink = tc_frame(b"rx-only-downlink")
+    tx_disabled = False
+
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["DISABLED"], timeout=2
+    )
+    tx_disabled = True
+    try:
+        fprime_test_api.clear_histories()
+        data_port_one.write(sent)
+
+        assert fprime_test_api.await_event(
+            "ReferenceDeployment.uhf.TransmitDropped", start=0, timeout=2
+        )
+        assert data_port_two.read(len(sent)) == b""
+        bytes_sent_updates = [
+            item.get_val()
+            for item in fprime_test_api.get_telemetry_test_history().retrieve()
+            if item.get_template().get_full_name()
+            == "ReferenceDeployment.uhf.BytesSent"
+        ]
+        assert not bytes_sent_updates
+
+        data_port_two.write(downlink)
+        assert data_port_one.read(len(downlink)) == downlink
+
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.TRANSMIT", ["ENABLED"], timeout=2
+        )
+        tx_disabled = False
+
+        data_port_one.write(sent)
+        assert data_port_two.read(len(sent)) == sent
+    finally:
+        if tx_disabled:
+            fprime_test_api.send_and_assert_command(
+                "ReferenceDeployment.uhf.TRANSMIT", ["ENABLED"], timeout=2
+            )
