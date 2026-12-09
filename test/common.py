@@ -1,9 +1,12 @@
 """Frames and checks shared by the hardware-in-the-loop tests."""
 
 import os
+import re
+import struct
 import time
 
 import bench
+import serial
 from fprime_gds.common.communication.ccsds.space_data_link import (
     SpaceDataLinkFramerDeframer,
 )
@@ -99,3 +102,41 @@ def warm_restart(fprime_test_api, stick: bench.Stick) -> bench.Ports:
         for _ in range(int(BOOT_DEADLINE_S / NO_OP_TIMEOUT_S))
     ), f"stick {stick.role} answered no NO_OP after RESTART"
     return ports
+
+
+_OPCODE_COMPLETED_EVENT_ID = 0x01000002
+_TM_FRAME_LEN = 1024
+
+
+def fprime_command_frame(opcode: int, args: bytes = b"") -> bytes:
+    """Wrap an F Prime command in a CCSDS TC space packet and TC frame."""
+    data = struct.pack(">HI", 0, opcode) + args
+    space_packet = struct.pack(">HHH", 0x1000, 0xC000, len(data) - 1) + data
+    return tc_frame(space_packet)
+
+
+def set_peer_spreading_factor(stick: bench.Stick, opcode: int, sf: int) -> None:
+    """Command a stick directly over its USB control port to switch spreading factor."""
+    frame = fprime_command_frame(opcode, struct.pack(">B", sf))
+    completed = re.compile(
+        re.escape(struct.pack(">HI", 2, _OPCODE_COMPLETED_EVENT_ID))
+        + rb".{11}"
+        + re.escape(struct.pack(">I", opcode)),
+        re.DOTALL,
+    )
+    ports = bench.wait_for_ports(stick)
+    with serial.Serial(port=ports.control, timeout=0.5) as ctrl:
+        ctrl.reset_input_buffer()
+        ctrl.write(frame)
+        ctrl.flush()
+        buf = bytearray()
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            chunk = ctrl.read(_TM_FRAME_LEN)
+            if chunk:
+                buf.extend(chunk)
+                if completed.search(buf):
+                    return
+    raise AssertionError(
+        f"stick {stick.role} did not complete SET_SPREADING_FACTOR({sf}) within 5s"
+    )

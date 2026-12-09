@@ -60,6 +60,102 @@ release carries it too). Three commands matter:
 The firmware supports a part of the commands and telemetry of the F Prime
 firmware it replaced: see the notes of the release that introduced it.
 
+### Control-Port Parity (v2.x vs v1.x)
+
+The v2.x Rust firmware exposes the commands, events, and telemetry channels
+below via `crates/grc-fprime/dictionary.json`. Load the `dictionary.json` from
+the same release into the GDS; v1.x dictionaries are not compatible.
+
+#### Commands provided
+
+<!-- markdownlint-disable MD013 -->
+
+| Opcode | Command | Behavior |
+| --- | --- | --- |
+| `0x01000000` | `CdhCore.cmdDisp.CMD_NO_OP` | Emits `NoOpReceived` and completes `OK`. |
+| `0x01001000` | `CdhCore.fatalHandler.RESTART` | Flushes `Rebooting` and warm-restarts the chip; returns no command response. |
+| `0x01002000` | `CdhCore.version.VERSION` | Emits `FirmwareVersion`, `BoardName`, and the `FirmwareVersion` channel. |
+| `0x10004000` | `ReferenceDeployment.uplinkComQueue.FLUSH` | Drops queued uplink frames and emits `QueueFlushed`. Does not abort an in-flight TX. |
+| `0x10017009` | `ReferenceDeployment.uhf.SET_FREQ(freq_hz)` | Sets the center frequency in Hz inside the radio module's band. |
+| `0x1001700A` | `ReferenceDeployment.uhf.SET_SPREADING_FACTOR(sf)` | Sets LoRa spreading factor (`7` or `8`). Boots at `8`; not persisted. |
+| `0x1001700B` | `ReferenceDeployment.uhf.TRANSMIT(state)` | Enables or disables uplink TX (`ENABLED` / `DISABLED`). Boots `ENABLED`. Stops active CW when disabled. |
+| `0x1001700C` | `ReferenceDeployment.uhf.CONTINUOUS_WAVE(state, duration_s)` | Starts an unmodulated carrier bounded by firmware max (`60 s`) or stops it. Refused while TX is disabled or busy. |
+| `0x1001E000` | `ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER(key)` | Opens the 30 s bootloader-entry window for the board matching `key`. |
+| `0x1001E001` | `ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER(key)` | Reboots into ROM BOOTSEL if armed (RP2350); reports `BootloaderUnsupported` on v3. |
+
+#### Events provided
+
+| ID | Event | Severity |
+| --- | --- | --- |
+| `0x01000001` | `CdhCore.cmdDisp.OpCodeDispatched` | `COMMAND` |
+| `0x01000002` | `CdhCore.cmdDisp.OpCodeCompleted` | `COMMAND` |
+| `0x01000003` | `CdhCore.cmdDisp.OpCodeError` | `COMMAND` |
+| `0x01000004` | `CdhCore.cmdDisp.MalformedCommand` | `WARNING_HI` |
+| `0x01000005` | `CdhCore.cmdDisp.InvalidCommand` | `WARNING_HI` |
+| `0x01000007` | `CdhCore.cmdDisp.NoOpReceived` | `ACTIVITY_HI` |
+| `0x01001000` | `CdhCore.fatalHandler.Rebooting` | `ACTIVITY_HI` |
+| `0x01001001` | `CdhCore.fatalHandler.Booted(freq_hz, sf)` | `ACTIVITY_HI` |
+| `0x01002000` | `CdhCore.version.FirmwareVersion(version)` | `ACTIVITY_HI` |
+| `0x01002001` | `CdhCore.version.BoardName(board)` | `ACTIVITY_HI` |
+| `0x01002002` | `CdhCore.version.BootVersion(board, version)` | `ACTIVITY_HI` |
+| `0x10004000` | `ReferenceDeployment.uplinkComQueue.QueueOverflow(overflows)` | `WARNING_HI` |
+| `0x10004001` | `ReferenceDeployment.uplinkComQueue.QueueFlushed(dropped)` | `ACTIVITY_HI` |
+| `0x10017000` | `ReferenceDeployment.uhf.ConfigurationFailed(mode)` | `WARNING_HI` |
+| `0x10017001` | `ReferenceDeployment.uhf.SendFailed(status)` | `WARNING_HI` |
+| `0x10017002` | `ReferenceDeployment.uhf.AllocationFailed(allocation_size)` | `WARNING_HI` |
+| `0x10017005` | `ReferenceDeployment.uhf.TransmitEnabled` | `ACTIVITY_HI` |
+| `0x10017006` | `ReferenceDeployment.uhf.TransmitDisabled` | `ACTIVITY_HI` |
+| `0x10017007` | `ReferenceDeployment.uhf.TransmitDropped(dropped)` | `WARNING_LO` |
+| `0x10017008` | `ReferenceDeployment.uhf.ContinuousWaveChanged(state, duration_s)` | `ACTIVITY_HI` |
+| `0x10017009` | `ReferenceDeployment.uhf.ContinuousWaveRejected(reason)` | `WARNING_LO` |
+| `0x1001A000` | `ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable` | `WARNING_HI` |
+| `0x1001A001` | `ReferenceDeployment.dataFrameAccumulator.FrameDetectionSizeError(size_out)` | `WARNING_HI` |
+| `0x1001E000` | `ReferenceDeployment.bootloaderTrigger.BootloaderArmed(window_s)` | `ACTIVITY_HI` |
+| `0x1001E001` | `ReferenceDeployment.bootloaderTrigger.BootloaderKeyRejected(key, expected)` | `WARNING_LO` |
+| `0x1001E002` | `ReferenceDeployment.bootloaderTrigger.BootloaderNotArmed` | `WARNING_LO` |
+| `0x1001E003` | `ReferenceDeployment.bootloaderTrigger.EnteringBootloader` | `ACTIVITY_HI` |
+| `0x1001E004` | `ReferenceDeployment.bootloaderTrigger.BootloaderUnsupported` | `WARNING_LO` |
+
+#### Telemetry channels provided
+
+| ID | Channel | Notes |
+| --- | --- | --- |
+| `0x01000000` | `CdhCore.cmdDisp.CommandsDispatched` | Emitted on change. |
+| `0x01002000` | `CdhCore.version.FirmwareVersion` | Emitted at boot and on `VERSION`. |
+| `0x10004001` | `ReferenceDeployment.uplinkComQueue.buffQueueDepth` | Queued uplink frames. |
+| `0x10004002` | `ReferenceDeployment.uplinkComQueue.QueueOverflows` | Frames dropped when uplink queue was full. |
+| `0x10017000` | `ReferenceDeployment.uhf.BytesReceived` | Cumulative received payload bytes. |
+| `0x10017001` | `ReferenceDeployment.uhf.BytesSent` | Cumulative transmitted bytes. |
+| `0x10017002` | `ReferenceDeployment.uhf.SendFailures` | Failed radio transmits. |
+| `0x10017003` | `ReferenceDeployment.uhf.LastRssi` | Last packet RSSI (dBm). |
+| `0x10017004` | `ReferenceDeployment.uhf.LastSnr` | Last packet SNR (dB). |
+| `0x10017005` | `ReferenceDeployment.uhf.TransmitState` | `ENABLED` or `DISABLED`. |
+| `0x10017006` | `ReferenceDeployment.uhf.ContinuousWaveActive` | `ON` or `OFF`. |
+
+<!-- markdownlint-enable MD013 -->
+
+#### Intentional gaps from F Prime v1.x
+
+v2.x intentionally omits these F Prime v1.x components and services:
+
+- **Parameter database (`prmDb`) and radio parameters:** No `PRM_SET` or
+  `PRM_SAVE`, and no runtime parameters for bandwidth, coding rate, preamble,
+  sync word, or TX power. Bandwidth (`125 kHz`), coding rate (`4/5`), preamble
+  (`8`), and private sync word stay fixed. Use `SET_SPREADING_FACTOR` for SF7
+  or SF8 at run time (ADR 0007).
+- **Command dispatcher extras:** No `CMD_NO_OP_STRING`, `CMD_TEST_CMD_1`, or
+  `CMD_CLEAR_EVENT_THROTTLE`.
+- **Event filters, periodic telemetry, and text logs:** No `CdhCore.events`
+  filter commands, no `CdhCore.tlmSend` packet groups or `SEND_PKT` (telemetry
+  is sent on change per ADR 0004), and no `CdhCore.textLogger` over USB (logs
+  go to RTT only per ADR 0003).
+- **Health, rate groups, LEDs, and buffer managers:** No `CdhCore.health` ping
+  commands, no `rateGroup1Hz` or `rateGroup100Hz` cycle telemetry, no
+  `activityLeds` commands, no `downlinkComQueue` depth channel, and no buffer
+  manager high-water-mark channels.
+- **File, sequencer, and wall-clock services:** No command sequencer, file
+  transfer, or host-synced wall-clock time; timestamps use uptime since boot.
+
 ## Development
 
 ### Software Setup
