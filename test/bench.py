@@ -27,6 +27,7 @@ import re
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -611,6 +612,77 @@ def probe_args(stick: Stick) -> list[str]:
         raise BenchError(f"stick {stick.role} has no debug probe")
     chip = ["--chip", stick.chip] if stick.chip is not None else []
     return ["--probe", stick.probe, *chip]
+
+
+_ELF_MAGIC = b"\x7fELF"
+_ELFCLASS32 = 1
+_ELFDATA2LSB = 1
+_ELFDATA2MSB = 2
+_SHT_SYMTAB = 2
+_SHN_UNDEF = 0
+_ELF32_EHDR_SIZE = 52
+_ELF32_SHDR_SIZE = 40
+_ELF32_SYM_SIZE = 16
+
+
+def symbol_address(elf_path: Path, name: str) -> int:
+    """Address of the defined symbol `name` in an ELF32 binary's `.symtab`."""
+    try:
+        data = elf_path.read_bytes()
+    except OSError as error:
+        raise BenchError(f"cannot read ELF {elf_path}: {error.strerror}") from error
+    if len(data) < _ELF32_EHDR_SIZE or data[:4] != _ELF_MAGIC or data[4] != _ELFCLASS32:
+        raise BenchError(f"{elf_path} is not a valid ELF32 file")
+    if data[5] == _ELFDATA2LSB:
+        endian = "<"
+    elif data[5] == _ELFDATA2MSB:
+        endian = ">"
+    else:
+        raise BenchError(f"{elf_path} has unknown ELF endianness {data[5]}")
+
+    _, _, _, _, _, _, e_shoff, _, _, _, _, e_shentsize, e_shnum, _ = struct.unpack_from(
+        f"{endian}16sHHIIIIIHHHHHH", data, 0
+    )
+    if e_shoff == 0 or e_shnum == 0 or e_shentsize < _ELF32_SHDR_SIZE:
+        raise BenchError(f"{elf_path} has no section headers")
+    if e_shoff + e_shentsize * e_shnum > len(data):
+        raise BenchError(f"{elf_path} section table extends past end of file")
+
+    sections = [
+        struct.unpack_from(f"{endian}10I", data, e_shoff + i * e_shentsize)
+        for i in range(e_shnum)
+    ]
+    target = name.encode("utf-8")
+    for _, sh_type, _, _, sh_offset, sh_size, sh_link, _, _, sh_entsize in sections:
+        if sh_type != _SHT_SYMTAB:
+            continue
+        entsize = sh_entsize or _ELF32_SYM_SIZE
+        if entsize < _ELF32_SYM_SIZE or sh_link >= len(sections):
+            continue
+        _, _, _, _, str_off, str_size, _, _, _, _ = sections[sh_link]
+        if sh_offset + sh_size > len(data) or str_off + str_size > len(data):
+            raise BenchError(f"{elf_path} symbol or string table is truncated")
+        strtab = data[str_off : str_off + str_size]
+        for off in range(sh_offset, sh_offset + sh_size - _ELF32_SYM_SIZE + 1, entsize):
+            st_name, st_value, _, _, _, st_shndx = struct.unpack_from(
+                f"{endian}IIIBBH", data, off
+            )
+            if st_shndx == _SHN_UNDEF or st_name >= len(strtab):
+                continue
+            end = strtab.find(b"\x00", st_name)
+            sym_name = strtab[st_name:] if end == -1 else strtab[st_name:end]
+            if sym_name == target:
+                return st_value
+    raise BenchError(f"symbol {name!r} not found in {elf_path}")
+
+
+def inject_tx_timeout(stick: Stick) -> None:
+    """Arm the one-shot TX timeout injector on `stick` over SWD (#29, #102)."""
+    addr = symbol_address(_existing(elf(stick)), "GRC_INJECT_TX_TIMEOUT")
+    _run(
+        ["probe-rs", "write", *probe_args(stick), "b32", f"{addr:#x}", "1"],
+        timeout_s=PROBE_CHECK_S,
+    )
 
 
 def reset(stick: Stick) -> None:

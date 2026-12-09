@@ -3,10 +3,11 @@
 //! real events and carries out the action it returns.
 
 use crate::bus::{Bus, Packet, RadioCommand, now_ms};
+use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_futures::select::{Either4, select4};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use grc_fprime::{Event, LoRaMode, Telemetry};
-use grc_radio::Radio;
+use grc_fprime::{Event, LoRaMode, SendFailureCause, Telemetry};
+use grc_radio::{ErrorKind, Radio, RadioErrorKind};
 use grc_stick::config::{
     BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS,
     RADIO_INIT_RETRY_MS,
@@ -20,6 +21,22 @@ use grc_stick::throttle::Throttle;
 /// Longest a send may take: more than the air time of the largest frame at
 /// SF9, so only a chip that never signals TX done trips it.
 const TX_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// One-shot TX timeout injector for HIL tests (#29, #102). Set to 1
+/// over SWD (`probe-rs write b32 <addr> 1`); never exposed on USB.
+#[used]
+#[unsafe(no_mangle)]
+static GRC_INJECT_TX_TIMEOUT: AtomicU32 = AtomicU32::new(0);
+
+const fn failure_cause(kind: RadioErrorKind) -> SendFailureCause {
+    match kind {
+        RadioErrorKind::Spi => SendFailureCause::SpiError,
+        RadioErrorKind::Pin => SendFailureCause::PinError,
+        RadioErrorKind::Busy => SendFailureCause::RadioBusy,
+        RadioErrorKind::Chip => SendFailureCause::ChipError,
+        RadioErrorKind::Unsupported => SendFailureCause::Unsupported,
+    }
+}
 
 /// Logs a failed driver call and says whether it worked, so no error is
 /// dropped without a trace. The task's reaction (a retry, a state change)
@@ -178,20 +195,32 @@ async fn uplink<R: Radio>(
             let len = bus
                 .pool
                 .lock(|pool| build_packet(pool.borrow().get(handle), &mut packet));
-            let sent = match len.and_then(|len| packet.get(..len)) {
-                Some(_) if !on_carrier => None,
-                Some(bytes) => match with_timeout(TX_TIMEOUT, radio.send(bytes)).await {
-                    Ok(result) => worked("send", result).then_some(bytes.len()),
-                    Err(_timed_out) => {
-                        defmt::warn!("radio send: timed out");
-                        None
+            let sent: Result<usize, SendFailureCause> = match len.and_then(|len| packet.get(..len))
+            {
+                Some(_) if !on_carrier => Err(SendFailureCause::CarrierUnsettled),
+                Some(bytes) => {
+                    if GRC_INJECT_TX_TIMEOUT.swap(0, Ordering::AcqRel) != 0 {
+                        defmt::warn!("radio send: timed out (injected)");
+                        Err(SendFailureCause::TxTimeout)
+                    } else {
+                        match with_timeout(TX_TIMEOUT, radio.send(bytes)).await {
+                            Ok(Ok(())) => Ok(bytes.len()),
+                            Ok(Err(error)) => {
+                                defmt::warn!("radio send: {}", defmt::Debug2Format(&error));
+                                Err(failure_cause(error.kind()))
+                            }
+                            Err(_timed_out) => {
+                                defmt::warn!("radio send: timed out");
+                                Err(SendFailureCause::TxTimeout)
+                            }
+                        }
                     }
-                },
-                None => None,
+                }
+                None => Err(SendFailureCause::InvalidPayload),
             };
             bus.pool.lock(|pool| pool.borrow_mut().release(handle));
             match sent {
-                Some(len) => {
+                Ok(len) => {
                     machine.step(Input::TxDone, now_ms());
                     stats.bytes_sent = stats.bytes_sent.saturating_add(len as u64);
                     bus.report(Report::Telemetry(Telemetry::BytesSent(stats.bytes_sent)));
@@ -199,14 +228,14 @@ async fn uplink<R: Radio>(
                     stats.send_failed.clear();
                     stats.config_failed.clear();
                 }
-                None => {
+                Err(cause) => {
                     machine.step(Input::TxError, now_ms());
                     stats.send_failures = stats.send_failures.saturating_add(1);
                     bus.report(Report::Telemetry(Telemetry::SendFailures(
                         stats.send_failures,
                     )));
                     if stats.send_failed.allow() {
-                        bus.report(Report::Event(Event::SendFailed { status: -1 }));
+                        bus.report(Report::Event(Event::SendFailed { status: cause }));
                     }
                 }
             }
@@ -420,5 +449,59 @@ async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats
         }
         Action::Reset => panic!("radio did not restart RX"),
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::pin::pin;
+    use embassy_futures::poll_once;
+    use embassy_time::MockDriver;
+    use grc_radio::fake::FakeRadio;
+    use grc_stick::config::{BOOT_FREQUENCY_HZ, RX_REARM_DELAY_MS};
+
+    #[test]
+    fn injected_tx_timeout_fires_once_and_recovers_on_next_frame() {
+        let bus = Bus::new();
+        let radio = FakeRadio::new();
+        let mut task = pin!(run(radio, &bus, BOOT_FREQUENCY_HZ));
+        assert!(poll_once(task.as_mut()).is_pending());
+
+        GRC_INJECT_TX_TIMEOUT.store(1, Ordering::Release);
+        let first = bus.pool.lock(|p| p.borrow_mut().store(&[1, 2, 3])).unwrap();
+        bus.uplink.try_send(first).unwrap();
+        assert!(poll_once(task.as_mut()).is_pending());
+        assert_eq!(GRC_INJECT_TX_TIMEOUT.load(Ordering::Acquire), 0);
+
+        let mut saw_timeout = false;
+        let mut saw_failure_count = false;
+        while let Ok(report) = bus.reports.try_receive() {
+            match report {
+                Report::Event(Event::SendFailed {
+                    status: SendFailureCause::TxTimeout,
+                }) => saw_timeout = true,
+                Report::Telemetry(Telemetry::SendFailures(1)) => saw_failure_count = true,
+                _ => {}
+            }
+        }
+        assert!(saw_timeout);
+        assert!(saw_failure_count);
+
+        MockDriver::get().advance(Duration::from_millis(RX_REARM_DELAY_MS));
+        assert!(poll_once(task.as_mut()).is_pending());
+
+        let second = bus.pool.lock(|p| p.borrow_mut().store(&[4, 5, 6])).unwrap();
+        bus.uplink.try_send(second).unwrap();
+        assert!(poll_once(task.as_mut()).is_pending());
+
+        let mut saw_bytes_sent = false;
+        while let Ok(report) = bus.reports.try_receive() {
+            if let Report::Telemetry(Telemetry::BytesSent(n)) = report {
+                saw_bytes_sent = n > 0;
+            }
+            assert!(!matches!(report, Report::Event(Event::SendFailed { .. })));
+        }
+        assert!(saw_bytes_sent);
     }
 }

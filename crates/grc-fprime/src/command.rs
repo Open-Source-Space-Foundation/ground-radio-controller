@@ -54,6 +54,8 @@ pub enum Command {
         /// The key, the last 4 bytes of the chip id.
         key: u32,
     },
+    /// `FLUSH`: drop every frame waiting in the uplink queue.
+    FlushUplink,
 }
 
 impl Command {
@@ -66,6 +68,7 @@ impl Command {
             Self::SetSpreadingFactor { .. } => opcode::SET_SPREADING_FACTOR,
             Self::ArmBootloader { .. } => opcode::ARM_BOOTLOADER,
             Self::TriggerBootloader { .. } => opcode::TRIGGER_BOOTLOADER,
+            Self::FlushUplink => opcode::FLUSH,
         }
     }
 }
@@ -104,6 +107,7 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
         opcode::SET_SPREADING_FACTOR => reader.u8().map(|sf| Command::SetSpreadingFactor { sf }),
         opcode::ARM_BOOTLOADER => reader.u32().map(|key| Command::ArmBootloader { key }),
         opcode::TRIGGER_BOOTLOADER => reader.u32().map(|key| Command::TriggerBootloader { key }),
+        opcode::FLUSH => Some(Command::FlushUplink),
         _ => return Err(Rejection::InvalidOpcode(op)),
     };
     match command {
@@ -136,6 +140,19 @@ mod tests {
         assert_eq!(
             Command::TriggerBootloader { key: 1 }.opcode(),
             opcode::TRIGGER_BOOTLOADER
+        );
+        assert_eq!(Command::FlushUplink.opcode(), opcode::FLUSH);
+    }
+
+    #[test]
+    fn flush_decodes_with_no_arguments() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::FLUSH, &[])),
+            Ok(Command::FlushUplink)
+        );
+        assert_eq!(
+            decode_command(&packet_data(opcode::FLUSH, &[0])),
+            Err(Rejection::BadArguments(opcode::FLUSH))
         );
     }
 

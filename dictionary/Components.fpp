@@ -69,14 +69,42 @@ active component CommandDispatcher {
 }
 
 passive component QueueDepth {
+  command recv port cmdIn
+  command reg port cmdRegOut
+  command resp port cmdResponseOut
   event port logOut
   text event port logTextOut
   telemetry port tlmOut
   time get port timeCaller
 
+  @ Drop every frame waiting in the uplink queue
+  sync command FLUSH opcode 0x0
+
+  @ Uplink queue full, frame dropped
+  event QueueOverflow(overflows: U32) \
+    severity warning high id 0x0 format "Uplink queue full, dropped frame (total: {})" throttle 2
+
+  @ Uplink queue flushed by command
+  event QueueFlushed(dropped: U32) \
+    severity activity high id 0x1 format "Flushed {} queued uplink frames"
+
   @ Depth of queues of Fw::Buffer type
   telemetry buffQueueDepth: Svc.BuffQueueDepth id 0x1
+
+  @ Frames dropped because the uplink queue was full
+  telemetry QueueOverflows: U32 id 0x2 update on change
 }
+
+enum SendFailureCause : U8 {
+  TX_TIMEOUT = 0
+  SPI_ERROR = 1
+  PIN_ERROR = 2
+  RADIO_BUSY = 3
+  CHIP_ERROR = 4
+  CARRIER_UNSETTLED = 5
+  UNSUPPORTED = 6
+  INVALID_PAYLOAD = 7
+} default CHIP_ERROR
 
 passive component Radio {
   command recv port cmdIn
@@ -97,8 +125,8 @@ passive component Radio {
   event ConfigurationFailed(mode: Zephyr.LoRaMode) \
     severity warning high id 0x0 format "Failed to configure LoRa into mode: {}" throttle 2
 
-  @ Event to indicate configuration failure
-  event SendFailed(status: I32) \
+  @ Event to indicate a failed radio send
+  event SendFailed(status: SendFailureCause) \
     severity warning high id 0x1 format "Failed to send LoRa message: {}" throttle 2
 
   @ Event to indicate allocation failure

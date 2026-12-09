@@ -26,6 +26,28 @@ pub enum LoRaMode {
     Receive = 1,
 }
 
+/// Why a radio send failed (`SendFailureCause`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum SendFailureCause {
+    /// The radio did not report TX done within the deadline.
+    TxTimeout = 0,
+    /// The SPI transfer failed.
+    SpiError = 1,
+    /// A control or interrupt pin failed.
+    PinError = 2,
+    /// The radio stayed busy past its deadline.
+    RadioBusy = 3,
+    /// The chip rejected a command or did not report TX done.
+    ChipError = 4,
+    /// A previous retune or spreading factor change could not be settled.
+    CarrierUnsettled = 5,
+    /// The driver does not support the requested configuration.
+    Unsupported = 6,
+    /// The frame could not be built into a LoRa payload.
+    InvalidPayload = 7,
+}
+
 /// The events the stick raises.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Event {
@@ -67,8 +89,18 @@ pub enum Event {
     },
     /// A send failed.
     SendFailed {
-        /// The error code.
-        status: i32,
+        /// Why the send failed.
+        status: SendFailureCause,
+    },
+    /// The uplink queue was full and a frame was dropped.
+    QueueOverflow {
+        /// Total uplink frames dropped because the queue was full.
+        overflows: u32,
+    },
+    /// Queued uplink frames were dropped by `FLUSH`.
+    QueueFlushed {
+        /// Number of queued frames dropped.
+        dropped: u32,
     },
     /// The downlink had no buffer for a received packet.
     AllocationFailed {
@@ -115,6 +147,8 @@ impl Event {
             Self::NoOpReceived => event::NO_OP_RECEIVED,
             Self::ConfigurationFailed { .. } => event::CONFIGURATION_FAILED,
             Self::SendFailed { .. } => event::SEND_FAILED,
+            Self::QueueOverflow { .. } => event::QUEUE_OVERFLOW,
+            Self::QueueFlushed { .. } => event::QUEUE_FLUSHED,
             Self::AllocationFailed { .. } => event::ALLOCATION_FAILED,
             Self::NoBufferAvailable => event::NO_BUFFER_AVAILABLE,
             Self::FrameDetectionSizeError { .. } => event::FRAME_DETECTION_SIZE_ERROR,
@@ -134,6 +168,8 @@ pub enum Telemetry {
     CommandsDispatched(u32),
     /// Frames waiting in the uplink queue.
     UplinkQueueDepth(u32),
+    /// Frames dropped because the uplink queue was full.
+    QueueOverflows(u32),
     /// Bytes received over the radio.
     BytesReceived(u64),
     /// Bytes sent over the radio.
@@ -172,7 +208,9 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
         }
         Event::MalformedCommand { status } => w.u8(status as u8),
         Event::ConfigurationFailed { mode } => w.u8(mode as u8),
-        Event::SendFailed { status } => w.i32(status),
+        Event::SendFailed { status } => w.u8(status as u8),
+        Event::QueueOverflow { overflows } => w.u32(overflows),
+        Event::QueueFlushed { dropped } => w.u32(dropped),
         Event::AllocationFailed { size } | Event::FrameDetectionSizeError { size } => w.u64(size),
         Event::BootloaderArmed { window_s } => w.u32(window_s),
         Event::BootloaderKeyRejected { key, expected } => {
@@ -195,6 +233,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
     let info = match *value {
         Telemetry::CommandsDispatched(_) => channel::COMMANDS_DISPATCHED,
         Telemetry::UplinkQueueDepth(_) => channel::BUFF_QUEUE_DEPTH,
+        Telemetry::QueueOverflows(_) => channel::QUEUE_OVERFLOWS,
         Telemetry::BytesReceived(_) => channel::BYTES_RECEIVED,
         Telemetry::BytesSent(_) => channel::BYTES_SENT,
         Telemetry::SendFailures(_) => channel::SEND_FAILURES,
@@ -205,6 +244,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
     match *value {
         Telemetry::CommandsDispatched(v)
         | Telemetry::UplinkQueueDepth(v)
+        | Telemetry::QueueOverflows(v)
         | Telemetry::SendFailures(v) => {
             w.u32(v);
         }
@@ -274,8 +314,6 @@ mod tests {
 
     #[test]
     fn signed_values_are_written_big_endian() {
-        let bytes = encoded(&Event::SendFailed { status: -2 });
-        assert_eq!(&bytes[17..], &(-2_i32).to_be_bytes());
         let mut out = [0_u8; 32];
         let len = encode_telemetry(&Telemetry::LastSnr(-5), Time::default(), &mut out).unwrap();
         assert_eq!(out[len - 1], (-5_i8).to_be_bytes()[0]);
@@ -284,6 +322,41 @@ mod tests {
             port: -1,
         });
         assert_eq!(&bytes[21..], &(-1_i32).to_be_bytes());
+    }
+
+    #[test]
+    fn send_failed_encodes_cause_as_one_byte() {
+        for (cause, wire) in [
+            (SendFailureCause::TxTimeout, 0_u8),
+            (SendFailureCause::SpiError, 1),
+            (SendFailureCause::PinError, 2),
+            (SendFailureCause::RadioBusy, 3),
+            (SendFailureCause::ChipError, 4),
+            (SendFailureCause::CarrierUnsettled, 5),
+            (SendFailureCause::Unsupported, 6),
+            (SendFailureCause::InvalidPayload, 7),
+        ] {
+            let bytes = encoded(&Event::SendFailed { status: cause });
+            assert_eq!(&bytes[2..6], &event::SEND_FAILED.id.to_be_bytes());
+            assert_eq!(&bytes[17..], &[wire]);
+        }
+    }
+
+    #[test]
+    fn uplink_queue_events_and_telemetry_encode_with_dictionary_ids() {
+        let overflow = encoded(&Event::QueueOverflow { overflows: 3 });
+        assert_eq!(&overflow[2..6], &0x1000_4000_u32.to_be_bytes());
+        assert_eq!(&overflow[17..], &3_u32.to_be_bytes());
+
+        let flushed = encoded(&Event::QueueFlushed { dropped: 12 });
+        assert_eq!(&flushed[2..6], &0x1000_4001_u32.to_be_bytes());
+        assert_eq!(&flushed[17..], &12_u32.to_be_bytes());
+
+        let mut out = [0_u8; 32];
+        let len =
+            encode_telemetry(&Telemetry::QueueOverflows(9), Time::default(), &mut out).unwrap();
+        assert_eq!(&out[2..6], &0x1000_4002_u32.to_be_bytes());
+        assert_eq!(&out[len - 4..len], &9_u32.to_be_bytes());
     }
 
     #[test]
@@ -316,6 +389,26 @@ mod tests {
             channel::BUFF_QUEUE_DEPTH.name,
             "ReferenceDeployment.uplinkComQueue.buffQueueDepth"
         );
+        assert_eq!(
+            opcode_of("ReferenceDeployment.uplinkComQueue.FLUSH"),
+            crate::opcode::FLUSH
+        );
+        assert_eq!(crate::opcode::FLUSH, 0x1000_4000);
+        assert_eq!(
+            event::QUEUE_OVERFLOW.name,
+            "ReferenceDeployment.uplinkComQueue.QueueOverflow"
+        );
+        assert_eq!(event::QUEUE_OVERFLOW.severity, Severity::WarningHi);
+        assert_eq!(
+            event::QUEUE_FLUSHED.name,
+            "ReferenceDeployment.uplinkComQueue.QueueFlushed"
+        );
+        assert_eq!(event::QUEUE_FLUSHED.severity, Severity::ActivityHi);
+        assert_eq!(
+            channel::QUEUE_OVERFLOWS.name,
+            "ReferenceDeployment.uplinkComQueue.QueueOverflows"
+        );
+        assert_eq!(channel::QUEUE_OVERFLOWS.id, 0x1000_4002);
     }
 
     fn opcode_of(name: &str) -> u32 {
