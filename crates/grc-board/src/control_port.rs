@@ -232,7 +232,13 @@ pub async fn transmit<D: Driver<'static>>(
                 let flush = async {
                     if let Some(frame) = downlink.take_frame(now()) {
                         // The host is gone or not reading: the frame is dropped, never half-sent twice.
-                        let _dropped = write_frame(&mut port, frame).await;
+                        if write_frame(&mut port, frame).await {
+                            // `write_packet` returns as soon as the last 64-byte chunk is queued;
+                            // a ZLP waits until the host ACKs that chunk, and a brief settle lets
+                            // the host driver deliver the frame before the chip resets USB.
+                            let _zlp = port.write_packet(&[]).await;
+                            Timer::after_millis(100).await;
+                        }
                     }
                 };
                 // An unread port must not block the reset the operator asked for.
