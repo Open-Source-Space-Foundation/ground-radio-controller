@@ -87,6 +87,47 @@ def test_reads_grc_version_section_from_elf32(tmp_path: Path):
     assert bench.firmware_version(elf) == expected
 
 
+def test_reads_grc_version_symbol_merged_into_rodata(tmp_path: Path):
+    expected = "5892547fecb31611bfb9adf866adf7ed766249e2"
+    rodata_addr = 0x0801_0000
+    prefix = b"\xde\xad\xbe\xef"
+    rodata = prefix + expected.encode("utf-8") + b"\x00\xff"
+    strtab = b"\x00GRC_FIRMWARE_VERSION\x00"
+    symtab = struct.pack("<IIIBBH", 0, 0, 0, 0, 0, 0) + struct.pack(
+        "<IIIBBH", 1, rodata_addr + len(prefix), len(expected), 0x11, 0, 1
+    )
+    shstrtab = b"\x00.rodata\x00.strtab\x00.symtab\x00.shstrtab\x00"
+
+    body = bytearray(52)
+    off_rodata = len(body)
+    body.extend(rodata)
+    off_strtab = len(body)
+    body.extend(strtab)
+    off_symtab = len(body)
+    body.extend(symtab)
+    off_shstrtab = len(body)
+    body.extend(shstrtab)
+    shoff = len(body)
+
+    shdrs = [
+        b"\x00" * 40,
+        struct.pack("<10I", 1, 1, 2, rodata_addr, off_rodata, len(rodata), 0, 0, 4, 0),
+        struct.pack("<10I", 9, 3, 0, 0, off_strtab, len(strtab), 0, 0, 1, 0),
+        struct.pack("<10I", 17, 2, 0, 0, off_symtab, len(symtab), 2, 1, 4, 16),
+        struct.pack("<10I", 25, 3, 0, 0, off_shstrtab, len(shstrtab), 0, 0, 1, 0),
+    ]
+    for shdr in shdrs:
+        body.extend(shdr)
+    e_ident = bytes([0x7F, ord("E"), ord("L"), ord("F"), 1, 1, 1]) + b"\x00" * 9
+    body[:52] = e_ident + struct.pack(
+        "<HHIIIIIHHHHHH", 2, 40, 1, 0, 0, shoff, 0, 52, 0, 0, 40, len(shdrs), 4
+    )
+
+    elf = tmp_path / "firmware.elf"
+    elf.write_bytes(bytes(body))
+    assert bench.firmware_version(elf) == expected
+
+
 def test_fails_when_grc_version_section_is_missing(tmp_path: Path):
     elf = tmp_path / "firmware.elf"
     elf.write_bytes(_minimal_elf32([(b".text", b"\x00\xbf")]))

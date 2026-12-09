@@ -218,7 +218,7 @@ def dictionary(stick: Stick) -> Path:
 
 
 def firmware_version(elf_path: Path) -> str:
-    """The commit hash embedded in an ELF32 firmware image's .rodata.grc_version."""
+    """The commit hash embedded in an ELF32 firmware image's version symbol or section."""
     data = _existing(elf_path).read_bytes()
     if len(data) < 52 or data[:4] != b"\x7fELF" or data[4] != 1:
         raise BenchError(f"{elf_path} is not a 32-bit ELF file")
@@ -230,19 +230,16 @@ def firmware_version(elf_path: Path) -> str:
     if shentsize < 40 or shstrndx >= shnum or shoff + shnum * shentsize > len(data):
         raise BenchError(f"{elf_path} has an invalid ELF section header table")
 
-    def section(index: int) -> tuple[int, int, int]:
-        sh_name, _, _, _, sh_offset, sh_size = struct.unpack_from(
-            f"{endian}IIIIII", data, shoff + index * shentsize
-        )
-        return sh_name, sh_offset, sh_size
-
-    _, str_off, str_size = section(shstrndx)
+    sections = [
+        struct.unpack_from(f"{endian}10I", data, shoff + index * shentsize)
+        for index in range(shnum)
+    ]
+    _, _, _, _, str_off, str_size, _, _, _, _ = sections[shstrndx]
     if str_off + str_size > len(data):
         raise BenchError(f"{elf_path} has an out-of-bounds .shstrtab section")
     shstrtab = data[str_off : str_off + str_size]
 
-    for index in range(shnum):
-        sh_name, sh_offset, sh_size = section(index)
+    for sh_name, _, _, _, sh_offset, sh_size, _, _, _, _ in sections:
         if sh_name >= len(shstrtab):
             continue
         name = shstrtab[sh_name:].split(b"\x00", 1)[0]
@@ -253,7 +250,44 @@ def firmware_version(elf_path: Path) -> str:
                 )
             return data[sh_offset : sh_offset + sh_size].rstrip(b"\x00").decode("utf-8")
 
-    raise BenchError(f"{elf_path} has no .rodata.grc_version section")
+    # cortex-m-rt's link.x merges .rodata.* into .rodata, so locate the
+    # unmangled GRC_FIRMWARE_VERSION symbol in .symtab and read its slice.
+    for _, sh_type, _, _, sh_offset, sh_size, sh_link, _, _, sh_entsize in sections:
+        if sh_type != 2:  # SHT_SYMTAB
+            continue
+        entsize = sh_entsize or 16
+        if entsize < 16 or sh_link >= len(sections):
+            continue
+        _, _, _, _, sym_str_off, sym_str_size, _, _, _, _ = sections[sh_link]
+        if sh_offset + sh_size > len(data) or sym_str_off + sym_str_size > len(data):
+            continue
+        strtab = data[sym_str_off : sym_str_off + sym_str_size]
+        for off in range(sh_offset, sh_offset + sh_size - 16 + 1, entsize):
+            st_name, st_value, st_size, _, _, st_shndx = struct.unpack_from(
+                f"{endian}IIIBBH", data, off
+            )
+            if st_shndx == 0 or st_shndx >= len(sections) or st_size == 0:
+                continue
+            if st_name >= len(strtab):
+                continue
+            sym_name = strtab[st_name:].split(b"\x00", 1)[0]
+            if sym_name == b"GRC_FIRMWARE_VERSION":
+                _, _, _, sec_addr, sec_off, sec_size, _, _, _, _ = sections[st_shndx]
+                rel = st_value - sec_addr
+                if (
+                    rel < 0
+                    or rel + st_size > sec_size
+                    or sec_off + rel + st_size > len(data)
+                ):
+                    raise BenchError(
+                        f"{elf_path} has an out-of-bounds GRC_FIRMWARE_VERSION symbol"
+                    )
+                start = sec_off + rel
+                return data[start : start + st_size].rstrip(b"\x00").decode("utf-8")
+
+    raise BenchError(
+        f"{elf_path} has no .rodata.grc_version section or GRC_FIRMWARE_VERSION symbol"
+    )
 
 
 def _existing(path: Path) -> Path:
