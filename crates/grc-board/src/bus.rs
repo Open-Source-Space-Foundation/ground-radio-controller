@@ -75,6 +75,8 @@ pub struct Bus {
     pub radio_reply: Signal<Raw, (u32, bool)>,
     /// Raised to reboot into the bootloader once the last TM frame is out.
     pub bootsel: Signal<Raw, ()>,
+    /// Raised by the control port once the host writes bytes on USB.
+    pub host_connected: Signal<Raw, ()>,
 }
 
 impl Bus {
@@ -90,6 +92,7 @@ impl Bus {
             radio_command: Channel::new(),
             radio_reply: Signal::new(),
             bootsel: Signal::new(),
+            host_connected: Signal::new(),
         }
     }
 
