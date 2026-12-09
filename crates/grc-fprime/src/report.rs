@@ -363,18 +363,19 @@ mod tests {
 
     #[test]
     fn string_encoding_truncates_to_the_dictionary_size_on_a_char_boundary() {
-        let long = "a".repeat(80);
-        let long: &'static str = Box::leak(long.into_boxed_str());
-        let bytes = encoded(&Event::BoardName { board: long });
+        const LONG: &str =
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        assert_eq!(LONG.len(), 80);
+        let bytes = encoded(&Event::BoardName { board: LONG });
         assert_eq!(&bytes[17..19], &64_u16.to_be_bytes());
         assert_eq!(bytes[19..].len(), 64);
 
         // 63 ASCII bytes plus a 2-byte UTF-8 character: truncating at 64 would
         // split the character, so it drops to 63 bytes.
-        let mut boundary = "a".repeat(63);
-        boundary.push('\u{00e9}');
-        let boundary: &'static str = Box::leak(boundary.into_boxed_str());
-        let bytes = encoded(&Event::BoardName { board: boundary });
+        const BOUNDARY: &str =
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u{00e9}";
+        assert_eq!(BOUNDARY.len(), 65);
+        let bytes = encoded(&Event::BoardName { board: BOUNDARY });
         assert_eq!(&bytes[17..19], &63_u16.to_be_bytes());
         assert_eq!(bytes[19..].len(), 63);
     }
