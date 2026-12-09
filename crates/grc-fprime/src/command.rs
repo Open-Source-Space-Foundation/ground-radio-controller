@@ -38,6 +38,15 @@ pub enum TransmitState {
     Enabled = 1,
 }
 
+/// Continuous wave transmission state (`ContinuousWaveState`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContinuousWaveState {
+    /// Carrier off.
+    Off = 0,
+    /// Unmodulated carrier on.
+    On = 1,
+}
+
 /// A command the stick runs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Command {
@@ -60,6 +69,13 @@ pub enum Command {
     Transmit {
         /// The desired transmit state.
         state: TransmitState,
+    },
+    /// `CONTINUOUS_WAVE`: start or stop an unmodulated carrier.
+    ContinuousWave {
+        /// Target carrier state.
+        state: ContinuousWaveState,
+        /// Maximum duration in seconds when turning on.
+        duration_s: u32,
     },
     /// `ARM_BOOTLOADER`: start the arm window.
     ArmBootloader {
@@ -85,6 +101,7 @@ impl Command {
             Self::SetFreq { .. } => opcode::SET_FREQ,
             Self::SetSpreadingFactor { .. } => opcode::SET_SPREADING_FACTOR,
             Self::Transmit { .. } => opcode::TRANSMIT,
+            Self::ContinuousWave { .. } => opcode::CONTINUOUS_WAVE,
             Self::ArmBootloader { .. } => opcode::ARM_BOOTLOADER,
             Self::TriggerBootloader { .. } => opcode::TRIGGER_BOOTLOADER,
             Self::FlushUplink => opcode::FLUSH,
@@ -134,6 +151,19 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
             }),
             _ => None,
         }),
+        opcode::CONTINUOUS_WAVE => {
+            let state = match reader.u8() {
+                Some(0) => Some(ContinuousWaveState::Off),
+                Some(1) => Some(ContinuousWaveState::On),
+                _ => None,
+            };
+            match (state, reader.u32()) {
+                (Some(state), Some(duration_s)) => {
+                    Some(Command::ContinuousWave { state, duration_s })
+                }
+                _ => None,
+            }
+        }
         opcode::ARM_BOOTLOADER => reader.u32().map(|key| Command::ArmBootloader { key }),
         opcode::TRIGGER_BOOTLOADER => reader.u32().map(|key| Command::TriggerBootloader { key }),
         opcode::FLUSH => Some(Command::FlushUplink),
@@ -165,10 +195,18 @@ mod tests {
         );
         assert_eq!(
             Command::Transmit {
-                state: TransmitState::Enabled
+                state: TransmitState::Enabled,
             }
             .opcode(),
             opcode::TRANSMIT
+        );
+        assert_eq!(
+            Command::ContinuousWave {
+                state: ContinuousWaveState::On,
+                duration_s: 5,
+            }
+            .opcode(),
+            opcode::CONTINUOUS_WAVE
         );
         assert_eq!(
             Command::ArmBootloader { key: 1 }.opcode(),
@@ -257,6 +295,28 @@ mod tests {
     }
 
     #[test]
+    fn continuous_wave_decodes_state_and_duration() {
+        let mut on = vec![1];
+        on.extend_from_slice(&15_u32.to_be_bytes());
+        assert_eq!(
+            decode_command(&packet_data(opcode::CONTINUOUS_WAVE, &on)),
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::On,
+                duration_s: 15,
+            })
+        );
+        let mut off = vec![0];
+        off.extend_from_slice(&0_u32.to_be_bytes());
+        assert_eq!(
+            decode_command(&packet_data(opcode::CONTINUOUS_WAVE, &off)),
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::Off,
+                duration_s: 0,
+            })
+        );
+    }
+
+    #[test]
     fn transmit_with_invalid_or_missing_argument_is_a_bad_argument() {
         for args in [&[][..], &[2], &[u8::MAX], &[1, 0]] {
             assert_eq!(
@@ -264,6 +324,20 @@ mod tests {
                 Err(Rejection::BadArguments(opcode::TRANSMIT))
             );
         }
+    }
+
+    #[test]
+    fn continuous_wave_rejects_unknown_state_or_short_args() {
+        let mut invalid = vec![2];
+        invalid.extend_from_slice(&5_u32.to_be_bytes());
+        assert_eq!(
+            decode_command(&packet_data(opcode::CONTINUOUS_WAVE, &invalid)),
+            Err(Rejection::BadArguments(opcode::CONTINUOUS_WAVE))
+        );
+        assert_eq!(
+            decode_command(&packet_data(opcode::CONTINUOUS_WAVE, &[1, 0, 0])),
+            Err(Rejection::BadArguments(opcode::CONTINUOUS_WAVE))
+        );
     }
 
     #[test]

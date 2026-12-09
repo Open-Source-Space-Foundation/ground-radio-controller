@@ -37,6 +37,8 @@ const LOW_BAND_LIMIT_HZ: u32 = 525_000_000;
 mod reg {
     pub(super) const FIFO: u8 = 0x00;
     pub(super) const OP_MODE: u8 = 0x01;
+    pub(super) const FDEV_MSB: u8 = 0x04;
+    pub(super) const FDEV_LSB: u8 = 0x05;
     pub(super) const FRF_MSB: u8 = 0x06;
     pub(super) const PA_CONFIG: u8 = 0x09;
     pub(super) const OCP: u8 = 0x0B;
@@ -58,6 +60,8 @@ mod reg {
     pub(super) const MODEM_CONFIG3: u8 = 0x26;
     pub(super) const IF_FREQ1: u8 = 0x2F;
     pub(super) const DETECT_OPTIMIZE: u8 = 0x31;
+    /// Same address as `DETECT_OPTIMIZE`; selects packet vs continuous mode in FSK.
+    pub(super) const PACKET_CONFIG2: u8 = 0x31;
     pub(super) const DETECTION_THRESHOLD: u8 = 0x37;
     pub(super) const SYNC_WORD: u8 = 0x39;
     pub(super) const DIO_MAPPING1: u8 = 0x40;
@@ -124,14 +128,19 @@ const fn sync_word(phy: LoraPhy) -> u8 {
     if phy.public_network { 0x34 } else { 0x12 }
 }
 
-/// `RegOpMode` for `mode` on the carrier `hz`.
-const fn op_mode_for(hz: u32, mode: u8) -> u8 {
+/// `RegOpMode` for FSK `mode` on the carrier `hz` (LoRa bit clear).
+const fn fsk_op_mode_for(hz: u32, mode: u8) -> u8 {
     let band = if hz <= LOW_BAND_LIMIT_HZ {
         OP_LOW_BAND
     } else {
         0
     };
-    OP_LORA | band | mode
+    band | mode
+}
+
+/// `RegOpMode` for LoRa `mode` on the carrier `hz`.
+const fn op_mode_for(hz: u32, mode: u8) -> u8 {
+    OP_LORA | fsk_op_mode_for(hz, mode)
 }
 
 /// The offset of the RSSI registers: the two ports differ.
@@ -273,8 +282,7 @@ where
     /// Resets the chip and configures it for the PHY, left in standby.
     async fn reset_and_configure(&mut self) -> Result<(), Error> {
         let phy = self.config.phy;
-        let bandwidth = bandwidth_code(phy.bandwidth).ok_or(Error::Unsupported)?;
-        if phy.spreading_factor < 7 || phy.spreading_factor > 12 {
+        if bandwidth_code(phy.bandwidth).is_none() || !(7..=12).contains(&phy.spreading_factor) {
             return Err(Error::Unsupported);
         }
         self.reset.set_low().map_err(|_| Error::Pin)?;
@@ -284,9 +292,21 @@ where
         if self.read_byte(reg::VERSION).await? != VERSION {
             return Err(Error::NoChip);
         }
+        self.configure_lora().await
+    }
+
+    /// Enters LoRa mode from sleep and writes the carrier, power, PHY and
+    /// errata registers, leaving the chip in LoRa standby.
+    async fn configure_lora(&mut self) -> Result<(), Error> {
+        let phy = self.config.phy;
+        let bandwidth = bandwidth_code(phy.bandwidth).ok_or(Error::Unsupported)?;
+        if phy.spreading_factor < 7 || phy.spreading_factor > 12 {
+            return Err(Error::Unsupported);
+        }
         // LoRa mode can only be selected from sleep, and the chip comes out
-        // of reset in FSK standby: sleep first, then LoRa, then read it back,
-        // since a chip that stayed in FSK would take every write that follows.
+        // of reset (or FSK CW) in FSK mode: sleep first, then LoRa, then read
+        // it back, since a chip that stayed in FSK would take every write that
+        // follows.
         self.write_byte(reg::OP_MODE, MODE_SLEEP).await?;
         self.write_byte(reg::OP_MODE, OP_LORA | MODE_SLEEP).await?;
         if self.read_byte(reg::OP_MODE).await? & OP_LORA == 0 {
@@ -433,6 +453,29 @@ where
             rssi_dbm: rssi_dbm(rssi, snr_db, self.config.frequency_hz),
             snr_db,
         }))
+    }
+
+    async fn start_cw(&mut self) -> Result<(), Error> {
+        let hz = self.config.frequency_hz;
+        // Switching out of LoRa mode is only allowed from sleep.
+        self.set_mode(MODE_SLEEP).await?;
+        self.write_byte(reg::OP_MODE, fsk_op_mode_for(hz, MODE_SLEEP))
+            .await?;
+        self.write_byte(reg::OP_MODE, fsk_op_mode_for(hz, MODE_STANDBY))
+            .await?;
+        // Zero frequency deviation + continuous mode (DataMode bit 6 cleared)
+        // transmits an unmodulated carrier.
+        self.write_byte(reg::FDEV_MSB, 0).await?;
+        self.write_byte(reg::FDEV_LSB, 0).await?;
+        let packet_config2 = self.read_byte(reg::PACKET_CONFIG2).await?;
+        self.write_byte(reg::PACKET_CONFIG2, packet_config2 & !0x40)
+            .await?;
+        self.write_byte(reg::OP_MODE, fsk_op_mode_for(hz, MODE_TX))
+            .await
+    }
+
+    async fn stop_cw(&mut self) -> Result<(), Error> {
+        self.configure_lora().await
     }
 }
 
@@ -993,5 +1036,74 @@ mod tests {
         block_on(radio.set_frequency(440_000_000)).unwrap();
         let want = frequency_word(440_000_000).to_be_bytes();
         assert_eq!(chip.last_write(reg::FRF_MSB).unwrap(), want[1..]);
+    }
+
+    #[test]
+    fn start_cw_enters_fsk_continuous_tx_with_zero_deviation() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(8));
+        block_on(radio.init()).unwrap();
+        chip.set(reg::FDEV_MSB, 0x12);
+        chip.set(reg::FDEV_LSB, 0x34);
+        chip.set(reg::PACKET_CONFIG2, 0x45);
+        chip.log.borrow_mut().clear();
+
+        block_on(radio.start_cw()).unwrap();
+
+        let modes: Vec<u8> = chip
+            .log
+            .borrow()
+            .iter()
+            .filter(|w| w.0 == reg::OP_MODE)
+            .map(|w| w.1[0])
+            .collect();
+        assert_eq!(modes, [0x88, 0x08, 0x09, 0x0B]);
+        assert_eq!(chip.get(reg::FDEV_MSB), 0);
+        assert_eq!(chip.get(reg::FDEV_LSB), 0);
+        assert_eq!(chip.get(reg::PACKET_CONFIG2), 0x05);
+    }
+
+    #[test]
+    fn start_cw_above_low_band_leaves_low_band_bit_clear() {
+        let chip = Chip::default();
+        let mut cfg = config(8);
+        cfg.frequency_hz = 868_000_000;
+        let mut radio = radio(&chip, true, cfg);
+        block_on(radio.init()).unwrap();
+        block_on(radio.start_cw()).unwrap();
+        assert_eq!(chip.get(reg::OP_MODE), MODE_TX);
+    }
+
+    #[test]
+    fn stop_cw_restores_lora_mode_and_current_link_settings() {
+        let chip = Chip::default();
+        let mut radio = radio(&chip, true, config(8));
+        block_on(radio.init()).unwrap();
+        block_on(radio.set_frequency(440_000_000)).unwrap();
+        block_on(radio.set_spreading_factor(7)).unwrap();
+        block_on(radio.start_cw()).unwrap();
+        chip.log.borrow_mut().clear();
+
+        block_on(radio.stop_cw()).unwrap();
+
+        assert_eq!(chip.get(reg::OP_MODE), 0x89);
+        assert_eq!(chip.get(reg::DETECT_OPTIMIZE), DETECT_OPTIMIZE_SF7_12);
+        assert_eq!(
+            [chip.get(reg::IF_FREQ1), chip.get(reg::IF_FREQ1 + 1)],
+            IF_FREQ
+        );
+        let want = frequency_word(440_000_000).to_be_bytes();
+        assert_eq!(
+            [
+                chip.get(reg::FRF_MSB),
+                chip.get(reg::FRF_MSB + 1),
+                chip.get(reg::FRF_MSB + 2)
+            ],
+            want[1..]
+        );
+        assert_eq!(chip.get(reg::MODEM_CONFIG2), 0x74);
+        let log = chip.log.borrow();
+        let pos = |address| log.iter().position(|w| w.0 == address).unwrap();
+        assert!(pos(reg::DETECT_OPTIMIZE) < pos(reg::IF_FREQ1));
     }
 }

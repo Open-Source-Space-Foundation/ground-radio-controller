@@ -19,9 +19,13 @@ mod command;
 mod report;
 mod wire;
 
-pub use command::{CmdResponse, Command, DeserialStatus, Rejection, TransmitState, decode_command};
+pub use command::{
+    CmdResponse, Command, ContinuousWaveState, DeserialStatus, Rejection, TransmitState,
+    decode_command,
+};
 pub use report::{
-    Event, LoRaMode, SendFailureCause, Telemetry, Time, encode_event, encode_telemetry,
+    ContinuousWaveRejectReason, Event, LoRaMode, SendFailureCause, Telemetry, Time, encode_event,
+    encode_telemetry,
 };
 
 /// The severity of an event, as the GDS shows it.

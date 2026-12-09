@@ -6,11 +6,14 @@ use crate::bus::{Bus, Packet, RadioCommand, now_ms};
 use core::sync::atomic::{AtomicU32, Ordering};
 use embassy_futures::select::{Either4, select4};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
-use grc_fprime::{Event, LoRaMode, SendFailureCause, Telemetry, TransmitState};
+use grc_fprime::{
+    ContinuousWaveRejectReason, ContinuousWaveState, Event, LoRaMode, SendFailureCause, Telemetry,
+    TransmitState,
+};
 use grc_radio::{ErrorKind, Radio, RadioErrorKind};
 use grc_stick::config::{
-    BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS,
-    RADIO_INIT_RETRY_MS,
+    BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_CW_DURATION_S, MAX_LORA_PAYLOAD,
+    RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
 };
 use grc_stick::control::Report;
 use grc_stick::link::{build_packet, strip_header};
@@ -116,16 +119,31 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
     if !started {
         machine.step(Input::InitFailed, now_ms());
     }
+    bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
+        ContinuousWaveState::Off,
+    )));
     loop {
+        let in_cw = matches!(machine.state(), State::ContinuousWave { .. });
         let deadline = match machine.state() {
-            State::ReArmWait { deadline_ms } => Some(Instant::from_millis(deadline_ms)),
+            State::ReArmWait { deadline_ms } | State::ContinuousWave { deadline_ms } => {
+                Some(Instant::from_millis(deadline_ms))
+            }
             _ => None,
         };
         let event = select4(
-            bus.uplink.receive(),
+            async {
+                if !in_cw {
+                    bus.uplink.receive().await
+                } else {
+                    core::future::pending().await
+                }
+            },
             bus.radio_command.receive(),
             async {
-                if started && !matches!(machine.state(), State::Failed | State::ReArmWait { .. }) {
+                if started
+                    && !in_cw
+                    && !matches!(machine.state(), State::Failed | State::ReArmWait { .. })
+                {
                     radio.irq().await
                 } else {
                     core::future::pending().await
@@ -175,14 +193,47 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
                 seq,
                 enabled,
                 deadline_ms,
-            }) => set_transmit(&mut machine, &mut stats, bus, seq, enabled, deadline_ms),
+            }) => {
+                set_transmit(
+                    &mut radio,
+                    &mut machine,
+                    &mut stats,
+                    bus,
+                    (seq, enabled, deadline_ms),
+                )
+                .await
+            }
+            Either4::Second(RadioCommand::ContinuousWave {
+                seq,
+                active,
+                duration_s,
+                deadline_ms,
+            }) => {
+                continuous_wave(
+                    &mut radio,
+                    &mut machine,
+                    &mut stats,
+                    bus,
+                    (seq, active, duration_s, deadline_ms),
+                )
+                .await
+            }
             Either4::Third(Ok(())) => packet(&mut radio, &mut machine, &mut stats, bus).await,
             Either4::Third(Err(error)) => {
                 defmt::warn!("radio irq: {}", defmt::Debug2Format(&error));
                 read_lost(&mut machine, &mut stats, bus);
             }
-            Either4::Fourth(()) => rearm(&mut radio, &mut machine, &mut stats, bus).await,
+            Either4::Fourth(()) => on_timer(&mut radio, &mut machine, &mut stats, bus).await,
         }
+    }
+}
+
+/// Clears `bus.tx_in_flight` on drop so timeouts or cancellations never leave it stuck.
+struct TxGuard<'a>(&'a Bus);
+
+impl Drop for TxGuard<'_> {
+    fn drop(&mut self) {
+        self.0.tx_in_flight.store(false, Ordering::Release);
     }
 }
 
@@ -211,6 +262,8 @@ async fn uplink<R: Radio>(
             {
                 Some(_) if !on_carrier => Err(SendFailureCause::CarrierUnsettled),
                 Some(bytes) => {
+                    bus.tx_in_flight.store(true, Ordering::Release);
+                    let _tx_guard = TxGuard(bus);
                     if GRC_INJECT_TX_TIMEOUT.swap(0, Ordering::AcqRel) != 0 {
                         defmt::warn!("radio send: timed out (injected)");
                         Err(SendFailureCause::TxTimeout)
@@ -381,13 +434,12 @@ async fn conclude<R: Radio>(
     bus.radio_reply.signal((seq, kept));
 }
 
-fn set_transmit(
+async fn set_transmit<R: Radio>(
+    radio: &mut R,
     machine: &mut Machine,
     stats: &mut Stats,
     bus: &Bus,
-    seq: u32,
-    enabled: bool,
-    deadline_ms: u64,
+    (seq, enabled, deadline_ms): (u32, bool, u64),
 ) {
     if now_ms() >= deadline_ms {
         bus.radio_reply.signal((seq, false));
@@ -403,6 +455,14 @@ fn set_transmit(
             };
             bus.report(Report::Event(event));
             bus.report(Report::Telemetry(Telemetry::TransmitState(state)));
+            bus.radio_reply.signal((seq, true));
+        }
+        Action::StopCwAndDisableTx => {
+            stop_cw_and_resume(radio, machine, stats, bus).await;
+            bus.report(Report::Event(Event::TransmitDisabled));
+            bus.report(Report::Telemetry(Telemetry::TransmitState(
+                TransmitState::Disabled,
+            )));
             bus.radio_reply.signal((seq, true));
         }
         _ => bus.radio_reply.signal((seq, false)),
@@ -476,10 +536,114 @@ fn read_lost(machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
     }
 }
 
-async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
-    if machine.step(Input::Tick, now_ms()) != Action::StartRx {
+async fn continuous_wave<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+    (seq, active, duration_s, deadline_ms): (u32, bool, u32, u64),
+) {
+    if now_ms() >= deadline_ms {
+        bus.radio_reply.signal((seq, false));
         return;
     }
+    if active {
+        if !radio.supports_cw() {
+            bus.report(Report::Event(Event::ContinuousWaveRejected {
+                reason: ContinuousWaveRejectReason::Unsupported,
+            }));
+            bus.radio_reply.signal((seq, false));
+            return;
+        }
+        let bounded_s = duration_s.min(MAX_CW_DURATION_S);
+        let duration_ms = u64::from(bounded_s).saturating_mul(1_000);
+        match machine.step(Input::StartCw { duration_ms }, now_ms()) {
+            Action::StartCw => {
+                let ready = settle(radio, stats).await;
+                if ready && worked("start_cw", radio.start_cw().await) {
+                    bus.report(Report::Event(Event::ContinuousWaveChanged {
+                        state: ContinuousWaveState::On,
+                        duration_s: bounded_s,
+                    }));
+                    bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
+                        ContinuousWaveState::On,
+                    )));
+                    bus.radio_reply.signal((seq, true));
+                } else {
+                    machine.step(Input::StopCw, now_ms());
+                    let stopped = worked("stop_cw", radio.stop_cw().await);
+                    let settled = settle(radio, stats).await;
+                    let resumed = stopped && settled && worked("start_rx", radio.start_rx().await);
+                    if !resumed {
+                        machine.step(Input::RetuneFailed, now_ms());
+                    }
+                    bus.report(Report::Event(Event::ContinuousWaveRejected {
+                        reason: ContinuousWaveRejectReason::RadioFailed,
+                    }));
+                    bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
+                        ContinuousWaveState::Off,
+                    )));
+                    bus.radio_reply.signal((seq, false));
+                }
+            }
+            Action::RejectCwBusy => {
+                bus.report(Report::Event(Event::ContinuousWaveRejected {
+                    reason: ContinuousWaveRejectReason::RadioBusy,
+                }));
+                bus.radio_reply.signal((seq, false));
+            }
+            Action::RejectCwFailed => {
+                bus.report(Report::Event(Event::ContinuousWaveRejected {
+                    reason: ContinuousWaveRejectReason::RadioFailed,
+                }));
+                bus.radio_reply.signal((seq, false));
+            }
+            Action::RejectCwTxDisabled => {
+                bus.report(Report::Event(Event::ContinuousWaveRejected {
+                    reason: ContinuousWaveRejectReason::TransmitDisabled,
+                }));
+                bus.radio_reply.signal((seq, false));
+            }
+            _ => bus.radio_reply.signal((seq, false)),
+        }
+    } else {
+        if machine.step(Input::StopCw, now_ms()) == Action::StopCw {
+            stop_cw_and_resume(radio, machine, stats, bus).await;
+        }
+        bus.radio_reply.signal((seq, true));
+    }
+}
+
+async fn stop_cw_and_resume<R: Radio>(
+    radio: &mut R,
+    machine: &mut Machine,
+    stats: &mut Stats,
+    bus: &Bus,
+) {
+    let stopped = worked("stop_cw", radio.stop_cw().await);
+    let settled = settle(radio, stats).await;
+    let resumed = stopped && settled && worked("start_rx", radio.start_rx().await);
+    if !resumed {
+        machine.step(Input::RetuneFailed, now_ms());
+    }
+    bus.report(Report::Event(Event::ContinuousWaveChanged {
+        state: ContinuousWaveState::Off,
+        duration_s: 0,
+    }));
+    bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
+        ContinuousWaveState::Off,
+    )));
+}
+
+async fn on_timer<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
+    match machine.step(Input::Tick, now_ms()) {
+        Action::StartRx => rearm(radio, machine, stats, bus).await,
+        Action::StopCw => stop_cw_and_resume(radio, machine, stats, bus).await,
+        _ => {}
+    }
+}
+
+async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
     // A carrier or spreading factor left uncertain by a change is put right
     // before RX starts.
     let ready = settle(radio, stats).await;

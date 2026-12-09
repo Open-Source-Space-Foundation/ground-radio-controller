@@ -359,3 +359,30 @@ def test_send_failure_reports_timeout_and_recovers(
     next_frame = tc_frame(b"after-fail")
     data_port_one.write(next_frame)
     assert data_port_two.read(len(next_frame)) == next_frame
+
+
+def test_continuous_wave_holds_uplink_and_resumes_link(
+    fprime_test_api, data_port_one, data_port_two
+):
+    try:
+        ev_start = fprime_test_api.get_event_test_history().size()
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.CONTINUOUS_WAVE", ["ON", 2], timeout=5
+        )
+        held = tc_frame(b"held-during-cw")
+        data_port_one.write(held)
+
+        assert fprime_test_api.await_event(
+            "ReferenceDeployment.uhf.ContinuousWaveChanged",
+            args=["OFF", 0],
+            start=ev_start,
+            timeout=5,
+        )
+        data_port_two.timeout = 5.0
+        assert data_port_two.read(len(held)) == held
+
+        down = tc_frame(b"after-cw-down")
+        data_port_two.write(down)
+        assert data_port_one.read(len(down)) == down
+    finally:
+        assert_no_warnings(fprime_test_api)

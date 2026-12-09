@@ -6,7 +6,9 @@
 
 use crate::wire::Writer;
 use crate::{APID_EVENT, APID_TELEMETRY};
-use crate::{CmdResponse, DeserialStatus, EventInfo, TransmitState, channel, event};
+use crate::{
+    CmdResponse, ContinuousWaveState, DeserialStatus, EventInfo, TransmitState, channel, event,
+};
 
 /// The time tag of a report: the uptime, with time base 0 and context 0.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -46,6 +48,19 @@ pub enum SendFailureCause {
     Unsupported = 6,
     /// The frame could not be built into a LoRa payload.
     InvalidPayload = 7,
+}
+
+/// Why `CONTINUOUS_WAVE` was rejected (`ContinuousWaveRejectReason`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ContinuousWaveRejectReason {
+    /// A transmission is already in flight.
+    RadioBusy = 0,
+    /// This radio does not support continuous wave mode.
+    Unsupported = 1,
+    /// The radio failed to enter continuous wave mode or failed at boot.
+    RadioFailed = 2,
+    /// Transmit is disabled (receive-only mode).
+    TransmitDisabled = 3,
 }
 
 /// The events the stick raises.
@@ -150,6 +165,18 @@ pub enum Event {
     EnteringBootloader,
     /// The board cannot enter its bootloader on command (the v3).
     BootloaderUnsupported,
+    /// Continuous wave state changed.
+    ContinuousWaveChanged {
+        /// New state.
+        state: ContinuousWaveState,
+        /// Bounded duration in seconds (0 when off).
+        duration_s: u32,
+    },
+    /// `CONTINUOUS_WAVE` was rejected.
+    ContinuousWaveRejected {
+        /// Why it was rejected.
+        reason: ContinuousWaveRejectReason,
+    },
 }
 
 impl Event {
@@ -180,6 +207,8 @@ impl Event {
             Self::BootloaderNotArmed => event::BOOTLOADER_NOT_ARMED,
             Self::EnteringBootloader => event::ENTERING_BOOTLOADER,
             Self::BootloaderUnsupported => event::BOOTLOADER_UNSUPPORTED,
+            Self::ContinuousWaveChanged { .. } => event::CONTINUOUS_WAVE_CHANGED,
+            Self::ContinuousWaveRejected { .. } => event::CONTINUOUS_WAVE_REJECTED,
         }
     }
 }
@@ -205,6 +234,8 @@ pub enum Telemetry {
     LastSnr(i8),
     /// Whether uplink transmission is enabled.
     TransmitState(TransmitState),
+    /// Whether continuous wave transmission is currently active.
+    ContinuousWaveActive(ContinuousWaveState),
 }
 
 fn tag(w: &mut Writer<'_>, descriptor: u16, id: u32, time: Time) {
@@ -247,6 +278,11 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
             w.u32(freq_hz);
             w.u8(sf);
         }
+        Event::ContinuousWaveChanged { state, duration_s } => {
+            w.u8(state as u8);
+            w.u32(duration_s);
+        }
+        Event::ContinuousWaveRejected { reason } => w.u8(reason as u8),
         Event::NoOpReceived
         | Event::Rebooting
         | Event::TransmitEnabled
@@ -273,6 +309,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::LastRssi(_) => channel::LAST_RSSI,
         Telemetry::LastSnr(_) => channel::LAST_SNR,
         Telemetry::TransmitState(_) => channel::TRANSMIT_STATE,
+        Telemetry::ContinuousWaveActive(_) => channel::CONTINUOUS_WAVE_ACTIVE,
     };
     tag(&mut w, APID_TELEMETRY, info.id, time);
     match *value {
@@ -286,6 +323,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::LastRssi(v) => w.i16(v),
         Telemetry::LastSnr(v) => w.i8(v),
         Telemetry::TransmitState(v) => w.u8(v as u8),
+        Telemetry::ContinuousWaveActive(state) => w.u8(state as u8),
     }
     w.finish()
 }
@@ -532,6 +570,34 @@ mod tests {
             "ReferenceDeployment.uplinkComQueue.QueueOverflows"
         );
         assert_eq!(channel::QUEUE_OVERFLOWS.id, 0x1000_4002);
+        assert_eq!(
+            opcode_of("ReferenceDeployment.uhf.CONTINUOUS_WAVE"),
+            0x1001_700C
+        );
+        assert_eq!(event::CONTINUOUS_WAVE_CHANGED.id, 0x1001_7008);
+        assert_eq!(event::CONTINUOUS_WAVE_REJECTED.id, 0x1001_7009);
+        assert_eq!(channel::CONTINUOUS_WAVE_ACTIVE.id, 0x1001_7006);
+    }
+
+    #[test]
+    fn continuous_wave_events_and_telemetry_encode_their_arguments() {
+        let changed = encoded(&Event::ContinuousWaveChanged {
+            state: ContinuousWaveState::On,
+            duration_s: 12,
+        });
+        assert_eq!(&changed[17..], &[1, 0, 0, 0, 12]);
+        let rejected = encoded(&Event::ContinuousWaveRejected {
+            reason: ContinuousWaveRejectReason::Unsupported,
+        });
+        assert_eq!(&rejected[17..], &[1]);
+        let mut out = [0_u8; 32];
+        let len = encode_telemetry(
+            &Telemetry::ContinuousWaveActive(ContinuousWaveState::On),
+            Time::default(),
+            &mut out,
+        )
+        .unwrap();
+        assert_eq!(out[len - 1], 1);
     }
 
     fn opcode_of(name: &str) -> u32 {
