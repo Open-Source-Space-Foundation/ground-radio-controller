@@ -9,6 +9,7 @@
 //! re-arm leaves the radio deaf until the next send or command.
 
 use crate::config::{RX_REARM_DELAY_MS, RX_REARM_RETRIES};
+use grc_fprime::ContinuousWaveRejectReason;
 
 /// Where the radio task is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +22,12 @@ pub enum State {
     /// command comes first.
     ReArmWait {
         /// When to re-arm, in the task's milliseconds.
+        deadline_ms: u64,
+    },
+    /// Transmitting an unmodulated continuous wave carrier until `deadline_ms`
+    /// or an explicit stop command.
+    ContinuousWave {
+        /// When to stop transmitting and resume reception, in milliseconds.
         deadline_ms: u64,
     },
     /// The radio did not start at boot. Frames are dropped and `SET_FREQ`
@@ -37,6 +44,15 @@ pub enum Input {
     SetFreq(u32),
     /// `SET_SPREADING_FACTOR` with a range-checked spreading factor.
     SetSpreadingFactor(u8),
+    /// `TRANSMIT`: enable or disable uplink transmission.
+    SetTransmit(bool),
+    /// `CONTINUOUS_WAVE` on, bounded by `duration_ms`.
+    StartCw {
+        /// Requested carrier duration in milliseconds.
+        duration_ms: u64,
+    },
+    /// `CONTINUOUS_WAVE` off.
+    StopCw,
     /// The radio received a packet.
     Packet,
     /// The send finished.
@@ -72,6 +88,10 @@ pub enum Action {
     Retune(u32),
     /// Stop RX, set the spreading factor, start RX, reply to the command.
     SetSpreadingFactor(u8),
+    /// Update transmit state, emit event and telemetry, reply to the command.
+    SetTransmit(bool),
+    /// Drop the frame without transmitting because TX is disabled.
+    DropTxDisabled,
     /// Handle the received packet: strip the header, hand it to the downlink.
     Deliver,
     /// A send finished: count the bytes and clear the event throttles.
@@ -87,8 +107,18 @@ pub enum Action {
     Reset,
     /// Drop the frame, count it and report `ConfigurationFailed` (throttled).
     DropFrame,
-    /// Reply `EXECUTION_ERROR` to `SET_FREQ` or `SET_SPREADING_FACTOR`.
-    RejectRetune,
+    /// Reply `EXECUTION_ERROR` to a radio command.
+    RejectCommand,
+    /// Start continuous wave transmission.
+    StartCw,
+    /// Extend an already-active continuous wave carrier's deadline without restarting TX.
+    ExtendCw,
+    /// Stop continuous wave transmission and restore reception.
+    StopCw,
+    /// Stop continuous wave transmission, disable TX, and restore reception.
+    StopCwAndDisableTx,
+    /// Reject `CONTINUOUS_WAVE` with the given reason.
+    RejectCw(ContinuousWaveRejectReason),
 }
 
 /// The radio task's policy.
@@ -100,6 +130,9 @@ pub struct Machine {
     /// Packet reads that failed in a row. A restart that works does not clear
     /// it: only a packet that reads well does.
     rx_lost: u8,
+    /// Whether uplink transmission is enabled. Boots `true` and is not
+    /// persisted across reboots.
+    tx_enabled: bool,
 }
 
 impl Default for Machine {
@@ -116,6 +149,7 @@ impl Machine {
             state: State::Listening,
             rx_failures: 0,
             rx_lost: 0,
+            tx_enabled: true,
         }
     }
 
@@ -123,6 +157,35 @@ impl Machine {
     #[must_use]
     pub const fn state(&self) -> State {
         self.state
+    }
+
+    /// Whether uplink transmission is enabled.
+    #[must_use]
+    pub const fn tx_enabled(&self) -> bool {
+        self.tx_enabled
+    }
+
+    /// Whether the radio task should pull frames from the uplink queue.
+    #[must_use]
+    pub const fn accepts_uplink(&self) -> bool {
+        !matches!(self.state, State::ContinuousWave { .. })
+    }
+
+    /// Whether the radio task should wait on the radio's RX interrupt pin.
+    #[must_use]
+    pub const fn accepts_irq(&self) -> bool {
+        matches!(self.state, State::Listening)
+    }
+
+    /// Next timer deadline in task milliseconds, if any.
+    #[must_use]
+    pub const fn deadline_ms(&self) -> Option<u64> {
+        match self.state {
+            State::ReArmWait { deadline_ms } | State::ContinuousWave { deadline_ms } => {
+                Some(deadline_ms)
+            }
+            State::Listening | State::Sending | State::Failed => None,
+        }
     }
 
     /// Takes `input` at `now_ms` and returns what to do.
@@ -133,11 +196,18 @@ impl Machine {
                 Action::None
             }
             (State::Failed, Input::Uplink) => Action::DropFrame,
-            (State::Failed, Input::SetFreq(_) | Input::SetSpreadingFactor(_)) => {
-                Action::RejectRetune
+            (
+                State::Failed,
+                Input::SetFreq(_) | Input::SetSpreadingFactor(_) | Input::SetTransmit(_),
+            ) => Action::RejectCommand,
+            (State::Failed, Input::StartCw { .. }) => {
+                Action::RejectCw(ContinuousWaveRejectReason::RadioFailed)
             }
             (State::Failed, _) => Action::None,
 
+            (State::Listening | State::ReArmWait { .. }, Input::Uplink) if !self.tx_enabled => {
+                Action::DropTxDisabled
+            }
             (State::Listening | State::ReArmWait { .. }, Input::Uplink) => {
                 self.state = State::Sending;
                 Action::Send
@@ -149,6 +219,49 @@ impl Machine {
             (State::Listening | State::ReArmWait { .. }, Input::SetSpreadingFactor(sf)) => {
                 self.state = State::Listening;
                 Action::SetSpreadingFactor(sf)
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::SetTransmit(enabled)) => {
+                self.tx_enabled = enabled;
+                Action::SetTransmit(enabled)
+            }
+            (State::ContinuousWave { .. }, Input::SetTransmit(false)) => {
+                self.tx_enabled = false;
+                self.state = State::Listening;
+                Action::StopCwAndDisableTx
+            }
+            (State::ContinuousWave { .. }, Input::SetTransmit(true)) => {
+                self.tx_enabled = true;
+                Action::SetTransmit(true)
+            }
+            (
+                State::Listening | State::ReArmWait { .. } | State::ContinuousWave { .. },
+                Input::StartCw { .. },
+            ) if !self.tx_enabled => Action::RejectCw(ContinuousWaveRejectReason::TransmitDisabled),
+            (State::Listening | State::ReArmWait { .. }, Input::StartCw { duration_ms }) => {
+                self.state = State::ContinuousWave {
+                    deadline_ms: now_ms.saturating_add(duration_ms),
+                };
+                Action::StartCw
+            }
+            (State::ContinuousWave { .. }, Input::StartCw { duration_ms }) => {
+                self.state = State::ContinuousWave {
+                    deadline_ms: now_ms.saturating_add(duration_ms),
+                };
+                Action::ExtendCw
+            }
+            (State::Sending, Input::StartCw { .. }) => {
+                Action::RejectCw(ContinuousWaveRejectReason::RadioBusy)
+            }
+            (State::ContinuousWave { .. }, Input::StopCw) => {
+                self.state = State::Listening;
+                Action::StopCw
+            }
+            (State::ContinuousWave { deadline_ms }, Input::Tick) if now_ms >= deadline_ms => {
+                self.state = State::Listening;
+                Action::StopCw
+            }
+            (State::ContinuousWave { .. }, Input::SetFreq(_) | Input::SetSpreadingFactor(_)) => {
+                Action::RejectCommand
             }
             (State::Listening, Input::Packet) => {
                 self.rx_lost = 0;
@@ -221,10 +334,13 @@ mod proofs {
     use super::*;
 
     fn any_state() -> State {
-        match kani::any::<u8>() % 4 {
+        match kani::any::<u8>() % 5 {
             0 => State::Listening,
             1 => State::Sending,
             2 => State::ReArmWait {
+                deadline_ms: kani::any(),
+            },
+            3 => State::ContinuousWave {
                 deadline_ms: kani::any(),
             },
             _ => State::Failed,
@@ -232,7 +348,7 @@ mod proofs {
     }
 
     fn any_input() -> Input {
-        match kani::any::<u8>() % 13 {
+        match kani::any::<u8>() % 16 {
             0 => Input::Uplink,
             1 => Input::SetFreq(kani::any()),
             2 => Input::Packet,
@@ -245,6 +361,11 @@ mod proofs {
             9 => Input::RetuneFailed,
             10 => Input::NoPacket,
             11 => Input::SetSpreadingFactor(kani::any()),
+            12 => Input::SetTransmit(kani::any()),
+            13 => Input::StartCw {
+                duration_ms: kani::any(),
+            },
+            14 => Input::StopCw,
             _ => Input::RxLost,
         }
     }
@@ -258,6 +379,7 @@ mod proofs {
             state: any_state(),
             rx_failures,
             rx_lost,
+            tx_enabled: kani::any(),
         }
     }
 
@@ -275,12 +397,28 @@ mod proofs {
             state: State::Failed,
             rx_failures: kani::any(),
             rx_lost: kani::any(),
+            tx_enabled: kani::any(),
         };
         let action = machine.step(any_input(), kani::any());
         assert_eq!(machine.state(), State::Failed);
         assert!(matches!(
             action,
-            Action::None | Action::DropFrame | Action::RejectRetune
+            Action::None
+                | Action::DropFrame
+                | Action::RejectCommand
+                | Action::RejectCw(ContinuousWaveRejectReason::RadioFailed)
+        ));
+    }
+
+    /// A machine with transmit disabled never starts a send or continuous wave.
+    #[kani::proof]
+    fn disabled_tx_never_sends() {
+        let mut machine = any_machine();
+        kani::assume(!machine.tx_enabled);
+        let action = machine.step(any_input(), kani::any());
+        assert!(!matches!(
+            action,
+            Action::Send | Action::StartCw | Action::ExtendCw
         ));
     }
 
@@ -305,6 +443,31 @@ mod proofs {
         if action == Action::Reset {
             assert!(machine.rx_failures >= RX_REARM_RETRIES);
         }
+    }
+
+    /// Continuous wave exits on `StopCw` or on a `Tick` at or after `deadline_ms`.
+    #[kani::proof]
+    fn continuous_wave_exits_on_stop_or_deadline() {
+        let deadline_ms: u64 = kani::any();
+        let now_ms: u64 = kani::any();
+        let mut stop_machine = Machine {
+            state: State::ContinuousWave { deadline_ms },
+            rx_failures: 0,
+            rx_lost: 0,
+            tx_enabled: true,
+        };
+        assert_eq!(stop_machine.step(Input::StopCw, now_ms), Action::StopCw);
+        assert_eq!(stop_machine.state(), State::Listening);
+
+        kani::assume(now_ms >= deadline_ms);
+        let mut tick_machine = Machine {
+            state: State::ContinuousWave { deadline_ms },
+            rx_failures: 0,
+            rx_lost: 0,
+            tx_enabled: true,
+        };
+        assert_eq!(tick_machine.step(Input::Tick, now_ms), Action::StopCw);
+        assert_eq!(tick_machine.state(), State::Listening);
     }
 }
 
@@ -495,7 +658,7 @@ mod tests {
         assert_eq!(machine.step(Input::Uplink, 1), Action::DropFrame);
         assert_eq!(
             machine.step(Input::SetFreq(437_000_000), 2),
-            Action::RejectRetune
+            Action::RejectCommand
         );
         assert_eq!(machine.state(), State::Failed);
     }
@@ -505,15 +668,17 @@ mod tests {
         for start in [
             State::Listening,
             State::ReArmWait { deadline_ms: 9 },
+            State::ContinuousWave { deadline_ms: 9 },
             State::Failed,
         ] {
             let mut machine = Machine {
                 state: start,
                 rx_failures: 0,
                 rx_lost: 0,
+                tx_enabled: true,
             };
             let action = machine.step(Input::SetFreq(437_000_000), 0);
-            assert!(matches!(action, Action::Retune(_) | Action::RejectRetune));
+            assert!(matches!(action, Action::Retune(_) | Action::RejectCommand));
         }
     }
 
@@ -523,7 +688,156 @@ mod tests {
         machine.step(Input::InitFailed, 0);
         assert_eq!(
             machine.step(Input::SetSpreadingFactor(7), 1),
-            Action::RejectRetune
+            Action::RejectCommand
         );
+    }
+
+    #[test]
+    fn transmit_boots_enabled_and_disabling_drops_uplinks_without_sending() {
+        let mut machine = Machine::new();
+        assert!(machine.tx_enabled());
+        assert_eq!(
+            machine.step(Input::SetTransmit(false), 0),
+            Action::SetTransmit(false)
+        );
+        assert!(!machine.tx_enabled());
+        assert_eq!(machine.state(), State::Listening);
+
+        assert_eq!(machine.step(Input::Uplink, 1), Action::DropTxDisabled);
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 1_000 }, 2),
+            Action::RejectCw(ContinuousWaveRejectReason::TransmitDisabled)
+        );
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn disabling_transmit_during_continuous_wave_stops_carrier() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 5_000 }, 10),
+            Action::StartCw
+        );
+        assert_eq!(
+            machine.step(Input::SetTransmit(false), 20),
+            Action::StopCwAndDisableTx
+        );
+        assert!(!machine.tx_enabled());
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn continuous_wave_stops_at_deadline() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 5_000 }, 1_000),
+            Action::StartCw
+        );
+        assert_eq!(
+            machine.state(),
+            State::ContinuousWave { deadline_ms: 6_000 }
+        );
+        assert_eq!(machine.step(Input::Tick, 6_000 - 1), Action::None);
+        assert_eq!(machine.step(Input::Tick, 6_000), Action::StopCw);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn disabling_transmit_in_rearm_wait_preserves_state_and_drops_uplinks() {
+        let mut machine = Machine::new();
+        after_a_send(&mut machine, 100);
+        assert_eq!(
+            machine.step(Input::SetTransmit(false), 101),
+            Action::SetTransmit(false)
+        );
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 105 });
+        assert_eq!(machine.step(Input::Uplink, 102), Action::DropTxDisabled);
+        assert_eq!(machine.state(), State::ReArmWait { deadline_ms: 105 });
+    }
+
+    #[test]
+    fn downlink_packets_still_deliver_while_transmit_is_disabled() {
+        let mut machine = Machine::new();
+        machine.step(Input::SetTransmit(false), 0);
+        assert_eq!(machine.step(Input::Packet, 1), Action::Deliver);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn re_enabling_transmit_allows_sending_again() {
+        let mut machine = Machine::new();
+        machine.step(Input::SetTransmit(false), 0);
+        assert_eq!(machine.step(Input::Uplink, 1), Action::DropTxDisabled);
+        assert_eq!(
+            machine.step(Input::SetTransmit(true), 2),
+            Action::SetTransmit(true)
+        );
+        assert!(machine.tx_enabled());
+        assert_eq!(machine.step(Input::Uplink, 3), Action::Send);
+        assert_eq!(machine.state(), State::Sending);
+    }
+
+    #[test]
+    fn a_failed_radio_rejects_transmit_toggle() {
+        let mut machine = Machine::new();
+        machine.step(Input::InitFailed, 0);
+        assert_eq!(
+            machine.step(Input::SetTransmit(false), 1),
+            Action::RejectCommand
+        );
+        assert_eq!(machine.state(), State::Failed);
+    }
+
+    #[test]
+    fn continuous_wave_refreshes_deadline_and_stops_on_command() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 2_000 }, 100),
+            Action::StartCw
+        );
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 5_000 }, 500),
+            Action::ExtendCw
+        );
+        assert_eq!(
+            machine.state(),
+            State::ContinuousWave { deadline_ms: 5_500 }
+        );
+        assert_eq!(machine.step(Input::StopCw, 600), Action::StopCw);
+        assert_eq!(machine.state(), State::Listening);
+        assert_eq!(machine.step(Input::StopCw, 600), Action::None);
+    }
+
+    #[test]
+    fn continuous_wave_rejects_retunes_and_ignores_packets_and_rejects_when_busy_or_failed() {
+        let mut machine = Machine::new();
+        machine.step(Input::Uplink, 0);
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 2_000 }, 1),
+            Action::RejectCw(ContinuousWaveRejectReason::RadioBusy)
+        );
+        assert_eq!(machine.state(), State::Sending);
+        machine.step(Input::TxDone, 2);
+
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 2_000 }, 3),
+            Action::StartCw
+        );
+        assert_eq!(
+            machine.step(Input::SetFreq(437_000_000), 4),
+            Action::RejectCommand
+        );
+        assert_eq!(
+            machine.step(Input::SetSpreadingFactor(7), 4),
+            Action::RejectCommand
+        );
+        assert_eq!(machine.step(Input::Packet, 4), Action::None);
+
+        machine.step(Input::InitFailed, 5);
+        assert_eq!(
+            machine.step(Input::StartCw { duration_ms: 2_000 }, 6),
+            Action::RejectCw(ContinuousWaveRejectReason::RadioFailed)
+        );
+        assert_eq!(machine.step(Input::StopCw, 6), Action::None);
     }
 }

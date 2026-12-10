@@ -37,6 +37,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+import elf32
 import tomllib
 from serial.tools import list_ports
 from serial.tools.list_ports_common import ListPortInfo
@@ -214,6 +215,14 @@ def uf2(stick: Stick) -> Path:
 
 def dictionary(stick: Stick) -> Path:
     return image_dir(stick) / DICTIONARY
+
+
+def firmware_version(elf_path: Path) -> str:
+    """The commit hash embedded in an ELF32 firmware image's version symbol or section."""
+    try:
+        return elf32.firmware_version(_existing(elf_path))
+    except elf32.ElfError as error:
+        raise BenchError(str(error)) from error
 
 
 def _existing(path: Path) -> Path:
@@ -611,6 +620,23 @@ def probe_args(stick: Stick) -> list[str]:
         raise BenchError(f"stick {stick.role} has no debug probe")
     chip = ["--chip", stick.chip] if stick.chip is not None else []
     return ["--probe", stick.probe, *chip]
+
+
+def symbol_address(elf_path: Path, name: str) -> int:
+    """Address of the defined symbol `name` in an ELF32 binary's `.symtab`."""
+    try:
+        return elf32.symbol_address(_existing(elf_path), name)
+    except elf32.ElfError as error:
+        raise BenchError(str(error)) from error
+
+
+def inject_tx_timeout(stick: Stick) -> None:
+    """Arm the one-shot TX timeout injector on `stick` over SWD (#29, #102)."""
+    addr = symbol_address(_existing(elf(stick)), "GRC_INJECT_TX_TIMEOUT")
+    _run(
+        ["probe-rs", "write", *probe_args(stick), "b32", f"{addr:#x}", "1"],
+        timeout_s=PROBE_CHECK_S,
+    )
 
 
 def reset(stick: Stick) -> None:

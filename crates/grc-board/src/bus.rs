@@ -10,7 +10,7 @@ use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::signal::Signal;
 use grc_stick::config::{DOWNLINK_DEPTH, MAX_LORA_PAYLOAD, UPLINK_QUEUE_DEPTH};
-use grc_stick::control::Report;
+use grc_stick::control::{RadioOp, Report};
 use grc_stick::pool::{FramePool, Handle};
 
 type Raw = CriticalSectionRawMutex;
@@ -27,31 +27,28 @@ pub struct Packet {
     pub bytes: [u8; MAX_LORA_PAYLOAD],
 }
 
-/// A command for the radio task.
-#[derive(Clone, Copy)]
-pub enum RadioCommand {
-    /// Retune to this frequency in Hz. The reply carries `seq` back, so a
-    /// late answer to an earlier command is never taken for this one.
-    SetFrequency {
-        /// The command's sequence number.
-        seq: u32,
-        /// The frequency in Hz.
-        hz: u32,
-        /// When the sender stops waiting, in `now_ms` time. A command the
-        /// radio reaches later is refused, not run: the operator was told it
-        /// failed.
-        deadline_ms: u64,
-    },
-    /// Change the spreading factor. The reply and the deadline work as for
-    /// [`Self::SetFrequency`].
-    SetSpreadingFactor {
-        /// The command's sequence number.
-        seq: u32,
-        /// The spreading factor.
-        sf: u8,
-        /// When the sender stops waiting, in `now_ms` time.
-        deadline_ms: u64,
-    },
+/// A command envelope for the radio task.
+///
+/// The reply carries `seq` back so a late answer to an earlier command is
+/// never taken for this one. A command the radio reaches at or after
+/// `deadline_ms` is refused, not run: the operator was already told it failed.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct RadioRequest {
+    /// The command's sequence number.
+    pub seq: u32,
+    /// When the sender stops waiting, in `now_ms` time.
+    pub deadline_ms: u64,
+    /// The radio operation to run.
+    pub op: RadioOp,
+}
+
+/// How the stick resets after flushing its last TM frame.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResetKind {
+    /// Reboot into the chip's ROM USB bootloader (BOOTSEL).
+    Bootsel,
+    /// Warm-restart the chip back into firmware.
+    WarmRestart,
 }
 
 /// Everything the tasks share. A board declares one `static BUS: Bus =
@@ -68,13 +65,15 @@ pub struct Bus {
     pub downlink: Channel<Raw, Packet, DOWNLINK_DEPTH>,
     /// Raised by the data port after it wrote a downlink packet to the host.
     pub delivered: Signal<Raw, ()>,
-    /// `SET_FREQ` and `SET_SPREADING_FACTOR` from the control task to the radio task.
-    pub radio_command: Channel<Raw, RadioCommand, 1>,
-    /// The radio task's answer to either: the command's `seq` and
-    /// whether it retuned.
+    /// Radio commands from the control task to the radio task.
+    pub radio_command: Channel<Raw, RadioRequest, 1>,
+    /// The radio task's answer to a radio command: the command's `seq` and
+    /// whether it succeeded.
     pub radio_reply: Signal<Raw, (u32, bool)>,
-    /// Raised to reboot into the bootloader once the last TM frame is out.
-    pub bootsel: Signal<Raw, ()>,
+    /// Raised to reset or enter the bootloader once the last TM frame is out.
+    pub reset: Signal<Raw, ResetKind>,
+    /// Raised by the control port once the host writes bytes on USB.
+    pub host_connected: Signal<Raw, ()>,
 }
 
 impl Bus {
@@ -89,7 +88,8 @@ impl Bus {
             delivered: Signal::new(),
             radio_command: Channel::new(),
             radio_reply: Signal::new(),
-            bootsel: Signal::new(),
+            reset: Signal::new(),
+            host_connected: Signal::new(),
         }
     }
 

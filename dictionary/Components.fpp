@@ -15,6 +15,12 @@ module Zephyr {
   } default Transmit
 }
 
+@ Whether uplink transmission is enabled
+enum TransmitState : U8 {
+  DISABLED = 0
+  ENABLED = 1
+} default ENABLED
+
 active component CommandDispatcher {
   command recv port cmdIn
   command reg port cmdRegOut
@@ -68,15 +74,75 @@ active component CommandDispatcher {
   telemetry CommandsDispatched: U32 id 0x0 update on change
 }
 
+passive component FatalHandler {
+  command recv port cmdIn
+  command reg port cmdRegOut
+  command resp port cmdResponseOut
+  event port logOut
+  text event port logTextOut
+  time get port timeCaller
+
+  @ Warm-restart the stick. Returns no command response because the stick resets.
+  sync command RESTART opcode 0x0
+
+  @ The stick is about to warm-restart
+  event Rebooting \
+    severity activity high id 0x0 format "Warm-restarting the stick"
+
+  @ The stick booted with its default link settings
+  event Booted(freq_hz: U32, sf: U8) \
+    severity activity high id 0x1 format "Booted at {} Hz, SF{}"
+}
+
 passive component QueueDepth {
+  command recv port cmdIn
+  command reg port cmdRegOut
+  command resp port cmdResponseOut
   event port logOut
   text event port logTextOut
   telemetry port tlmOut
   time get port timeCaller
 
+  @ Drop every frame waiting in the uplink queue
+  sync command FLUSH opcode 0x0
+
+  @ Uplink queue full, frame dropped
+  event QueueOverflow(overflows: U32) \
+    severity warning high id 0x0 format "Uplink queue full, dropped frame (total: {})" throttle 2
+
+  @ Uplink queue flushed by command
+  event QueueFlushed(dropped: U32) \
+    severity activity high id 0x1 format "Flushed {} queued uplink frames"
+
   @ Depth of queues of Fw::Buffer type
   telemetry buffQueueDepth: Svc.BuffQueueDepth id 0x1
+
+  @ Frames dropped because the uplink queue was full
+  telemetry QueueOverflows: U32 id 0x2 update on change
 }
+
+enum SendFailureCause : U8 {
+  TX_TIMEOUT = 0
+  SPI_ERROR = 1
+  PIN_ERROR = 2
+  RADIO_BUSY = 3
+  CHIP_ERROR = 4
+  CARRIER_UNSETTLED = 5
+  UNSUPPORTED = 6
+  INVALID_PAYLOAD = 7
+} default CHIP_ERROR
+
+enum ContinuousWaveState : U8 {
+  OFF = 0
+  ON = 1
+} default OFF
+
+enum ContinuousWaveRejectReason : U8 {
+  RADIO_BUSY = 0
+  UNSUPPORTED = 1
+  RADIO_FAILED = 2
+  TRANSMIT_DISABLED = 3
+} default RADIO_FAILED
 
 passive component Radio {
   command recv port cmdIn
@@ -93,17 +159,41 @@ passive component Radio {
   @ Set the LoRa spreading factor, 7 or 8. Both sticks must use the same one.
   sync command SET_SPREADING_FACTOR(sf: U8) opcode 0xA
 
+  @ Enable or disable uplink transmission
+  sync command TRANSMIT($state: TransmitState) opcode 0xB
+
+  @ Turn unmodulated continuous wave carrier on (bounded by duration_s) or off
+  sync command CONTINUOUS_WAVE($state: ContinuousWaveState, duration_s: U32) opcode 0xC
+
   @ Event to indicate configuration failure
   event ConfigurationFailed(mode: Zephyr.LoRaMode) \
     severity warning high id 0x0 format "Failed to configure LoRa into mode: {}" throttle 2
 
-  @ Event to indicate configuration failure
-  event SendFailed(status: I32) \
+  @ Event to indicate a failed radio send
+  event SendFailed(status: SendFailureCause) \
     severity warning high id 0x1 format "Failed to send LoRa message: {}" throttle 2
 
   @ Event to indicate allocation failure
   event AllocationFailed(allocation_size: FwSizeType) \
     severity warning high id 0x2 format "Failed to allocate buffer of: {} bytes" throttle 2
+
+  @ Uplink transmission enabled
+  event TransmitEnabled severity activity high id 0x5 format "Uplink transmission enabled"
+
+  @ Uplink transmission disabled
+  event TransmitDisabled severity activity high id 0x6 format "Uplink transmission disabled"
+
+  @ Uplink frame dropped while TX disabled
+  event TransmitDropped(dropped: U32) \
+    severity warning low id 0x7 format "Dropped uplink frame while TX disabled (total: {})" throttle 2
+
+  @ Continuous wave state changed
+  event ContinuousWaveChanged($state: ContinuousWaveState, duration_s: U32) \
+    severity activity high id 0x8 format "Continuous wave {} (duration {} s)"
+
+  @ Continuous wave command was rejected
+  event ContinuousWaveRejected(reason: ContinuousWaveRejectReason) \
+    severity warning low id 0x9 format "Continuous wave rejected: {}"
 
   @ Bytes received
   telemetry BytesReceived: FwSizeType id 0x0 update on change
@@ -119,6 +209,12 @@ passive component Radio {
 
   @ Last received SNR
   telemetry LastSnr: I8 id 0x4 update on change
+
+  @ Whether uplink transmission is enabled
+  telemetry TransmitState: TransmitState id 0x5 update on change
+
+  @ Whether continuous wave transmission is currently active
+  telemetry ContinuousWaveActive: ContinuousWaveState id 0x6 update on change
 }
 
 passive component FrameAccumulator {
@@ -171,4 +267,32 @@ passive component BootloaderTrigger {
   @ This board has no remote bootloader entry
   event BootloaderUnsupported \
     severity warning low id 0x4 format "This board cannot enter its bootloader remotely"
+}
+
+passive component Version {
+  command recv port cmdIn
+  command reg port cmdRegOut
+  command resp port cmdResponseOut
+  event port logOut
+  text event port logTextOut
+  telemetry port tlmOut
+  time get port timeCaller
+
+  @ Report the firmware version and board name
+  sync command VERSION opcode 0x0
+
+  @ Firmware commit hash (with -dirty when unclean)
+  event FirmwareVersion(version: string size 64) \
+    severity activity high id 0x0 format "firmware={}"
+
+  @ Board release name (matches crates/boards.toml)
+  event BoardName(board: string size 64) \
+    severity activity high id 0x1 format "board={}"
+
+  @ Emitted once at boot with the board name and firmware version
+  event BootVersion(board: string size 64, version: string size 64) \
+    severity activity high id 0x2 format "boot board={} firmware={}"
+
+  @ Firmware commit hash
+  telemetry FirmwareVersion: string size 64 id 0x0 update on change
 }

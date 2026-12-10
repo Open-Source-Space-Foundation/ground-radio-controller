@@ -41,14 +41,17 @@ pub const RADIO_INIT_ATTEMPTS: u8 = 3;
 /// Milliseconds between radio start attempts.
 pub const RADIO_INIT_RETRY_MS: u64 = 100;
 
-/// Longest wait for a `SET_FREQ` reply, in milliseconds.
-pub const SET_FREQ_REPLY_MS: u64 = 2_000;
+/// Longest wait for a radio command reply, in milliseconds.
+pub const RADIO_COMMAND_REPLY_MS: u64 = 2_000;
+
+/// Bounded wait to stop an active CW carrier before resetting or entering BOOTSEL.
+pub const RESET_STOP_CW_MS: u64 = 200;
 
 /// How long the bootloader stays armed, in seconds.
 pub const BOOTLOADER_ARM_WINDOW_S: u32 = 30;
 
-/// Longest wait for the TM frame with `EnteringBootloader` to leave before
-/// the stick resets anyway, in milliseconds.
+/// Longest wait for the TM frame with `EnteringBootloader` or `Rebooting` to
+/// leave before the stick resets anyway, in milliseconds.
 pub const RESET_FLUSH_DEADLINE_MS: u64 = 500;
 
 /// How long a TM frame may wait to fill before it is sent, in milliseconds.
@@ -56,3 +59,6 @@ pub const TM_FLUSH_MS: u64 = 10;
 
 /// Events of one kind raised before the next delivery clears them.
 pub const EVENT_THROTTLE: u8 = 2;
+
+/// Hard firmware cap on continuous wave duration, in seconds.
+pub const MAX_CW_DURATION_S: u32 = 30;

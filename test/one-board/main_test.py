@@ -6,14 +6,19 @@ import statistics
 import subprocess
 import time
 
+import bench
 import pytest
 from common import (
+    BOOT_FREQUENCY_HZ,
+    BOOT_SPREADING_FACTOR,
     MAX_LORA_DATA_FRAME_SIZE,
     TC_FRAME_OVERHEAD_SIZE,
     UPLINK_FRAME_BUFFERS,
     assert_no_warnings,
+    assert_version_matches,
     max_size_tc_frame,
     tc_frame,
+    warm_restart,
 )
 
 
@@ -123,6 +128,55 @@ def test_set_spreading_factor_outside_7_and_8_is_rejected(
     )
 
 
+def test_transmit_toggles_and_reports_state(fprime_test_api, data_port_one):
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["DISABLED"], timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TransmitDisabled", start=0, timeout=2
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="DISABLED",
+        start=0,
+        timeout=2,
+    )
+
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["ENABLED"], timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TransmitEnabled", start=0, timeout=2
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="ENABLED",
+        start=0,
+        timeout=2,
+    )
+
+
+@pytest.mark.reboots
+def test_transmit_boots_enabled_after_reset(fprime_test_api, sticks):
+    one = sticks["one"]
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.TRANSMIT", ["DISABLED"], timeout=2
+    )
+    fprime_test_api.clear_histories()
+
+    bench.reset(one)
+    bench.wait_for_ports(one)
+
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TransmitState",
+        value="ENABLED",
+        start=0,
+        timeout=10,
+    )
+
+
 def test_enter_bootloader_needs_arm(fprime_test_api, data_port_one, sticks):
     fprime_test_api.send_command(
         "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER",
@@ -181,4 +235,86 @@ def test_enter_bootloader_reboots_into_bootsel(fprime_test_api, data_port_one, s
         check=True,
         capture_output=True,
         timeout=30,
+    )
+
+
+@pytest.mark.reboots
+def test_restart_warm_reboots_and_restores_defaults(fprime_test_api, sticks):
+    warm_restart(fprime_test_api, sticks["one"])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.fatalHandler.Booted",
+        args=[BOOT_FREQUENCY_HZ, BOOT_SPREADING_FACTOR],
+        start=0,
+        timeout=2,
+    )
+
+
+def test_version_command_reports_embedded_hash(fprime_test_api, data_port_one, sticks):
+    assert_version_matches(fprime_test_api, sticks["one"])
+
+
+@pytest.mark.reboots
+def test_boot_version_event_is_emitted_after_reset(fprime_test_api, sticks):
+    one = sticks["one"]
+    expected = bench.firmware_version(bench.elf(one))
+    fprime_test_api.clear_histories()
+
+    bench.reset(one)
+    bench.wait_for_ports(one)
+
+    assert fprime_test_api.await_event(
+        "CdhCore.version.BootVersion",
+        args=[one.build, expected],
+        start=0,
+        timeout=10,
+    )
+
+
+def test_continuous_wave_times_out_automatically(fprime_test_api, data_port_one):
+    tlm_start = fprime_test_api.get_telemetry_test_history().size()
+    ev_start = fprime_test_api.get_event_test_history().size()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.CONTINUOUS_WAVE", ["ON", 2], timeout=5
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="ON",
+        start=tlm_start,
+        timeout=5,
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.ContinuousWaveChanged",
+        args=["OFF", 0],
+        start=ev_start,
+        timeout=5,
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="OFF",
+        start=tlm_start,
+        timeout=5,
+    )
+
+
+def test_continuous_wave_stops_on_off_command(fprime_test_api, data_port_one):
+    on_start = fprime_test_api.get_telemetry_test_history().size()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.CONTINUOUS_WAVE", ["ON", 30], timeout=5
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="ON",
+        start=on_start,
+        timeout=5,
+    )
+    off_start = fprime_test_api.get_telemetry_test_history().size()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.CONTINUOUS_WAVE", ["OFF", 0], timeout=5
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.ContinuousWaveActive",
+        value="OFF",
+        start=off_start,
+        timeout=5,
     )

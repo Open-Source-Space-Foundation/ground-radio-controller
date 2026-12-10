@@ -119,6 +119,27 @@ pub struct RxMeta {
     pub snr_db: i8,
 }
 
+/// Broad cause of a radio driver failure, independent of the chip family.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RadioErrorKind {
+    /// An SPI transfer failed.
+    Spi,
+    /// A control or interrupt pin failed.
+    Pin,
+    /// The chip stayed busy past its deadline.
+    Busy,
+    /// The chip rejected a command or did not report completion.
+    Chip,
+    /// The requested PHY or setting is not supported by this driver.
+    Unsupported,
+}
+
+/// Classifies a driver error into a chip-independent [`RadioErrorKind`].
+pub trait ErrorKind {
+    /// The broad cause of this error.
+    fn kind(&self) -> RadioErrorKind;
+}
+
 /// A LoRa radio the stick's task drives.
 ///
 /// Every method that waits is safe to cancel while it waits, except where
@@ -128,7 +149,7 @@ pub struct RxMeta {
 #[allow(async_fn_in_trait)] // the tasks are single-threaded: no Send bound needed
 pub trait Radio {
     /// What a failed command reports.
-    type Error: core::fmt::Debug;
+    type Error: core::fmt::Debug + ErrorKind;
 
     /// Resets the chip and configures it for the PHY, ready for `start_rx`.
     async fn init(&mut self) -> Result<(), Self::Error>;
@@ -158,6 +179,13 @@ pub trait Radio {
 
     /// Reads what `irq` signalled. `Ok(None)` when it was not a good packet.
     async fn read_packet(&mut self, buf: &mut [u8]) -> Result<Option<RxMeta>, Self::Error>;
+
+    /// Starts transmitting an unmodulated continuous wave carrier on the
+    /// current frequency.
+    async fn start_cw(&mut self) -> Result<(), Self::Error>;
+
+    /// Stops continuous wave transmission and restores LoRa standby.
+    async fn stop_cw(&mut self) -> Result<(), Self::Error>;
 }
 
 #[cfg(test)]

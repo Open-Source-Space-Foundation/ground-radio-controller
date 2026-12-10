@@ -2,8 +2,10 @@
 //! and telemetry it raises, and what is left for the tasks to carry out.
 
 use crate::bootloader::{Bootloader, Input, Outcome};
-use crate::config::{BOOTLOADER_ARM_WINDOW_S, SPREADING_FACTORS};
-use grc_fprime::{CmdResponse, Command, Event, Rejection, Telemetry};
+use crate::config::{BOOTLOADER_ARM_WINDOW_S, MAX_CW_DURATION_S, SPREADING_FACTORS};
+use grc_fprime::{
+    CmdResponse, Command, ContinuousWaveState, Event, Rejection, Telemetry, TransmitState,
+};
 
 /// Something the control task reports to the GDS.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -14,24 +16,51 @@ pub enum Report {
     Telemetry(Telemetry),
 }
 
+/// A command delegated to the radio task.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RadioOp {
+    /// Retune the radio to this range-checked frequency in hertz.
+    SetFreq(u32),
+    /// Change the LoRa spreading factor (range-checked).
+    SetSpreadingFactor(u8),
+    /// Enable or disable uplink transmission.
+    SetTransmit(bool),
+    /// Start an unmodulated continuous wave carrier for a clamped duration in seconds.
+    StartCw {
+        /// Clamped duration in seconds (`1..=MAX_CW_DURATION_S`).
+        duration_s: u32,
+    },
+    /// Stop any active continuous wave carrier.
+    StopCw,
+}
+
+impl RadioOp {
+    /// The dictionary opcode answered once this radio operation finishes.
+    #[must_use]
+    pub const fn opcode(self) -> u32 {
+        match self {
+            Self::SetFreq(_) => grc_fprime::opcode::SET_FREQ,
+            Self::SetSpreadingFactor(_) => grc_fprime::opcode::SET_SPREADING_FACTOR,
+            Self::SetTransmit(_) => grc_fprime::opcode::TRANSMIT,
+            Self::StartCw { .. } | Self::StopCw => grc_fprime::opcode::CONTINUOUS_WAVE,
+        }
+    }
+}
+
 /// What the tasks must do after a command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Effect {
     /// Nothing more.
     None,
-    /// Retune the radio, then call [`Control::set_freq_done`].
-    SetFreq {
-        /// The frequency in hertz, already range-checked.
-        freq_hz: u32,
-    },
-    /// Change the spreading factor, then call
-    /// [`Control::set_spreading_factor_done`].
-    SetSpreadingFactor {
-        /// The spreading factor, already range-checked.
-        sf: u8,
-    },
+    /// Run a radio command, then call [`Control::radio_op_done`].
+    Radio(RadioOp),
     /// Flush the TM frame, then reboot into BOOTSEL (section 6.3).
     EnterBootsel,
+    /// Flush the TM frame, then warm-restart the stick.
+    Restart,
+    /// Drop every frame waiting in the uplink queue, then call
+    /// [`Control::flush_uplink_done`].
+    FlushUplink,
 }
 
 /// Command handling state.
@@ -42,6 +71,8 @@ pub struct Control {
     freq_range_hz: (u32, u32),
     /// Whether the board can reboot into its bootloader on command.
     bootloader_entry: bool,
+    board_name: &'static str,
+    version: &'static str,
 }
 
 impl Control {
@@ -54,7 +85,17 @@ impl Control {
             dispatched: 0,
             freq_range_hz,
             bootloader_entry: true,
+            board_name: "",
+            version: "",
         }
+    }
+
+    /// Sets the board release name and firmware version reported by `VERSION`.
+    #[must_use]
+    pub const fn with_identity(mut self, board_name: &'static str, version: &'static str) -> Self {
+        self.board_name = board_name;
+        self.version = version;
+        self
     }
 
     /// For a board that cannot reboot into its bootloader (the v3): a
@@ -101,13 +142,29 @@ impl Control {
                 complete(opcode, CmdResponse::Ok, report);
                 Effect::None
             }
+            Command::Restart => {
+                // No response: the stick is about to reset.
+                report(Report::Event(Event::Rebooting));
+                Effect::Restart
+            }
+            Command::Version => {
+                report(Report::Event(Event::FirmwareVersion {
+                    version: self.version,
+                }));
+                report(Report::Event(Event::BoardName {
+                    board: self.board_name,
+                }));
+                report(Report::Telemetry(Telemetry::FirmwareVersion(self.version)));
+                complete(opcode, CmdResponse::Ok, report);
+                Effect::None
+            }
             Command::SetFreq { freq_hz } => {
                 let (low, high) = self.freq_range_hz;
                 if freq_hz < low || freq_hz > high {
                     complete(opcode, CmdResponse::ValidationError, report);
                     Effect::None
                 } else {
-                    Effect::SetFreq { freq_hz }
+                    Effect::Radio(RadioOp::SetFreq(freq_hz))
                 }
             }
             Command::SetSpreadingFactor { sf } => {
@@ -116,36 +173,49 @@ impl Control {
                     complete(opcode, CmdResponse::ValidationError, report);
                     Effect::None
                 } else {
-                    Effect::SetSpreadingFactor { sf }
+                    Effect::Radio(RadioOp::SetSpreadingFactor(sf))
                 }
             }
+            Command::Transmit { state } => {
+                Effect::Radio(RadioOp::SetTransmit(state == TransmitState::Enabled))
+            }
+            Command::ContinuousWave { state, duration_s } => match state {
+                ContinuousWaveState::On => {
+                    if duration_s == 0 {
+                        complete(opcode, CmdResponse::ValidationError, report);
+                        Effect::None
+                    } else {
+                        Effect::Radio(RadioOp::StartCw {
+                            duration_s: duration_s.min(MAX_CW_DURATION_S),
+                        })
+                    }
+                }
+                ContinuousWaveState::Off => Effect::Radio(RadioOp::StopCw),
+            },
             Command::ArmBootloader { key } => {
                 self.bootloader_command(Input::Arm { key }, opcode, now_ms, report)
             }
             Command::TriggerBootloader { key } => {
                 self.bootloader_command(Input::Trigger { key }, opcode, now_ms, report)
             }
+            Command::FlushUplink => Effect::FlushUplink,
         }
     }
 
-    /// Answers a `SET_FREQ` the radio task has finished.
-    pub fn set_freq_done(&self, retuned: bool, report: &mut impl FnMut(Report)) {
-        let response = if retuned {
-            CmdResponse::Ok
-        } else {
-            CmdResponse::ExecutionError
-        };
-        complete(grc_fprime::opcode::SET_FREQ, response, report);
+    /// Answers a `FLUSH` after the control task has drained the uplink queue.
+    pub fn flush_uplink_done(&self, dropped: u32, report: &mut impl FnMut(Report)) {
+        report(Report::Event(Event::QueueFlushed { dropped }));
+        complete(grc_fprime::opcode::FLUSH, CmdResponse::Ok, report);
     }
 
-    /// Answers a `SET_SPREADING_FACTOR` the radio task has finished.
-    pub fn set_spreading_factor_done(&self, changed: bool, report: &mut impl FnMut(Report)) {
-        let response = if changed {
+    /// Answers a [`RadioOp`] the radio task has finished.
+    pub fn radio_op_done(&self, op: RadioOp, ok: bool, report: &mut impl FnMut(Report)) {
+        let response = if ok {
             CmdResponse::Ok
         } else {
             CmdResponse::ExecutionError
         };
-        complete(grc_fprime::opcode::SET_SPREADING_FACTOR, response, report);
+        complete(op.opcode(), response, report);
     }
 
     fn dispatch(&mut self, opcode: u32, report: &mut impl FnMut(Report)) {
@@ -257,6 +327,47 @@ mod tests {
     }
 
     #[test]
+    fn restart_reports_rebooting_without_a_response() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(&mut control, Ok(Command::Restart), 0);
+        assert_eq!(effect, Effect::Restart);
+        assert_eq!(
+            events(&reports),
+            [
+                Event::OpCodeDispatched {
+                    opcode: opcode::RESTART,
+                    port: 0
+                },
+                Event::Rebooting,
+            ]
+        );
+    }
+
+    #[test]
+    fn version_reports_firmware_version_board_name_telemetry_and_completes() {
+        let hash = "0123456789abcdef0123456789abcdef01234567-dirty";
+        let board = "proves_radio_stick_v2";
+        let mut control = Control::new(KEY, RANGE).with_identity(board, hash);
+        let (effect, reports) = run(&mut control, Ok(Command::Version), 0);
+        assert_eq!(effect, Effect::None);
+        assert_eq!(
+            events(&reports),
+            [
+                Event::OpCodeDispatched {
+                    opcode: opcode::VERSION,
+                    port: 0
+                },
+                Event::FirmwareVersion { version: hash },
+                Event::BoardName { board },
+                Event::OpCodeCompleted {
+                    opcode: opcode::VERSION
+                },
+            ]
+        );
+        assert!(reports.contains(&Report::Telemetry(Telemetry::FirmwareVersion(hash))));
+    }
+
+    #[test]
     fn commands_dispatched_counts_up_and_is_reported_when_it_changes() {
         let mut control = Control::new(KEY, RANGE);
         run(&mut control, Ok(Command::NoOp), 0);
@@ -274,12 +385,7 @@ mod tests {
             }),
             0,
         );
-        assert_eq!(
-            effect,
-            Effect::SetFreq {
-                freq_hz: 437_000_000
-            }
-        );
+        assert_eq!(effect, Effect::Radio(RadioOp::SetFreq(437_000_000)));
         assert_eq!(events(&reports).len(), 1, "the reply waits for the radio");
     }
 
@@ -304,7 +410,7 @@ mod tests {
         let mut control = Control::new(KEY, RANGE);
         for freq_hz in [410_000_000, 493_000_000] {
             let (effect, _) = run(&mut control, Ok(Command::SetFreq { freq_hz }), 0);
-            assert_eq!(effect, Effect::SetFreq { freq_hz });
+            assert_eq!(effect, Effect::Radio(RadioOp::SetFreq(freq_hz)));
         }
     }
 
@@ -312,7 +418,7 @@ mod tests {
     fn a_finished_set_freq_is_answered() {
         let control = Control::new(KEY, RANGE);
         let mut ok = Vec::new();
-        control.set_freq_done(true, &mut |r| ok.push(r));
+        control.radio_op_done(RadioOp::SetFreq(437_000_000), true, &mut |r| ok.push(r));
         assert_eq!(
             ok,
             [Report::Event(Event::OpCodeCompleted {
@@ -320,7 +426,9 @@ mod tests {
             })]
         );
         let mut failed = Vec::new();
-        control.set_freq_done(false, &mut |r| failed.push(r));
+        control.radio_op_done(RadioOp::SetFreq(437_000_000), false, &mut |r| {
+            failed.push(r)
+        });
         assert_eq!(
             failed,
             [Report::Event(Event::OpCodeError {
@@ -335,7 +443,7 @@ mod tests {
         let mut control = Control::new(KEY, RANGE);
         for sf in [7, 8] {
             let (effect, _) = run(&mut control, Ok(Command::SetSpreadingFactor { sf }), 0);
-            assert_eq!(effect, Effect::SetSpreadingFactor { sf });
+            assert_eq!(effect, Effect::Radio(RadioOp::SetSpreadingFactor(sf)));
         }
     }
 
@@ -359,7 +467,7 @@ mod tests {
     fn a_finished_spreading_factor_change_is_answered() {
         let control = Control::new(KEY, RANGE);
         let mut ok = Vec::new();
-        control.set_spreading_factor_done(true, &mut |r| ok.push(r));
+        control.radio_op_done(RadioOp::SetSpreadingFactor(7), true, &mut |r| ok.push(r));
         assert_eq!(
             ok,
             [Report::Event(Event::OpCodeCompleted {
@@ -372,11 +480,58 @@ mod tests {
     fn a_failed_spreading_factor_change_is_an_execution_error() {
         let control = Control::new(KEY, RANGE);
         let mut failed = Vec::new();
-        control.set_spreading_factor_done(false, &mut |r| failed.push(r));
+        control.radio_op_done(RadioOp::SetSpreadingFactor(7), false, &mut |r| {
+            failed.push(r)
+        });
         assert_eq!(
             failed,
             [Report::Event(Event::OpCodeError {
                 opcode: opcode::SET_SPREADING_FACTOR,
+                response: CmdResponse::ExecutionError
+            })]
+        );
+    }
+
+    #[test]
+    fn transmit_asks_the_radio_task_to_toggle_tx() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(
+            &mut control,
+            Ok(Command::Transmit {
+                state: TransmitState::Disabled,
+            }),
+            0,
+        );
+        assert_eq!(effect, Effect::Radio(RadioOp::SetTransmit(false)));
+        assert_eq!(events(&reports).len(), 1, "the reply waits for the radio");
+
+        let (effect, _) = run(
+            &mut control,
+            Ok(Command::Transmit {
+                state: TransmitState::Enabled,
+            }),
+            1,
+        );
+        assert_eq!(effect, Effect::Radio(RadioOp::SetTransmit(true)));
+    }
+
+    #[test]
+    fn a_finished_transmit_command_is_answered() {
+        let control = Control::new(KEY, RANGE);
+        let mut ok = Vec::new();
+        control.radio_op_done(RadioOp::SetTransmit(false), true, &mut |r| ok.push(r));
+        assert_eq!(
+            ok,
+            [Report::Event(Event::OpCodeCompleted {
+                opcode: opcode::TRANSMIT
+            })]
+        );
+        let mut failed = Vec::new();
+        control.radio_op_done(RadioOp::SetTransmit(false), false, &mut |r| failed.push(r));
+        assert_eq!(
+            failed,
+            [Report::Event(Event::OpCodeError {
+                opcode: opcode::TRANSMIT,
                 response: CmdResponse::ExecutionError
             })]
         );
@@ -515,6 +670,102 @@ mod tests {
                     response: CmdResponse::ExecutionError
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn flush_uplink_returns_effect_and_completes_with_dropped_count() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(&mut control, Ok(Command::FlushUplink), 0);
+        assert_eq!(effect, Effect::FlushUplink);
+        assert_eq!(
+            events(&reports),
+            [Event::OpCodeDispatched {
+                opcode: opcode::FLUSH,
+                port: 0
+            }]
+        );
+
+        let mut done = Vec::new();
+        control.flush_uplink_done(5, &mut |r| done.push(r));
+        assert_eq!(
+            events(&done),
+            [
+                Event::QueueFlushed { dropped: 5 },
+                Event::OpCodeCompleted {
+                    opcode: opcode::FLUSH
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn continuous_wave_on_rejects_zero_duration_and_clamps_above_max() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(
+            &mut control,
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::On,
+                duration_s: 0,
+            }),
+            0,
+        );
+        assert_eq!(effect, Effect::None);
+        assert_eq!(
+            events(&reports).last(),
+            Some(&Event::OpCodeError {
+                opcode: opcode::CONTINUOUS_WAVE,
+                response: CmdResponse::ValidationError,
+            })
+        );
+
+        let (effect, _) = run(
+            &mut control,
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::On,
+                duration_s: MAX_CW_DURATION_S + 100,
+            }),
+            1,
+        );
+        assert_eq!(
+            effect,
+            Effect::Radio(RadioOp::StartCw {
+                duration_s: MAX_CW_DURATION_S,
+            })
+        );
+
+        let (effect, _) = run(
+            &mut control,
+            Ok(Command::ContinuousWave {
+                state: ContinuousWaveState::Off,
+                duration_s: 99,
+            }),
+            2,
+        );
+        assert_eq!(effect, Effect::Radio(RadioOp::StopCw));
+    }
+
+    #[test]
+    fn a_finished_continuous_wave_is_answered() {
+        let control = Control::new(KEY, RANGE);
+        let mut ok = Vec::new();
+        control.radio_op_done(RadioOp::StartCw { duration_s: 5 }, true, &mut |r| {
+            ok.push(r)
+        });
+        assert_eq!(
+            ok,
+            [Report::Event(Event::OpCodeCompleted {
+                opcode: opcode::CONTINUOUS_WAVE
+            })]
+        );
+        let mut failed = Vec::new();
+        control.radio_op_done(RadioOp::StopCw, false, &mut |r| failed.push(r));
+        assert_eq!(
+            failed,
+            [Report::Event(Event::OpCodeError {
+                opcode: opcode::CONTINUOUS_WAVE,
+                response: CmdResponse::ExecutionError
+            })]
         );
     }
 }
