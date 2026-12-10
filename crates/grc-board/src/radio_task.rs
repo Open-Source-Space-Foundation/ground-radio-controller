@@ -3,9 +3,8 @@
 //! real events and carries out the action it returns.
 
 use crate::bus::{Bus, Packet, RadioRequest, now_ms};
-use core::pin::pin;
 use core::sync::atomic::{AtomicU32, Ordering};
-use embassy_futures::select::{Either, Either4, select, select4};
+use embassy_futures::select::{Either4, select4};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use grc_fprime::{
     ContinuousWaveRejectReason, ContinuousWaveState, Event, LoRaMode, SendFailureCause, Telemetry,
@@ -13,8 +12,8 @@ use grc_fprime::{
 };
 use grc_radio::{ErrorKind, Radio, RadioErrorKind};
 use grc_stick::config::{
-    BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_CW_DURATION_S, MAX_LORA_PAYLOAD,
-    RADIO_INIT_ATTEMPTS, RADIO_INIT_RETRY_MS,
+    BOOT_SPREADING_FACTOR, EVENT_THROTTLE, MAX_LORA_PAYLOAD, RADIO_INIT_ATTEMPTS,
+    RADIO_INIT_RETRY_MS,
 };
 use grc_stick::control::{RadioOp, Report};
 use grc_stick::link::{build_packet, strip_header};
@@ -187,56 +186,24 @@ async fn uplink<R: Radio>(
             let len = bus
                 .pool
                 .lock(|pool| build_packet(pool.borrow().get(handle), &mut packet));
-            let mut pending_cmd: Option<RadioRequest> = None;
             let sent: Result<usize, SendFailureCause> = match len.and_then(|len| packet.get(..len))
             {
                 Some(_) if !on_carrier => Err(SendFailureCause::CarrierUnsettled),
-                Some(bytes) => {
-                    if GRC_INJECT_TX_TIMEOUT.swap(0, Ordering::AcqRel) != 0 {
-                        defmt::warn!("radio send: timed out (injected)");
-                        Err(SendFailureCause::TxTimeout)
-                    } else {
-                        let mut send_fut = pin!(with_timeout(TX_TIMEOUT, radio.send(bytes)));
-                        loop {
-                            match select(send_fut.as_mut(), async {
-                                if pending_cmd.is_none() {
-                                    bus.radio_command.receive().await
-                                } else {
-                                    core::future::pending().await
-                                }
-                            })
-                            .await
-                            {
-                                Either::First(Ok(Ok(()))) => break Ok(bytes.len()),
-                                Either::First(Ok(Err(error))) => {
-                                    defmt::warn!("radio send: {}", defmt::Debug2Format(&error));
-                                    break Err(failure_cause(error.kind()));
-                                }
-                                Either::First(Err(_timed_out)) => {
-                                    defmt::warn!("radio send: timed out");
-                                    break Err(SendFailureCause::TxTimeout);
-                                }
-                                Either::Second(req) => {
-                                    if now_ms() >= req.deadline_ms {
-                                        bus.radio_reply.signal((req.seq, false));
-                                    } else if let RadioOp::StartCw { duration_s } = req.op {
-                                        let duration_ms =
-                                            u64::from(duration_s).saturating_mul(1_000);
-                                        if let Action::RejectCw(reason) =
-                                            machine.step(Input::StartCw { duration_ms }, now_ms())
-                                        {
-                                            reject_cw(bus, req.seq, reason);
-                                        } else {
-                                            bus.radio_reply.signal((req.seq, false));
-                                        }
-                                    } else {
-                                        pending_cmd = Some(req);
-                                    }
-                                }
-                            }
-                        }
-                    }
+                Some(_) if GRC_INJECT_TX_TIMEOUT.swap(0, Ordering::AcqRel) != 0 => {
+                    defmt::warn!("radio send: timed out (injected)");
+                    Err(SendFailureCause::TxTimeout)
                 }
+                Some(bytes) => match with_timeout(TX_TIMEOUT, radio.send(bytes)).await {
+                    Ok(Ok(())) => Ok(bytes.len()),
+                    Ok(Err(error)) => {
+                        defmt::warn!("radio send: {}", defmt::Debug2Format(&error));
+                        Err(failure_cause(error.kind()))
+                    }
+                    Err(_timed_out) => {
+                        defmt::warn!("radio send: timed out");
+                        Err(SendFailureCause::TxTimeout)
+                    }
+                },
                 None => Err(SendFailureCause::InvalidPayload),
             };
             bus.pool.lock(|pool| pool.borrow_mut().release(handle));
@@ -259,9 +226,6 @@ async fn uplink<R: Radio>(
                         bus.report(Report::Event(Event::SendFailed { status: cause }));
                     }
                 }
-            }
-            if let Some(req) = pending_cmd {
-                handle_command(radio, machine, stats, bus, req).await;
             }
         }
         Action::DropTxDisabled => {
@@ -474,12 +438,7 @@ async fn start_cw<R: Radio>(
     duration_s: u32,
     deadline_ms: u64,
 ) {
-    if !radio.supports_cw() {
-        reject_cw(bus, seq, ContinuousWaveRejectReason::Unsupported);
-        return;
-    }
-    let bounded_s = duration_s.min(MAX_CW_DURATION_S);
-    let duration_ms = u64::from(bounded_s).saturating_mul(1_000);
+    let duration_ms = u64::from(duration_s).saturating_mul(1_000);
     match machine.step(Input::StartCw { duration_ms }, now_ms()) {
         Action::StartCw => {
             let ready = settle(radio, stats).await;
@@ -488,7 +447,7 @@ async fn start_cw<R: Radio>(
             if kept {
                 bus.report(Report::Event(Event::ContinuousWaveChanged {
                     state: ContinuousWaveState::On,
-                    duration_s: bounded_s,
+                    duration_s,
                 }));
                 bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
                     ContinuousWaveState::On,
@@ -506,7 +465,7 @@ async fn start_cw<R: Radio>(
         Action::ExtendCw => {
             bus.report(Report::Event(Event::ContinuousWaveChanged {
                 state: ContinuousWaveState::On,
-                duration_s: bounded_s,
+                duration_s,
             }));
             bus.radio_reply.signal((seq, true));
         }
@@ -663,6 +622,7 @@ async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::pin::pin;
     use embassy_futures::poll_once;
     use embassy_time::MockDriver;
     use grc_radio::fake::FakeRadio;

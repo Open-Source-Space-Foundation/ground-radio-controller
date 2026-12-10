@@ -8,7 +8,7 @@
 //! every 5 ms, up to 10 times, and then the stick resets. Today a failed
 //! re-arm leaves the radio deaf until the next send or command.
 
-use crate::config::{MAX_CW_DURATION_MS, RX_REARM_DELAY_MS, RX_REARM_RETRIES};
+use crate::config::{RX_REARM_DELAY_MS, RX_REARM_RETRIES};
 use grc_fprime::ContinuousWaveRejectReason;
 
 /// Where the radio task is.
@@ -239,13 +239,13 @@ impl Machine {
             ) if !self.tx_enabled => Action::RejectCw(ContinuousWaveRejectReason::TransmitDisabled),
             (State::Listening | State::ReArmWait { .. }, Input::StartCw { duration_ms }) => {
                 self.state = State::ContinuousWave {
-                    deadline_ms: now_ms.saturating_add(duration_ms.min(MAX_CW_DURATION_MS)),
+                    deadline_ms: now_ms.saturating_add(duration_ms),
                 };
                 Action::StartCw
             }
             (State::ContinuousWave { .. }, Input::StartCw { duration_ms }) => {
                 self.state = State::ContinuousWave {
-                    deadline_ms: now_ms.saturating_add(duration_ms.min(MAX_CW_DURATION_MS)),
+                    deadline_ms: now_ms.saturating_add(duration_ms),
                 };
                 Action::ExtendCw
             }
@@ -727,31 +727,18 @@ mod tests {
     }
 
     #[test]
-    fn continuous_wave_starts_clamped_and_stops_at_deadline() {
+    fn continuous_wave_stops_at_deadline() {
         let mut machine = Machine::new();
         assert_eq!(
-            machine.step(
-                Input::StartCw {
-                    duration_ms: MAX_CW_DURATION_MS + 10_000,
-                },
-                1_000
-            ),
+            machine.step(Input::StartCw { duration_ms: 5_000 }, 1_000),
             Action::StartCw
         );
         assert_eq!(
             machine.state(),
-            State::ContinuousWave {
-                deadline_ms: 1_000 + MAX_CW_DURATION_MS,
-            }
+            State::ContinuousWave { deadline_ms: 6_000 }
         );
-        assert_eq!(
-            machine.step(Input::Tick, 1_000 + MAX_CW_DURATION_MS - 1),
-            Action::None
-        );
-        assert_eq!(
-            machine.step(Input::Tick, 1_000 + MAX_CW_DURATION_MS),
-            Action::StopCw
-        );
+        assert_eq!(machine.step(Input::Tick, 6_000 - 1), Action::None);
+        assert_eq!(machine.step(Input::Tick, 6_000), Action::StopCw);
         assert_eq!(machine.state(), State::Listening);
     }
 

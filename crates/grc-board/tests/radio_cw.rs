@@ -1,4 +1,4 @@
-//! Continuous-wave carrier control, timeout, safety interlock, and busy-rejection tests.
+//! Continuous-wave carrier control, timeout, safety interlock, and ordering tests.
 
 mod common;
 
@@ -17,7 +17,7 @@ use grc_board::radio_task::run;
 use grc_fprime::{ContinuousWaveRejectReason, ContinuousWaveState, Event, Telemetry};
 use grc_radio::fake::{Call, Failure, FakeRadio};
 use grc_radio::{Radio, RxMeta};
-use grc_stick::config::{BOOT_FREQUENCY_HZ, MAX_CW_DURATION_S};
+use grc_stick::config::BOOT_FREQUENCY_HZ;
 use grc_stick::control::{RadioOp, Report};
 
 #[test]
@@ -125,42 +125,6 @@ fn continuous_wave_stops_automatically_at_duration() {
 }
 
 #[test]
-fn continuous_wave_clamps_duration_to_max() {
-    let _clock = serial();
-    let bus = Bus::new();
-    let radio = RefCell::new(FakeRadio::new());
-    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
-    assert!(poll_once(task.as_mut()).is_pending());
-    drain_reports(&bus);
-
-    assert!(send_cmd(
-        &mut task,
-        &bus,
-        21,
-        RadioOp::StartCw {
-            duration_s: MAX_CW_DURATION_S + 50,
-        }
-    ));
-    let reports = drain_reports(&bus);
-    assert!(
-        reports.contains(&Report::Event(Event::ContinuousWaveChanged {
-            state: ContinuousWaveState::On,
-            duration_s: MAX_CW_DURATION_S,
-        }))
-    );
-
-    MockDriver::get().advance(Duration::from_millis(
-        u64::from(MAX_CW_DURATION_S) * 1_000 - 1,
-    ));
-    assert!(poll_once(task.as_mut()).is_pending());
-    assert!(!calls(&radio).contains(&Call::StopCw));
-
-    MockDriver::get().advance(Duration::from_millis(1));
-    assert!(poll_once(task.as_mut()).is_pending());
-    assert!(calls(&radio).contains(&Call::StopCw));
-}
-
-#[test]
 fn continuous_wave_refresh_extends_deadline_without_restarting_hardware() {
     let _clock = serial();
     let bus = Bus::new();
@@ -195,24 +159,6 @@ fn continuous_wave_refresh_extends_deadline_without_restarting_hardware() {
     MockDriver::get().advance(Duration::from_millis(1));
     assert!(poll_once(task.as_mut()).is_pending());
     assert!(calls(&radio).contains(&Call::StopCw));
-}
-
-#[test]
-fn continuous_wave_is_rejected_on_unsupported_radio() {
-    let _clock = serial();
-    let bus = Bus::new();
-    let mut fake = FakeRadio::new();
-    fake.supports_cw = false;
-    let radio = RefCell::new(fake);
-    send_request(&bus, 22, RadioOp::StartCw { duration_s: 5 }, u64::MAX);
-    run_shared(&radio, &bus, 1, 0);
-    assert_eq!(bus.radio_reply.try_take(), Some((22, false)));
-    assert!(!calls(&radio).contains(&Call::StartCw));
-    assert!(
-        drain_reports(&bus).contains(&Report::Event(Event::ContinuousWaveRejected {
-            reason: ContinuousWaveRejectReason::Unsupported,
-        }))
-    );
 }
 
 #[test]
@@ -377,7 +323,7 @@ fn continuous_wave_is_rejected_when_transmit_is_disabled_and_stopped_by_tx_disab
 }
 
 #[test]
-fn continuous_wave_is_rejected_immediately_while_send_is_in_flight() {
+fn continuous_wave_requested_mid_send_starts_after_the_send() {
     struct GatedSendRadio {
         release_send: RefCell<bool>,
         sends_completed: RefCell<u32>,
@@ -436,27 +382,19 @@ fn continuous_wave_is_rejected_immediately_while_send_is_in_flight() {
     assert!(poll_once(task.as_mut()).is_pending());
     assert_eq!(*radio.sends_completed.borrow(), 0);
 
-    // Send StartCw while send() is still suspended: rejected immediately.
-    assert!(!send_cmd(
-        &mut task,
-        &bus,
-        40,
-        RadioOp::StartCw { duration_s: 5 }
-    ));
-    assert!(
-        drain_reports(&bus).contains(&Report::Event(Event::ContinuousWaveRejected {
-            reason: ContinuousWaveRejectReason::RadioBusy,
-        }))
-    );
-    assert_eq!(*radio.sends_completed.borrow(), 0);
-
-    // Also queue a non-CW command mid-send and release send(): both complete cleanly.
-    send_request(&bus, 41, RadioOp::SetTransmit(false), u64::MAX);
+    // A StartCw that arrives mid-send waits for the send to finish.
+    send_request(&bus, 40, RadioOp::StartCw { duration_s: 5 }, u64::MAX);
     assert!(poll_once(task.as_mut()).is_pending());
     assert!(bus.radio_reply.try_take().is_none());
 
     *radio.release_send.borrow_mut() = true;
     assert!(poll_once(task.as_mut()).is_pending());
     assert_eq!(*radio.sends_completed.borrow(), 1);
-    assert_eq!(bus.radio_reply.try_take(), Some((41, true)));
+    assert_eq!(bus.radio_reply.try_take(), Some((40, true)));
+    assert!(
+        drain_reports(&bus).contains(&Report::Event(Event::ContinuousWaveChanged {
+            state: ContinuousWaveState::On,
+            duration_s: 5,
+        }))
+    );
 }

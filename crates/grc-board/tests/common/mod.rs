@@ -175,10 +175,6 @@ impl Radio for Shared<'_> {
         self.0.borrow_mut().read_packet(buf).await
     }
 
-    fn supports_cw(&self) -> bool {
-        self.0.borrow().supports_cw()
-    }
-
     async fn start_cw(&mut self) -> Result<(), Failure> {
         MockDriver::get().advance(Duration::from_millis(START_CW_MS.get()));
         self.0.borrow_mut().start_cw().await

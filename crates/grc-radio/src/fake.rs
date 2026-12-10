@@ -62,8 +62,6 @@ pub struct FakeRadio {
     pub fail_set_frequency_to: Option<u32>,
     /// Fail the next `set_spreading_factor` to this one, once.
     pub fail_set_spreading_factor_to: Option<u8>,
-    /// Whether this fake reports continuous wave support.
-    pub supports_cw: bool,
     /// Fail the next `start_cw`.
     pub fail_start_cw: bool,
     /// Fail the next `stop_cw`.
@@ -95,7 +93,6 @@ impl FakeRadio {
             fail_read: false,
             fail_set_frequency_to: None,
             fail_set_spreading_factor_to: None,
-            supports_cw: true,
             fail_start_cw: false,
             fail_stop_cw: false,
         }
@@ -237,10 +234,6 @@ impl Radio for FakeRadio {
             rssi_dbm: -60,
             snr_db: 8,
         }))
-    }
-
-    fn supports_cw(&self) -> bool {
-        self.supports_cw
     }
 
     async fn start_cw(&mut self) -> Result<(), Failure> {
