@@ -71,9 +71,9 @@ embassy-stm32 = { version = "0.6", features = [
   "defmt",
 ] }
 embassy-time = { version = "0.5", features = ["defmt"] }
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 embassy-embedded-hal = "0.6"
-embassy-usb = { version = "0.6", features = ["defmt"] }
+embassy-usb = { version = "0.7", features = ["defmt"] }
 static_cell = "2"
 tracing = { version = "0.1", default-features = false }
 tracing-core = { version = "0.1", default-features = false }
