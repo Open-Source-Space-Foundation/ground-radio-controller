@@ -1304,6 +1304,18 @@
       "id" : 268529670,
       "telemetryUpdate" : "on change",
       "annotation" : "Whether continuous wave transmission is currently active"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.LastFreqError",
+      "type" : {
+        "name" : "I32",
+        "kind" : "integer",
+        "size" : 32,
+        "signed" : true
+      },
+      "id" : 268529671,
+      "telemetryUpdate" : "on change",
+      "annotation" : "Carrier offset of the last received packet in Hz, as the radio estimated it"
     }
   ],
   "records" : [

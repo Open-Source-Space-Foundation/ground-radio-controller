@@ -215,6 +215,9 @@ passive component Radio {
 
   @ Whether continuous wave transmission is currently active
   telemetry ContinuousWaveActive: ContinuousWaveState id 0x6 update on change
+
+  @ Carrier offset of the last received packet in Hz, as the radio estimated it
+  telemetry LastFreqError: I32 id 0x7 update on change
 }
 
 passive component FrameAccumulator {

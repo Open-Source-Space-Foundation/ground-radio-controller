@@ -256,6 +256,8 @@ pub enum Telemetry {
     LastRssi(i16),
     /// SNR of the last packet, in dB.
     LastSnr(i8),
+    /// Carrier offset of the last packet, in Hz.
+    LastFreqError(i32),
     /// Whether uplink transmission is enabled.
     TransmitState(TransmitState),
     /// Whether continuous wave transmission is currently active.
@@ -340,6 +342,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::SendFailures(_) => channel::SEND_FAILURES,
         Telemetry::LastRssi(_) => channel::LAST_RSSI,
         Telemetry::LastSnr(_) => channel::LAST_SNR,
+        Telemetry::LastFreqError(_) => channel::LAST_FREQ_ERROR,
         Telemetry::TransmitState(_) => channel::TRANSMIT_STATE,
         Telemetry::ContinuousWaveActive(_) => channel::CONTINUOUS_WAVE_ACTIVE,
         Telemetry::FirmwareVersion(_) => channel::FIRMWARE_VERSION,
@@ -355,6 +358,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::BytesReceived(v) | Telemetry::BytesSent(v) => w.u64(v),
         Telemetry::LastRssi(v) => w.i16(v),
         Telemetry::LastSnr(v) => w.i8(v),
+        Telemetry::LastFreqError(v) => w.i32(v),
         Telemetry::TransmitState(v) => w.u8(v as u8),
         Telemetry::ContinuousWaveActive(state) => w.u8(state as u8),
         Telemetry::FirmwareVersion(v) => w.string(v, VERSION_STRING_MAX),
@@ -417,6 +421,15 @@ mod tests {
         assert_eq!(&out[..2], &[0, 1]);
         assert_eq!(&out[2..6], &channel::LAST_RSSI.id.to_be_bytes());
         assert_eq!(&out[len - 2..len], &(-60_i16).to_be_bytes());
+    }
+
+    #[test]
+    fn the_frequency_error_is_a_32_bit_uhf_channel() {
+        let mut out = [0_u8; 32];
+        let len =
+            encode_telemetry(&Telemetry::LastFreqError(-1000), Time::default(), &mut out).unwrap();
+        assert_eq!(&out[2..6], &0x1001_7007_u32.to_be_bytes());
+        assert_eq!(&out[len - 4..len], &(-1000_i32).to_be_bytes());
     }
 
     #[test]

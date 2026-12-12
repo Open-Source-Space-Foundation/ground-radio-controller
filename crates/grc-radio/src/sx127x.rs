@@ -9,7 +9,7 @@
 //! Not run on hardware yet: the register values come from the datasheet and
 //! Semtech's reference driver, and the tests pin the bytes.
 
-use crate::{Bandwidth, ErrorKind, LoraPhy, Radio, RadioErrorKind, RxMeta};
+use crate::{Bandwidth, ErrorKind, LoraPhy, Radio, RadioErrorKind, RxMeta, freq_error_raw};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
 use embedded_hal::spi::Operation;
@@ -58,6 +58,9 @@ mod reg {
     pub(super) const PAYLOAD_LENGTH: u8 = 0x22;
     pub(super) const MAX_PAYLOAD_LENGTH: u8 = 0x23;
     pub(super) const MODEM_CONFIG3: u8 = 0x26;
+    pub(super) const FEI_MSB: u8 = 0x28;
+    pub(super) const FEI_MID: u8 = 0x29;
+    pub(super) const FEI_LSB: u8 = 0x2A;
     pub(super) const IF_FREQ1: u8 = 0x2F;
     pub(super) const DETECT_OPTIMIZE: u8 = 0x31;
     /// Same address as `DETECT_OPTIMIZE`; selects packet vs continuous mode in FSK.
@@ -141,6 +144,14 @@ const fn fsk_op_mode_for(hz: u32, mode: u8) -> u8 {
 /// `RegOpMode` for LoRa `mode` on the carrier `hz`.
 const fn op_mode_for(hz: u32, mode: u8) -> u8 {
     OP_LORA | fsk_op_mode_for(hz, mode)
+}
+
+/// The LoRa frequency error in Hz from the FEI registers, by the datasheet's
+/// formula `FreqError * 2^24 / Fxtal * BW / 500 kHz` with a 32 MHz crystal.
+fn freq_error_hz(fei: [u8; 3], bandwidth: Bandwidth) -> i32 {
+    let hz = i64::from(freq_error_raw(fei)) * (1 << 24) * i64::from(bandwidth.hz())
+        / (32_000_000 * 500_000);
+    i32::try_from(hz).unwrap_or(0)
 }
 
 /// The offset of the RSSI registers: the two ports differ.
@@ -459,6 +470,11 @@ where
         let start = self.read_byte(reg::FIFO_RX_CURRENT).await?;
         let rssi = self.read_byte(reg::PACKET_RSSI).await?;
         let snr_db = snr_db(self.read_byte(reg::PACKET_SNR).await?);
+        let fei = [
+            self.read_byte(reg::FEI_MSB).await?,
+            self.read_byte(reg::FEI_MID).await?,
+            self.read_byte(reg::FEI_LSB).await?,
+        ];
         self.write_byte(reg::FIFO_ADDR_PTR, start).await?;
         // The packet is read straight into the caller's buffer.
         let dst = buf.get_mut(..len).ok_or(Error::Spi)?;
@@ -470,6 +486,7 @@ where
             len,
             rssi_dbm: rssi_dbm(rssi, snr_db, self.config.frequency_hz),
             snr_db,
+            freq_error_hz: freq_error_hz(fei, self.config.phy.bandwidth),
         }))
     }
 

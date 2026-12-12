@@ -664,3 +664,20 @@ fn start_rx_and_send_restore_lora_mode_after_fsk_cw_without_stop_cw() {
     assert_eq!(modes[..3], [MODE_SLEEP, OP_LORA | MODE_SLEEP, 0x89]);
     assert_eq!(chip.get(reg::OP_MODE) & OP_LORA, OP_LORA);
 }
+
+#[test]
+fn a_packet_carries_the_frequency_error_estimate() {
+    let chip = Chip::default();
+    let mut radio = radio(&chip, true, config(7));
+    block_on(radio.init()).unwrap();
+    chip.set(reg::IRQ_FLAGS, IRQ_RX_DONE);
+    chip.set(reg::RX_BYTES, 1);
+    // Raw -7630 at 125 kHz: -7630 * 2^24 / 32 MHz * 125 / 500 = -1000 Hz.
+    chip.set(reg::FEI_MSB, 0x0F);
+    chip.set(reg::FEI_MID, 0xE2);
+    chip.set(reg::FEI_LSB, 0x32);
+    *chip.rx.borrow_mut() = std::vec![9];
+    let mut buf = [0_u8; 8];
+    let meta = block_on(radio.read_packet(&mut buf)).unwrap().unwrap();
+    assert_eq!(meta.freq_error_hz, -1000);
+}

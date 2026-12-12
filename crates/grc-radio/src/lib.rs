@@ -117,6 +117,17 @@ pub struct RxMeta {
     pub rssi_dbm: i16,
     /// SNR of the packet in dB.
     pub snr_db: i8,
+    /// The chip's estimate of how far the packet's carrier sat from the
+    /// frequency it listened on, in Hz: Doppler plus both oscillators' offsets.
+    pub freq_error_hz: i32,
+}
+
+/// Sign-extends the 20-bit two's-complement frequency error both chip
+/// families report in three registers, most significant byte first.
+#[must_use]
+pub const fn freq_error_raw(bytes: [u8; 3]) -> i32 {
+    let raw = ((bytes[0] as u32 & 0x0F) << 16) | ((bytes[1] as u32) << 8) | bytes[2] as u32;
+    ((raw << 12) as i32) >> 12
 }
 
 /// Broad cause of a radio driver failure, independent of the chip family.

@@ -570,6 +570,9 @@ async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
     }
     bus.report(Report::Telemetry(Telemetry::LastRssi(meta.rssi_dbm)));
     bus.report(Report::Telemetry(Telemetry::LastSnr(meta.snr_db)));
+    bus.report(Report::Telemetry(Telemetry::LastFreqError(
+        meta.freq_error_hz,
+    )));
 }
 
 /// A packet could not be read, or the interrupt pin failed. The chip may

@@ -20,7 +20,7 @@ const DATA_LEN: usize = 160;
 /// The space packet primary header.
 const HEADER_LEN: usize = 6;
 /// How many telemetry channels the stick keeps.
-const CHANNELS: usize = 11;
+const CHANNELS: usize = 12;
 
 /// The frame being built has no room for the packet. Take the frame with
 /// [`Downlink::take_frame`] and record the packet again.
@@ -57,6 +57,7 @@ const fn slot(value: &Telemetry) -> usize {
         Telemetry::QueueOverflows(_) => 8,
         Telemetry::ContinuousWaveActive(_) => 9,
         Telemetry::FirmwareVersion(_) => 10,
+        Telemetry::LastFreqError(_) => 11,
     }
 }
 
