@@ -23,7 +23,8 @@ bind_interrupts!(
 );
 
 /// Text that `scripts/remote-flash.sh` looks for in a UF2 before it flashes
-/// it: an image without it cannot be reflashed remotely. It matches the
+/// it. Its presence shows only that the image links the BOOTSEL reboot; the
+/// HIL tests prove that TRIGGER_BOOTLOADER reaches it. It matches the
 /// EnteringBootloader event, so F Prime images carried it too.
 const REMOTE_ENTRY_MARKER: &str = "Rebooting into the ROM USB bootloader";
 
