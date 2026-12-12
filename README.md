@@ -258,7 +258,10 @@ scripts/remote-flash.sh --serial 291E95CA969699F2 \
 It refuses to start while any process holds the stick's data port open,
 since that usually means a pass, and refuses a UF2 that lacks this feature,
 since the next update would then need hands on the stick.
-`--allow-busy` and `--allow-any-image` skip those checks. A pass that is
+`--allow-busy` and `--allow-any-image` skip those checks, and
+`--check-image --uf2 FILE` runs only the UF2 check, with no stick. Rust
+images up to v2.2.0 lack the marker the check looks for even though they
+can enter BOOTSEL, so they pass only with `--allow-any-image`. A pass that is
 armed but has not opened the data port yet is not detected, so check the
 station's schedule first.
 

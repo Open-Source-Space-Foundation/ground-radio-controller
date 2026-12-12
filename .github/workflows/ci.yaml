@@ -247,6 +247,16 @@ jobs:
           BOARD: ${{ matrix.board }}
         run: scripts/stage-rust-firmware.py "rust-firmware" "$BOARD"
 
+      # A station stick can only take its next image over SSH if this one can
+      # enter BOOTSEL remotely.
+      # Boards with no uf2_family in crates/boards.toml (v3) have no UF2.
+      - name: Remote reflash check
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          uf2=$(python3 -c 'import sys, tomllib; b = tomllib.load(open("crates/boards.toml", "rb"))[sys.argv[1]]; print(b["release_name"] + "-rust.uf2" if "uf2_family" in b else "")' "$BOARD")
+          [ -z "$uf2" ] || scripts/remote-flash.sh --check-image --uf2 "rust-firmware/$uf2"
+
       - name: Size
         env:
           BOARD: ${{ matrix.board }}
