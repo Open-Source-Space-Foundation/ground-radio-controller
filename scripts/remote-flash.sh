@@ -15,6 +15,7 @@
 # --enter-only stops after step 3; `picotool reboot --ser <serial>` boots the
 # old image again from there. --allow-busy skips the data port check and
 # --allow-any-image the check that the UF2 can itself be reflashed remotely.
+# --check-image runs only that check, on --uf2, and needs no stick.
 # Needs curl, picotool 2.x, python3, and lsof or fuser.
 set -euo pipefail
 
@@ -26,16 +27,18 @@ UF2=""
 ENTER_ONLY=0
 ALLOW_BUSY=0
 ALLOW_ANY_IMAGE=0
+CHECK_IMAGE=0
 TIMEOUT_S=30
 GDS_KEY="0xfeedcafe"
-# Text of the EnteringBootloader event; an image without it cannot be reflashed remotely.
+# Text compiled into every image that can enter BOOTSEL remotely (the
+# EnteringBootloader event in F Prime, grc-rp2350's REMOTE_ENTRY_MARKER in Rust).
 ENTRY_MARKER="Rebooting into the ROM USB bootloader"
 
 usage() {
-    sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'
     echo
     echo "Options: --serial SN --gds URL (both required)  --uf2 FILE"
-    echo "         --enter-only  --allow-busy  --allow-any-image  --timeout SECONDS (default $TIMEOUT_S)"
+    echo "         --enter-only  --allow-busy  --allow-any-image  --check-image  --timeout SECONDS (default $TIMEOUT_S)"
     exit "${1:-0}"
 }
 
@@ -48,12 +51,35 @@ while [ $# -gt 0 ]; do
     --enter-only) ENTER_ONLY=1; shift ;;
     --allow-busy) ALLOW_BUSY=1; shift ;;
     --allow-any-image) ALLOW_ANY_IMAGE=1; shift ;;
+    --check-image) CHECK_IMAGE=1; shift ;;
     -h | --help) usage 0 ;;
     *) echo "unknown option: $1" >&2; usage 2 ;;
     esac
 done
 
 die() { echo "$*" >&2; exit 1; }
+
+# Whether the UF2 can itself be reflashed remotely: its payload carries the
+# remote BOOTSEL entry's marker text.
+image_can_reenter() {
+    python3 - "$1" "$ENTRY_MARKER" <<'EOF'
+import struct, sys
+data = open(sys.argv[1], "rb").read()
+payload = b"".join(
+    data[i + 32 : i + 32 + struct.unpack_from("<I", data, i + 16)[0]]
+    for i in range(0, len(data) - 511, 512)
+    if data[i : i + 8] == b"UF2\n\x57\x51\x5d\x9e"
+)
+sys.exit(sys.argv[2].encode() not in payload)
+EOF
+}
+
+if [ "$CHECK_IMAGE" -eq 1 ]; then
+    [ -f "$UF2" ] || die "--uf2 must name an existing file"
+    image_can_reenter "$UF2" || die "$UF2 lacks the remote bootloader entry"
+    echo "$UF2 can be reflashed remotely"
+    exit 0
+fi
 
 [[ $SERIAL =~ ^[0-9A-F]{16}$ ]] || die "--serial must be the stick's 16 hex digit USB serial"
 [ -n "$GDS_URL" ] || die "--gds is required (the GDS on this stick's control port)"
@@ -122,16 +148,7 @@ holders_of() {
 }
 
 if [ "$ENTER_ONLY" -eq 0 ] && [ "$ALLOW_ANY_IMAGE" -eq 0 ]; then
-    python3 - "$UF2" "$ENTRY_MARKER" <<'EOF' ||
-import struct, sys
-data = open(sys.argv[1], "rb").read()
-payload = b"".join(
-    data[i + 32 : i + 32 + struct.unpack_from("<I", data, i + 16)[0]]
-    for i in range(0, len(data) - 511, 512)
-    if data[i : i + 8] == b"UF2\n\x57\x51\x5d\x9e"
-)
-sys.exit(sys.argv[2].encode() not in payload)
-EOF
+    image_can_reenter "$UF2" ||
         die "$UF2 lacks the remote bootloader entry; flashing it would need hands on the stick next time (--allow-any-image to flash anyway)"
 fi
 

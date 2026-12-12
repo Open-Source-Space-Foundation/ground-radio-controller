@@ -247,6 +247,15 @@ jobs:
           BOARD: ${{ matrix.board }}
         run: scripts/stage-rust-firmware.py "rust-firmware" "$BOARD"
 
+      # A station stick can only take its next image over SSH if this one can
+      # enter BOOTSEL remotely.
+      - name: Remote reflash check
+        run: |
+          for uf2 in rust-firmware/*.uf2; do
+            [ -e "$uf2" ] || continue
+            scripts/remote-flash.sh --check-image --uf2 "$uf2"
+          done
+
       - name: Size
         env:
           BOARD: ${{ matrix.board }}

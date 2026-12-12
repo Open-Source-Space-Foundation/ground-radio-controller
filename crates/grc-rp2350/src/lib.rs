@@ -22,8 +22,16 @@ bind_interrupts!(
     }
 );
 
+/// Text that `scripts/remote-flash.sh` looks for in a UF2 before it flashes
+/// it: an image without it cannot be reflashed remotely. It matches the
+/// EnteringBootloader event, so F Prime images carried it too.
+const REMOTE_ENTRY_MARKER: &str = "Rebooting into the ROM USB bootloader";
+
 /// Resets into the boot ROM's USB loader (BOOTSEL).
 pub fn reboot_into_bootsel() -> ! {
+    // Only a board that wires this function links it, so only images that
+    // can enter BOOTSEL remotely carry the marker.
+    core::hint::black_box(REMOTE_ENTRY_MARKER);
     embassy_rp::rom_data::reset_to_usb_boot(0, 0);
     loop {
         cortex_m::asm::wfe();
