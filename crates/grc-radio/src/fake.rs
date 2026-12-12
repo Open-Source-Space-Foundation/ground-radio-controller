@@ -233,6 +233,7 @@ impl Radio for FakeRadio {
             len,
             rssi_dbm: -60,
             snr_db: 8,
+            freq_error_hz: 0,
         }))
     }
 

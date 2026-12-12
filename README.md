@@ -167,6 +167,7 @@ the same release into the GDS; v1.x dictionaries are not compatible.
 | `0x10017004` | `ReferenceDeployment.uhf.LastSnr` | Last packet SNR (dB). |
 | `0x10017005` | `ReferenceDeployment.uhf.TransmitState` | `ENABLED` or `DISABLED`. |
 | `0x10017006` | `ReferenceDeployment.uhf.ContinuousWaveActive` | `ON` or `OFF`. |
+| `0x10017007` | `ReferenceDeployment.uhf.LastFreqError` | Last packet carrier offset (Hz), as the radio estimated it. v2.x only. |
 
 <!-- markdownlint-enable MD013 -->
 

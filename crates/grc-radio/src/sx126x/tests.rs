@@ -326,7 +326,8 @@ fn a_good_packet_is_read_with_its_rssi_and_snr() {
         RxMeta {
             len: 4,
             rssi_dbm: -60,
-            snr_db: 8
+            snr_db: 8,
+            freq_error_hz: 0
         }
     );
     assert_eq!(&buf[..4], &[4, 5, 6, 7]);
@@ -483,4 +484,18 @@ fn stop_cw_enters_standby_before_turning_off_the_rf_switch() {
             Step::RxEn(false),
         ]
     );
+}
+
+#[test]
+fn a_packet_carries_the_frequency_error_estimate() {
+    let bus = Bus::default();
+    *bus.irq_status.borrow_mut() = IRQ_RX_DONE;
+    *bus.rx.borrow_mut() = (vec![1], 120, 32);
+    // Raw -8192 at 125 kHz: -8192 * 125000 * 155 / 160 MHz = -992 Hz.
+    *bus.registers.borrow_mut() = vec![(0x076B, 0x0F), (0x076C, 0xE0), (0x076D, 0x00)];
+    let mut buf = [0; 255];
+    let meta = block_on(radio(&bus).read_packet(&mut buf))
+        .unwrap()
+        .unwrap();
+    assert_eq!(meta.freq_error_hz, -992);
 }

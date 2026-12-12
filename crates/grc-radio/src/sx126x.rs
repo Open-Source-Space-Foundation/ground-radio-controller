@@ -6,7 +6,7 @@
 //! between a send and the next receive; `irq` waits for DIO1 and nothing else,
 //! so the task can cancel it; and every wait on BUSY has a deadline.
 
-use crate::{Bandwidth, ErrorKind, LoraPhy, Radio, RadioErrorKind, RxMeta};
+use crate::{Bandwidth, ErrorKind, LoraPhy, Radio, RadioErrorKind, RxMeta, freq_error_raw};
 use embassy_futures::select::{Either, select};
 use embedded_hal::digital::OutputPin;
 use embedded_hal_async::delay::DelayNs;
@@ -88,6 +88,17 @@ impl ErrorKind for Error {
             Self::Chip => RadioErrorKind::Chip,
         }
     }
+}
+
+/// The LoRa frequency error estimate of the last packet. Semtech does not
+/// document it; RadioLib's `SX126x::getFrequencyError` reads it here.
+const FREQ_ERROR: u16 = 0x076B;
+
+/// The frequency error in Hz from the raw estimate, scaled as RadioLib does:
+/// `raw * BW * 1.55 / 1.6 MHz`.
+fn freq_error_hz(efe: [u8; 3], bandwidth: Bandwidth) -> i32 {
+    let hz = i64::from(freq_error_raw(efe)) * i64::from(bandwidth.hz()) * 155 / 160_000_000;
+    i32::try_from(hz).unwrap_or(0)
 }
 
 /// The chip's bandwidth register code.
@@ -489,12 +500,18 @@ where
             .map_err(|_| Error::Spi)?;
         self.wait_busy().await?;
         let [_, _, rssi, snr, _] = packet;
+        let efe = [
+            self.read_register(FREQ_ERROR).await?,
+            self.read_register(FREQ_ERROR + 1).await?,
+            self.read_register(FREQ_ERROR + 2).await?,
+        ];
         let dst = buf.get_mut(..len).ok_or(Error::Spi)?;
         dst.copy_from_slice(read.get(3..end).ok_or(Error::Spi)?);
         Ok(Some(RxMeta {
             len,
             rssi_dbm: i16::from(rssi) / -2,
             snr_db: i8::from_be_bytes([snr]) / 4,
+            freq_error_hz: freq_error_hz(efe, self.config.phy.bandwidth),
         }))
     }
 
