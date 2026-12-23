@@ -21,7 +21,12 @@ repo=${GITHUB_REPOSITORY:?GITHUB_REPOSITORY must name the repository}
 
 mkdir -p "$dir"
 gh release download --repo "$repo" --clobber --dir "$dir" \
-  --pattern "$name-rust.elf" --pattern "$name-rust.uf2" --pattern dictionary.json
+  --pattern "$name-rust.elf" \
+  --pattern "$name-rust.uf2" \
+  --pattern "$name-factory.bin" \
+  --pattern "$name-factory.uf2" \
+  --pattern "$name-rust.dfu.bin" \
+  --pattern dictionary.json
 if [[ ! -f $dir/$name-rust.elf || ! -f $dir/dictionary.json ]]; then
   echo "the latest release has no Rust image for $name" >&2
   exit 1

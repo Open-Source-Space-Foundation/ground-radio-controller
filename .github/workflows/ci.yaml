@@ -431,7 +431,7 @@ jobs:
           # this commit's (and its dictionary) over them.
           mkdir hil-images-src
           cp hil-peer/* hil-images-src/
-          cp "hil-firmware/${DUT}-rust".* hil-firmware/dictionary.json hil-images-src/
+          cp "hil-firmware/${DUT}-"* hil-firmware/dictionary.json hil-images-src/
           make install-images SRC=hil-images-src
 
       # An earlier job can leave sticks off USB or probes not answering; this
