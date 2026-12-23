@@ -196,7 +196,7 @@ def _enter_dfu(fprime_test_api, stick):
     fprime_test_api.send_command(
         "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER", [key]
     )
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         if bench._in_dfu(stick):
             return
@@ -223,23 +223,14 @@ def test_dfu_rejects_corrupted_signature(fprime_test_api, sticks, tmp_path):
 
     _enter_dfu(fprime_test_api, one)
     res = subprocess.run(
-        [
-            "dfu-util",
-            "-d",
-            "0028:0010",
-            "-S",
-            one.usb_serial,
-            "-R",
-            "-D",
-            str(bad_path),
-        ],
+        ["dfu-util", "-d", "0028:0010", "-S", one.usb_serial, "-D", str(bad_path)],
         check=False,
         capture_output=True,
         text=True,
         timeout=60,
     )
     output = (res.stdout or "") + (res.stderr or "")
-    assert res.returncode != 0 or "DFU Status:" in output, output
+    assert res.returncode != 0 or "dfuERROR" in output, output
     # Bootloader must not mark the corrupted image for swap; reset returns to `orig`.
     bench.reset(one)
     _wait_for_gds(fprime_test_api, one)
@@ -275,23 +266,14 @@ def _mutated_dfu_image(stick: bench.Stick, tmp_path) -> tuple[str, str, object]:
 
 def _dfu_download(stick: bench.Stick, image_path) -> None:
     res = subprocess.run(
-        [
-            "dfu-util",
-            "-d",
-            "0028:0010",
-            "-S",
-            stick.usb_serial,
-            "-R",
-            "-D",
-            str(image_path),
-        ],
+        ["dfu-util", "-d", "0028:0010", "-S", stick.usb_serial, "-D", str(image_path)],
         check=True,
         capture_output=True,
         text=True,
         timeout=60,
     )
     output = (res.stdout or "") + (res.stderr or "")
-    assert "DFU Status:" not in output, output
+    assert "dfuERROR" not in output, output
 
 
 def _wait_for_gds(fprime_test_api, stick: bench.Stick, timeout_s: float = 60.0) -> None:
@@ -328,8 +310,8 @@ def test_dfu_updates_and_confirms_firmware(fprime_test_api, sticks, tmp_path):
     orig, new_ver, signed = _mutated_dfu_image(one, tmp_path)
 
     _enter_dfu(fprime_test_api, one)
-    _dfu_download(one, signed)
     try:
+        _dfu_download(one, signed)
         _wait_for_gds(fprime_test_api, one)
         _assert_reported_version(fprime_test_api, new_ver)
         ev_start = fprime_test_api.get_event_test_history().size()

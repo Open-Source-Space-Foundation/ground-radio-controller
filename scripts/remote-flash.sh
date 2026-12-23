@@ -150,8 +150,8 @@ fi
 
 dfu_log=$(mktemp)
 trap 'rm -f "$dfu_log"' EXIT
-dfu-util -d "$DFU_VID_PID" -S "$SERIAL" -R -D "$IMAGE" 2>&1 | tee "$dfu_log"
-if grep -Fq "DFU Status:" "$dfu_log"; then
+dfu-util -d "$DFU_VID_PID" -S "$SERIAL" -D "$IMAGE" 2>&1 | tee "$dfu_log"
+if grep -Fq "dfuERROR" "$dfu_log"; then
     die "bootloader rejected $IMAGE (signature or flash verification failed)"
 fi
 

@@ -96,7 +96,7 @@ pub fn new_state<DFU: NorFlash, STATE: NorFlash, RST: Reset>(
 ) -> GuardedDfuState<DFU, STATE, RST> {
     DfuState::new(
         GuardedHandler::new(updater, reset, public_key),
-        DfuAttributes::CAN_DOWNLOAD,
+        DfuAttributes::CAN_DOWNLOAD | DfuAttributes::MANIFESTATION_TOLERANT,
     )
 }
 
