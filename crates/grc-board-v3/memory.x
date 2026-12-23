@@ -1,7 +1,7 @@
-/* STM32U575VI: 2 MiB flash, 768 KiB SRAM (SRAM1, SRAM2 and SRAM3 are
-   contiguous). */
+/* STM32U575VI ACTIVE application slot (`512 KiB` starting at `0x0802_0000` in
+   Bank 1). Must match `grc_bootloader::layout::STM32U5`. */
 MEMORY {
-    FLASH : ORIGIN = 0x08000000, LENGTH = 2048K
+    FLASH : ORIGIN = 0x08020000, LENGTH = 512K
     RAM   : ORIGIN = 0x20000000, LENGTH = 768K
 }
 

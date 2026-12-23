@@ -60,6 +60,7 @@ async fn radio(sx: V2Radio, boot_hz: u32) -> ! {
 async fn main(spawner: Spawner) {
     grc_board::fault::set_stack_limit();
     let p = embassy_rp::init(Default::default());
+    grc_rp2350::start_boot_guard(&spawner, p.FLASH, p.WATCHDOG, &TASK_BUS);
     #[cfg(feature = "tracing")]
     {
         grc_board::trace::init();
@@ -71,7 +72,8 @@ async fn main(spawner: Spawner) {
     let board = Board {
         chip_id,
         frequency_range_hz: e22_400m30s::FREQUENCY_RANGE_HZ,
-        bootloader: Some(grc_rp2350::reboot_into_bootsel),
+        bootloader: Some(grc_rp2350::reboot_into_dfu),
+        confirm_boot: grc_rp2350::confirm_boot,
         reset: grc_rp2350::reset,
         board_name: "proves_radio_stick_v2",
         version: VERSION_STR,

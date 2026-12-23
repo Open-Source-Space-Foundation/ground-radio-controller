@@ -165,10 +165,12 @@ pub enum Event {
     },
     /// `TRIGGER_BOOTLOADER` came while disarmed.
     BootloaderNotArmed,
-    /// The stick is about to reboot into BOOTSEL.
+    /// The stick is about to reboot into the USB DFU bootloader.
     EnteringBootloader,
-    /// The board cannot enter its bootloader on command (the v3).
+    /// The board cannot enter its bootloader on command.
     BootloaderUnsupported,
+    /// Trial-booted firmware was confirmed in the bootloader state.
+    BootConfirmed,
     /// Continuous wave state changed.
     ContinuousWaveChanged {
         /// New state.
@@ -228,6 +230,7 @@ impl Event {
             Self::BootloaderNotArmed => event::BOOTLOADER_NOT_ARMED,
             Self::EnteringBootloader => event::ENTERING_BOOTLOADER,
             Self::BootloaderUnsupported => event::BOOTLOADER_UNSUPPORTED,
+            Self::BootConfirmed => event::BOOT_CONFIRMED,
             Self::ContinuousWaveChanged { .. } => event::CONTINUOUS_WAVE_CHANGED,
             Self::ContinuousWaveRejected { .. } => event::CONTINUOUS_WAVE_REJECTED,
             Self::FirmwareVersion { .. } => event::FIRMWARE_VERSION,
@@ -324,7 +327,8 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
         | Event::NoBufferAvailable
         | Event::BootloaderNotArmed
         | Event::EnteringBootloader
-        | Event::BootloaderUnsupported => {}
+        | Event::BootloaderUnsupported
+        | Event::BootConfirmed => {}
     }
     w.finish()
 }
@@ -494,6 +498,7 @@ mod tests {
         );
         assert_eq!(event::BOOTLOADER_KEY_REJECTED.severity, Severity::WarningLo);
         assert_eq!(event::ENTERING_BOOTLOADER.severity, Severity::ActivityHi);
+        assert_eq!(event::BOOT_CONFIRMED.severity, Severity::ActivityHi);
         assert_eq!(event::TRANSMIT_ENABLED.severity, Severity::ActivityHi);
         assert_eq!(event::TRANSMIT_DISABLED.severity, Severity::ActivityHi);
         assert_eq!(event::TRANSMIT_DROPPED.severity, Severity::WarningLo);
@@ -695,6 +700,16 @@ mod tests {
             "CdhCore.version.FirmwareVersion"
         );
         assert_eq!(channel::FIRMWARE_VERSION.id, 0x0100_2000);
+        assert_eq!(
+            opcode_of("ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT"),
+            crate::opcode::CONFIRM_BOOT
+        );
+        assert_eq!(crate::opcode::CONFIRM_BOOT, 0x1001_E002);
+        assert_eq!(
+            event::BOOT_CONFIRMED.name,
+            "ReferenceDeployment.bootloaderTrigger.BootConfirmed"
+        );
+        assert_eq!(event::BOOT_CONFIRMED.id, 0x1001_E005);
     }
 
     #[test]

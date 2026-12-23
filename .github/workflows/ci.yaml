@@ -119,7 +119,7 @@ jobs:
       - name: portable crates build without std
         run: |
           nix develop -c cargo check --locked --target thumbv8m.main-none-eabihf \
-            -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio
+            -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio -p grc-bootloader
 
   msrv:
     name: msrv
@@ -247,15 +247,14 @@ jobs:
           BOARD: ${{ matrix.board }}
         run: scripts/stage-rust-firmware.py "rust-firmware" "$BOARD"
 
-      # A station stick can only take its next image over SSH if this one can
-      # enter BOOTSEL remotely.
-      # Boards with no uf2_family in crates/boards.toml (v3) have no UF2.
-      - name: Remote reflash check
+      - name: Verify signed DFU image
         env:
           BOARD: ${{ matrix.board }}
+          NAME: ${{ matrix.name }}
         run: |
-          uf2=$(python3 -c 'import sys, tomllib; b = tomllib.load(open("crates/boards.toml", "rb"))[sys.argv[1]]; print(b["release_name"] + "-rust.uf2" if "uf2_family" in b else "")' "$BOARD")
-          [ -z "$uf2" ] || scripts/remote-flash.sh --check-image --uf2 "rust-firmware/$uf2"
+          python3 scripts/sign-firmware.py verify \
+            --pubkey "keys/dev/${BOARD}.pub" \
+            "rust-firmware/${NAME}-rust-dev.dfu.bin"
 
       - name: Size
         env:
@@ -331,6 +330,14 @@ jobs:
           pattern: rust-firmware-*
           merge-multiple: true
           path: release-assets
+
+      - name: Sign release DFU images and bootloaders
+        env:
+          GRC_SIGNING_KEY_V1: ${{ secrets.GRC_SIGNING_KEY_V1 }}
+          GRC_SIGNING_KEY_V2: ${{ secrets.GRC_SIGNING_KEY_V2 }}
+          GRC_SIGNING_KEY_V3: ${{ secrets.GRC_SIGNING_KEY_V3 }}
+          GRC_SIGNING_KEY_V5E: ${{ secrets.GRC_SIGNING_KEY_V5E }}
+        run: nix develop -c python3 scripts/sign-release-assets.py release-assets
 
       - name: Release
         env:
@@ -424,7 +431,7 @@ jobs:
           # this commit's (and its dictionary) over them.
           mkdir hil-images-src
           cp hil-peer/* hil-images-src/
-          cp "hil-firmware/${DUT}-rust".* hil-firmware/dictionary.json hil-images-src/
+          cp "hil-firmware/${DUT}-"* hil-firmware/dictionary.json hil-images-src/
           make install-images SRC=hil-images-src
 
       # An earlier job can leave sticks off USB or probes not answering; this

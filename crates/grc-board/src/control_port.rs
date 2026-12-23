@@ -53,7 +53,14 @@ pub async fn receive<D: Driver<'static>>(
             while !rest.is_empty() {
                 let taken = detector.feed(rest);
                 rest = rest.get(taken..).unwrap_or(&[]);
-                run_frames(&mut detector, &mut control, &mut seq, bus).await;
+                run_frames(
+                    &mut detector,
+                    &mut control,
+                    &mut seq,
+                    bus,
+                    board.confirm_boot,
+                )
+                .await;
             }
         }
     }
@@ -64,6 +71,7 @@ async fn run_frames(
     control: &mut Control,
     seq: &mut u32,
     bus: &Bus,
+    confirm_boot: fn() -> bool,
 ) {
     loop {
         match detector.step() {
@@ -83,7 +91,7 @@ async fn run_frames(
                 };
                 detector.consume(len);
                 if let Some(decoded) = command {
-                    dispatch(control, seq, bus, decoded).await;
+                    dispatch(control, seq, bus, decoded, confirm_boot).await;
                 }
             }
         }
@@ -95,6 +103,7 @@ async fn dispatch(
     seq: &mut u32,
     bus: &Bus,
     decoded: Result<Command, grc_fprime::Rejection>,
+    confirm_boot: fn() -> bool,
 ) {
     let effect = control.handle(decoded, now_ms(), &mut |r| bus.report(r));
     match effect {
@@ -103,9 +112,16 @@ async fn dispatch(
             let ok = ask_radio(bus, seq, RADIO_COMMAND_REPLY_MS, op).await;
             control.radio_op_done(op, ok, &mut |r| bus.report(r));
         }
-        Effect::EnterBootsel => {
+        Effect::EnterBootloader => {
             let _stopped = ask_radio(bus, seq, RESET_STOP_CW_MS, RadioOp::StopCw).await;
-            bus.reset.signal(ResetKind::Bootsel);
+            bus.reset.signal(ResetKind::Bootloader);
+        }
+        Effect::ConfirmBoot => {
+            let ok = confirm_boot();
+            if ok {
+                bus.boot_confirmed.signal(());
+            }
+            control.confirm_boot_done(ok, &mut |r| bus.report(r));
         }
         Effect::Restart => {
             let _stopped = ask_radio(bus, seq, RESET_STOP_CW_MS, RadioOp::StopCw).await;
@@ -252,10 +268,10 @@ pub async fn transmit<D: Driver<'static>>(
                 }
             }
             Either3::Third(kind) => {
-                // A board without a bootloader never raises Bootsel; if it did,
+                // A board without a bootloader never raises Bootloader; if it did,
                 // the stick must not reboot on a request it cannot honour.
                 let Some(reboot) = (match kind {
-                    ResetKind::Bootsel => board.bootloader,
+                    ResetKind::Bootloader => board.bootloader,
                     ResetKind::WarmRestart => Some(board.reset),
                 }) else {
                     continue;
@@ -336,7 +352,7 @@ mod tests {
             bus.radio_reply.signal((req.seq, true));
         };
         block_on(join(
-            dispatch(&mut control, &mut seq, &bus, Ok(Command::Restart)),
+            dispatch(&mut control, &mut seq, &bus, Ok(Command::Restart), || true),
             radio,
         ));
         assert_eq!(bus.reset.try_take(), Some(ResetKind::WarmRestart));
@@ -362,6 +378,7 @@ mod tests {
             &mut seq,
             &bus,
             Ok(Command::ArmBootloader { key: 0x1234_5678 }),
+            || true,
         ));
         let radio = async {
             let req = bus.radio_command.receive().await;
@@ -375,10 +392,32 @@ mod tests {
                 &mut seq,
                 &bus,
                 Ok(Command::TriggerBootloader { key: 0x1234_5678 }),
+                || true,
             ),
             radio,
         ));
-        assert_eq!(bus.reset.try_take(), Some(ResetKind::Bootsel));
+        assert_eq!(bus.reset.try_take(), Some(ResetKind::Bootloader));
+    }
+
+    #[test]
+    fn confirm_boot_dispatch_signals_bus_and_reports_boot_confirmed() {
+        let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
+        let bus = Bus::new();
+        let mut control = Control::new(0x1234_5678, (410_000_000, 493_000_000));
+        let mut seq = 0;
+        block_on(dispatch(
+            &mut control,
+            &mut seq,
+            &bus,
+            Ok(Command::ConfirmBoot { key: 0x1234_5678 }),
+            || true,
+        ));
+        assert!(bus.boot_confirmed.signaled());
+        let mut saw_confirmed = false;
+        while let Ok(report) = bus.reports.try_receive() {
+            saw_confirmed |= matches!(report, Report::Event(Event::BootConfirmed));
+        }
+        assert!(saw_confirmed);
     }
 
     #[test]
@@ -398,7 +437,10 @@ mod tests {
             yield_now().await;
             bus.radio_reply.signal((req.seq, false));
         };
-        block_on(join(dispatch(&mut control, &mut seq, &bus, command), radio));
+        block_on(join(
+            dispatch(&mut control, &mut seq, &bus, command, || true),
+            radio,
+        ));
         let mut failed = false;
         while let Ok(report) = bus.reports.try_receive() {
             failed |= matches!(report, Report::Event(Event::OpCodeError { .. }));
@@ -435,6 +477,7 @@ mod tests {
             &mut seq,
             &bus,
             Ok(Command::FlushUplink),
+            || true,
         ));
 
         assert_eq!(bus.uplink.len(), 0);

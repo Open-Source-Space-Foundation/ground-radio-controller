@@ -53,8 +53,8 @@ Running out is reported as `NoBufferAvailable`.
 _Avoid_: Frame buffers, queue
 
 **Arm-then-trigger**:
-The two-step command flow that enters BOOTSEL: arm with a key, then trigger
-within the arm window.
+The two-step command flow that enters the USB DFU bootloader: arm with a key,
+then trigger within the arm window.
 _Avoid_: Reboot command
 
 **Spike**:

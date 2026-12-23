@@ -45,8 +45,8 @@ pub struct RadioRequest {
 /// How the stick resets after flushing its last TM frame.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ResetKind {
-    /// Reboot into the chip's ROM USB bootloader (BOOTSEL).
-    Bootsel,
+    /// Reboot into the USB DFU bootloader.
+    Bootloader,
     /// Warm-restart the chip back into firmware.
     WarmRestart,
 }
@@ -72,6 +72,8 @@ pub struct Bus {
     pub radio_reply: Signal<Raw, (u32, bool)>,
     /// Raised to reset or enter the bootloader once the last TM frame is out.
     pub reset: Signal<Raw, ResetKind>,
+    /// Raised by the control port once `CONFIRM_BOOT` succeeds in flash.
+    pub boot_confirmed: Signal<Raw, ()>,
     /// Raised by the control port once the host writes bytes on USB.
     pub host_connected: Signal<Raw, ()>,
 }
@@ -89,6 +91,7 @@ impl Bus {
             radio_command: Channel::new(),
             radio_reply: Signal::new(),
             reset: Signal::new(),
+            boot_confirmed: Signal::new(),
             host_connected: Signal::new(),
         }
     }

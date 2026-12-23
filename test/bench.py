@@ -157,8 +157,6 @@ def _problem(stick: Stick) -> str | None:
     if not BUILD_PATTERN.fullmatch(stick.build) or board_name(stick) is None:
         names = sorted(board["release_name"] for board in rust_boards().values())
         return f"build {stick.build!r} must be the release name of a board in crates/boards.toml, one of {names}"
-    if stick.probe is None and stick.family != "rp2350":
-        return "only an RP2350 stick can be flashed without a probe (over USB)"
     if stick.chip is not None and stick.probe is None:
         return "chip is set but probe is not"
     return None
@@ -213,6 +211,14 @@ def uf2(stick: Stick) -> Path:
     return image_dir(stick) / "firmware.uf2"
 
 
+def dfu_bin(stick: Stick) -> Path:
+    return image_dir(stick) / "firmware.dfu.bin"
+
+
+def factory_bin(stick: Stick) -> Path:
+    return image_dir(stick) / "factory.bin"
+
+
 def dictionary(stick: Stick) -> Path:
     return image_dir(stick) / DICTIONARY
 
@@ -248,7 +254,13 @@ def board_name(stick: Stick) -> str | None:
 
 
 def _write_image(
-    stick: Stick, elf_file: Path, uf2_file: Path | None, dictionary_file: Path
+    stick: Stick,
+    elf_file: Path,
+    uf2_file: Path | None,
+    dictionary_file: Path,
+    *,
+    dfu_file: Path | None = None,
+    factory_file: Path | None = None,
 ) -> None:
     """Put an image where flashing, attach, gdb and the tests look for it."""
     target = image_dir(stick)
@@ -258,6 +270,10 @@ def _write_image(
     shutil.copy(elf_file, target / "firmware.elf")
     if uf2_file is not None:
         shutil.copy(uf2_file, target / "firmware.uf2")
+    if dfu_file is not None:
+        shutil.copy(dfu_file, target / "firmware.dfu.bin")
+    if factory_file is not None:
+        shutil.copy(factory_file, target / "factory.bin")
     shutil.copy(dictionary_file, target / DICTIONARY)
 
 
@@ -277,8 +293,10 @@ def _build_image(stick: Stick) -> None:
     _write_image(
         stick,
         out / f"{crate}.elf",
-        out / f"{crate}.uf2" if "uf2_family" in board else None,
+        out / "factory.uf2" if "uf2_family" in board else None,
         out / "dictionary.json",
+        dfu_file=out / f"{crate}.dfu.bin",
+        factory_file=out / "factory.bin",
     )
 
 
@@ -290,15 +308,25 @@ def build_images(sticks: dict[str, Stick]) -> None:
 
 def install_images(sticks: dict[str, Stick], source: Path) -> None:
     """Install each stick's firmware from `source`, a directory of the files a
-    release carries: `<build>-rust.elf`, `<build>-rust.uf2` (RP2350 boards) and
-    `dictionary.json`. Fails when a stick's ELF or the dictionary is missing."""
+    release carries: `<build>-rust.elf`, optional `<build>-factory.bin`,
+    `<build>-rust-dev.dfu.bin` / `<build>-rust.dfu.bin`, `<build>-factory.uf2`
+    or `<build>-rust.uf2`, and `dictionary.json`. Fails when a stick's ELF or
+    the dictionary is missing."""
     for stick in {stick.build: stick for stick in sticks.values()}.values():
-        uf2_file = source / f"{stick.build}-rust.uf2"
+        uf2_file = source / f"{stick.build}-factory.uf2"
+        if not uf2_file.is_file():
+            uf2_file = source / f"{stick.build}-rust.uf2"
+        dfu_file = source / f"{stick.build}-rust-dev.dfu.bin"
+        if not dfu_file.is_file():
+            dfu_file = source / f"{stick.build}-rust.dfu.bin"
+        factory_file = source / f"{stick.build}-factory.bin"
         _write_image(
             stick,
             _existing(source / f"{stick.build}-rust.elf"),
             uf2_file if uf2_file.is_file() else None,
             _existing(source / "dictionary.json"),
+            dfu_file=dfu_file if dfu_file.is_file() else None,
+            factory_file=factory_file if factory_file.is_file() else None,
         )
 
 
@@ -380,6 +408,7 @@ def missing(sticks: dict[str, Stick]) -> list[str]:
         f"stick {stick.role} ({stick.usb_serial})"
         for stick in sticks.values()
         if find_ports(stick) is None
+        and not _in_dfu(stick)
         and not (stick.family == "rp2350" and _in_bootsel(stick))
     ] + [
         f"stick {stick.role}'s probe ({stick.probe})"
@@ -673,7 +702,19 @@ def _left_usb(stick: Stick) -> bool:
 def flash(stick: Stick) -> None:
     """Flash the stick with its image and wait until it is back on USB."""
     if stick.probe is not None:
-        image = _existing(elf(stick))
+        combined = factory_bin(stick)
+        if combined.is_file():
+            name = board_name(stick)
+            flash_base = rust_boards()[name]["flash_base"]
+            download_args = [
+                "--binary-format",
+                "bin",
+                "--base-address",
+                flash_base,
+                str(combined),
+            ]
+        else:
+            download_args = [str(_existing(elf(stick)))]
         # Reset in the same session. A halted RP2350 stays on USB without
         # answering, so the next probe-rs process waits ~40 s listing devices.
         _run(
@@ -683,7 +724,7 @@ def flash(stick: Stick) -> None:
                 "--verify",
                 "--reset",
                 *probe_args(stick),
-                str(image),
+                *download_args,
             ],
             timeout_s=PROBE_RS_S,
         )
@@ -725,25 +766,23 @@ def flash_recovering(sticks: dict[str, Stick], stick: Stick) -> None:
 
 
 def _flash_over_usb(stick: Stick) -> None:
-    """Flash an RP2350 stick that has no probe, through BOOTSEL.
+    """Flash a stick that has no probe over USB DFU.
 
     scripts/remote-flash.sh drives the running image's bootloaderTrigger
-    through a GDS on the stick's control port, then loads the UF2 with
-    picotool. A stick already in BOOTSEL (a blank RP2350 boots into it) needs
-    no GDS. One running an image without bootloaderTrigger needs a person to
-    hold BOOTSEL while plugging it in, once.
+    through a GDS on the stick's control port, loads the signed .dfu.bin with
+    dfu-util, and confirms the trial boot once the ports return.
     """
-    image = _existing(uf2(stick))
+    image = _existing(dfu_bin(stick))
     gui_port = _free_port()
     url = f"http://127.0.0.1:{gui_port}"
     command = [
         str(ROOT / "scripts" / "remote-flash.sh"),
         "--serial", stick.usb_serial,
         "--gds", url,
-        "--uf2", str(image),
+        "--image", str(image),
     ]  # fmt: skip
-    if _in_bootsel(stick):
-        _run(command, timeout_s=REMOTE_FLASH_S)
+    if _in_dfu(stick):
+        _run([*command, "--no-confirm"], timeout_s=REMOTE_FLASH_S)
         return
     # The new image's dictionary also addresses the old image: bootloaderTrigger's
     # opcodes stay put as long as the topology keeps its base id.
@@ -760,6 +799,23 @@ def _free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
         return probe.getsockname()[1]
+
+
+def _in_dfu(stick: Stick) -> bool:
+    if shutil.which("dfu-util") is None:
+        return False
+    found = subprocess.run(
+        ["dfu-util", "-l"],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30.0,
+    )
+    return (
+        found.returncode == 0
+        and "[0028:0010]" in found.stdout
+        and f'serial="{stick.usb_serial}"' in found.stdout
+    )
 
 
 def _in_bootsel(stick: Stick) -> bool:

@@ -665,7 +665,25 @@
           "ref" : false
         }
       ],
-      "annotation" : "Second step: reboot into the ROM USB bootloader (BOOTSEL)"
+      "annotation" : "Second step: reboot into the USB DFU bootloader"
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT",
+      "commandKind" : "sync",
+      "opcode" : 268558338,
+      "formalParams" : [
+        {
+          "name" : "key",
+          "type" : {
+            "name" : "U32",
+            "kind" : "integer",
+            "size" : 32,
+            "signed" : false
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Confirm a trial-booted firmware image so the bootloader stops rollback"
     }
   ],
   "parameters" : [
@@ -1123,7 +1141,7 @@
         }
       ],
       "id" : 268558336,
-      "format" : "Bootloader entry armed for {} s; send TRIGGER_BOOTLOADER to reboot into BOOTSEL",
+      "format" : "Bootloader entry armed for {} s; send TRIGGER_BOOTLOADER to reboot into USB DFU",
       "annotation" : "TRIGGER_BOOTLOADER is allowed for the next window_s seconds"
     },
     {
@@ -1170,8 +1188,8 @@
       "formalParams" : [
       ],
       "id" : 268558339,
-      "format" : "Rebooting into the ROM USB bootloader",
-      "annotation" : "Rebooting into the ROM bootloader now"
+      "format" : "Rebooting into the USB DFU bootloader",
+      "annotation" : "Rebooting into the USB DFU bootloader now"
     },
     {
       "name" : "ReferenceDeployment.bootloaderTrigger.BootloaderUnsupported",
@@ -1181,6 +1199,15 @@
       "id" : 268558340,
       "format" : "This board cannot enter its bootloader remotely",
       "annotation" : "This board has no remote bootloader entry"
+    },
+    {
+      "name" : "ReferenceDeployment.bootloaderTrigger.BootConfirmed",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+      ],
+      "id" : 268558341,
+      "format" : "Confirmed trial firmware boot",
+      "annotation" : "Trial-booted firmware confirmed in bootloader state"
     }
   ],
   "telemetryChannels" : [

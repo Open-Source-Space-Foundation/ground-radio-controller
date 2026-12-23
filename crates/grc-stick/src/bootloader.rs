@@ -1,7 +1,9 @@
-//! The remote bootloader entry (architecture section 6.2).
+//! The remote bootloader entry and trial-boot confirmation state machine.
 //!
 //! `ARM_BOOTLOADER` with the right key opens a 30 s window. `TRIGGER_BOOTLOADER`
-//! with the right key inside it reboots into BOOTSEL. Anything else disarms.
+//! with the right key inside it reboots into the USB DFU bootloader.
+//! `CONFIRM_BOOT` with the right key confirms a trial boot and disarms.
+//! Anything else disarms.
 
 use crate::config::BOOTLOADER_ARM_WINDOW_S;
 
@@ -19,8 +21,10 @@ pub enum Outcome {
     Armed,
     /// `TRIGGER_BOOTLOADER` without an open window. Now disarmed.
     NotArmed,
-    /// Armed and triggered: reboot into BOOTSEL after the event is out.
+    /// Armed and triggered: reboot into the USB DFU bootloader after the event is out.
     Entering,
+    /// `CONFIRM_BOOT` with the right key: mark the trial boot confirmed.
+    Confirmed,
 }
 
 /// A bootloader command and its key.
@@ -33,6 +37,11 @@ pub enum Input {
     },
     /// `TRIGGER_BOOTLOADER`.
     Trigger {
+        /// The key given.
+        key: u32,
+    },
+    /// `CONFIRM_BOOT`.
+    Confirm {
         /// The key given.
         key: u32,
     },
@@ -60,7 +69,7 @@ impl Bootloader {
     /// Runs one command at `now_ms`.
     pub fn step(&mut self, input: Input, now_ms: u64) -> Outcome {
         let key = match input {
-            Input::Arm { key } | Input::Trigger { key } => key,
+            Input::Arm { key } | Input::Trigger { key } | Input::Confirm { key } => key,
         };
         if self.expected_key == 0 || key != self.expected_key {
             self.armed_at_ms = None;
@@ -82,6 +91,10 @@ impl Bootloader {
                     _ => Outcome::NotArmed,
                 }
             }
+            Input::Confirm { .. } => {
+                self.armed_at_ms = None;
+                Outcome::Confirmed
+            }
         }
     }
 }
@@ -93,10 +106,10 @@ mod proofs {
 
     fn any_input() -> Input {
         let key = kani::any();
-        if kani::any() {
-            Input::Arm { key }
-        } else {
-            Input::Trigger { key }
+        match kani::any::<u8>() % 3 {
+            0 => Input::Arm { key },
+            1 => Input::Trigger { key },
+            _ => Input::Confirm { key },
         }
     }
 
@@ -127,6 +140,18 @@ mod proofs {
             assert!(expected != 0 && key == expected);
             assert_eq!(before, Outcome::Armed);
             assert!(now.saturating_sub(armed_at) <= window_ms);
+        }
+    }
+
+    /// Confirming requires a non-zero key that matches the board's key.
+    #[kani::proof]
+    fn confirming_requires_a_nonzero_matching_key() {
+        let expected: u32 = kani::any();
+        let key: u32 = kani::any();
+        let mut boot = Bootloader::new(expected);
+        let outcome = boot.step(Input::Confirm { key }, kani::any());
+        if outcome == Outcome::Confirmed {
+            assert!(expected != 0 && key == expected);
         }
     }
 
@@ -221,6 +246,36 @@ mod tests {
             Outcome::KeyRejected {
                 key: 0,
                 expected: 0
+            }
+        );
+        assert_eq!(
+            boot.step(Input::Confirm { key: 0 }, 2),
+            Outcome::KeyRejected {
+                key: 0,
+                expected: 0
+            }
+        );
+    }
+
+    #[test]
+    fn confirm_with_right_key_confirms_and_disarms() {
+        let mut boot = Bootloader::new(KEY);
+        boot.step(Input::Arm { key: KEY }, 0);
+        assert_eq!(
+            boot.step(Input::Confirm { key: KEY }, 1),
+            Outcome::Confirmed
+        );
+        assert_eq!(boot.step(Input::Trigger { key: KEY }, 2), Outcome::NotArmed);
+    }
+
+    #[test]
+    fn confirm_with_wrong_key_is_rejected() {
+        let mut boot = Bootloader::new(KEY);
+        assert_eq!(
+            boot.step(Input::Confirm { key: 1 }, 0),
+            Outcome::KeyRejected {
+                key: 1,
+                expected: KEY
             }
         );
     }

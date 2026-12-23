@@ -188,54 +188,175 @@ def test_enter_bootloader_needs_arm(fprime_test_api, data_port_one, sticks):
     )
 
 
-@pytest.mark.family("stm32")
-def test_enter_bootloader_unsupported_off_rp2350(
-    fprime_test_api, data_port_one, sticks
-):
-    key = _bootloader_key(sticks)
+def _enter_dfu(fprime_test_api, stick):
+    key = int(stick.usb_serial[-8:], 16)
     fprime_test_api.send_and_assert_command(
         "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER", [key]
     )
     fprime_test_api.send_command(
         "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER", [key]
     )
-
-    assert fprime_test_api.await_event(
-        "ReferenceDeployment.bootloaderTrigger.BootloaderUnsupported", timeout=2
-    )
-
-
-@pytest.mark.family("rp2350")
-@pytest.mark.reboots
-def test_enter_bootloader_reboots_into_bootsel(fprime_test_api, data_port_one, sticks):
-    serial = sticks["one"].usb_serial
-    key = _bootloader_key(sticks)
-    fprime_test_api.send_and_assert_command(
-        "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER", [key]
-    )
-    fprime_test_api.send_command(
-        "ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER", [key]
-    )
-
-    deadline = time.monotonic() + 10
-    in_bootsel = False
-    while not in_bootsel and time.monotonic() < deadline:
-        info = subprocess.run(
-            ["picotool", "info", "--ser", serial],
-            check=False,  # a non-zero exit is the answer: not in BOOTSEL yet
-            capture_output=True,
-            timeout=5,
-        )
-        in_bootsel = info.returncode == 0
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        if bench._in_dfu(stick):
+            return
         time.sleep(0.5)
-    assert in_bootsel, f"{serial} did not appear in BOOTSEL"
-    # Boot the image again, for the tests that follow.
+    pytest.fail(f"{stick.usb_serial} did not appear in USB DFU mode (0028:0010)")
+
+
+@pytest.mark.reboots
+def test_enter_bootloader_enumerates_usb_dfu(fprime_test_api, sticks):
+    one = sticks["one"]
+    _enter_dfu(fprime_test_api, one)
+    bench.reset(one)
+    bench.wait_for_ports(one)
+
+
+@pytest.mark.reboots
+def test_dfu_rejects_corrupted_signature(fprime_test_api, sticks, tmp_path):
+    one = sticks["one"]
+    orig, _new_ver, signed = _mutated_dfu_image(one, tmp_path)
+    bad = bytearray(signed.read_bytes())
+    bad[-1] ^= 0x01
+    bad_path = tmp_path / "bad.dfu.bin"
+    bad_path.write_bytes(bytes(bad))
+
+    _enter_dfu(fprime_test_api, one)
+    res = subprocess.run(
+        ["dfu-util", "-d", "0028:0010", "-S", one.usb_serial, "-D", str(bad_path)],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    output = (res.stdout or "") + (res.stderr or "")
+    assert res.returncode != 0 or "dfuERROR" in output, output
+    # Bootloader must not mark the corrupted image for swap; reset returns to `orig`.
+    bench.reset(one)
+    _wait_for_gds(fprime_test_api, one)
+    _assert_reported_version(fprime_test_api, orig)
+
+
+def _mutated_dfu_image(stick: bench.Stick, tmp_path) -> tuple[str, str, object]:
+    """Return `(orig_ver, new_ver, signed_path)` for a validly signed DFU image
+    whose embedded `VERSION` string differs from the running build."""
+    orig = bench.firmware_version(bench.elf(stick))
+    first = "1" if orig[0] != "1" else "2"
+    mutated = first + orig[1:]
+    raw = bench.dfu_bin(stick).read_bytes()[:-64]
+    assert orig.encode() in raw, "embedded version string not found in firmware binary"
+    patched = tmp_path / "mutated.bin"
+    signed = tmp_path / "mutated.dfu.bin"
+    patched.write_bytes(raw.replace(orig.encode(), mutated.encode()))
+    board = bench.board_name(stick)
     subprocess.run(
-        ["picotool", "reboot", "--ser", serial],
+        [
+            "python3",
+            str(bench.ROOT / "scripts" / "sign-firmware.py"),
+            "sign",
+            "--dev",
+            board,
+            str(patched),
+            str(signed),
+        ],
+        check=True,
+    )
+    return orig, mutated, signed
+
+
+def _dfu_download(stick: bench.Stick, image_path) -> None:
+    res = subprocess.run(
+        ["dfu-util", "-d", "0028:0010", "-S", stick.usb_serial, "-D", str(image_path)],
         check=True,
         capture_output=True,
-        timeout=30,
+        text=True,
+        timeout=60,
     )
+    output = (res.stdout or "") + (res.stderr or "")
+    assert "dfuERROR" not in output, output
+
+
+def _wait_for_gds(fprime_test_api, stick: bench.Stick, timeout_s: float = 60.0) -> None:
+    """Wait for `stick` to enumerate both USB ports and for the GDS to answer a NO_OP."""
+    bench.wait_for_ports(stick, timeout_s=timeout_s)
+    completed = fprime_test_api.get_event_pred(
+        "cmdDisp.OpCodeCompleted",
+        [fprime_test_api.translate_command_name("CdhCore.cmdDisp.CMD_NO_OP")],
+    )
+    assert any(
+        fprime_test_api.send_and_await_event(
+            "CdhCore.cmdDisp.CMD_NO_OP", events=completed, timeout=0.5
+        )
+        is not None
+        for _ in range(20)
+    ), f"stick {stick.role} answered no NO_OP after reboot"
+
+
+def _assert_reported_version(fprime_test_api, expected: str) -> None:
+    # Clear history after a reboot so TimeOrderHistory (sorted by stick uptime)
+    # does not insert low-timestamp post-reboot events ahead of `start`.
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command("CdhCore.version.VERSION", timeout=5)
+    assert fprime_test_api.await_event(
+        "CdhCore.version.FirmwareVersion",
+        args=[expected],
+        start=0,
+        timeout=2,
+    )
+
+
+@pytest.mark.reboots
+def test_dfu_updates_and_confirms_firmware(fprime_test_api, sticks, tmp_path):
+    one = sticks["one"]
+    key = _bootloader_key(sticks)
+    orig, new_ver, signed = _mutated_dfu_image(one, tmp_path)
+
+    _enter_dfu(fprime_test_api, one)
+    try:
+        _dfu_download(one, signed)
+        _wait_for_gds(fprime_test_api, one)
+        _assert_reported_version(fprime_test_api, new_ver)
+        fprime_test_api.clear_histories()
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT", [key], timeout=5
+        )
+        assert fprime_test_api.await_event(
+            "ReferenceDeployment.bootloaderTrigger.BootConfirmed",
+            start=0,
+            timeout=2,
+        )
+        # Confirmed update must persist across a reset (no rollback).
+        bench.reset(one)
+        _wait_for_gds(fprime_test_api, one)
+        _assert_reported_version(fprime_test_api, new_ver)
+    finally:
+        # Restore the original build so later version checks match bench.elf().
+        if one.probe is not None:
+            bench.flash(one)
+        else:
+            _enter_dfu(fprime_test_api, one)
+            _dfu_download(one, bench.dfu_bin(one))
+            _wait_for_gds(fprime_test_api, one)
+            fprime_test_api.send_and_assert_command(
+                "ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT", [key], timeout=5
+            )
+            _assert_reported_version(fprime_test_api, orig)
+
+
+@pytest.mark.reboots
+def test_unconfirmed_dfu_rolls_back_on_reset(fprime_test_api, sticks, tmp_path):
+    one = sticks["one"]
+    orig, new_ver, signed = _mutated_dfu_image(one, tmp_path)
+
+    _enter_dfu(fprime_test_api, one)
+    _dfu_download(one, signed)
+    _wait_for_gds(fprime_test_api, one)
+    _assert_reported_version(fprime_test_api, new_ver)
+
+    # Reset without sending CONFIRM_BOOT: bootloader must roll back to `orig`.
+    bench.reset(one)
+    _wait_for_gds(fprime_test_api, one)
+    _assert_reported_version(fprime_test_api, orig)
 
 
 @pytest.mark.reboots

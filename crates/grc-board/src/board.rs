@@ -13,10 +13,13 @@ pub struct Board {
     pub chip_id: ChipId,
     /// The `SET_FREQ` range of the board's radio module, in hertz.
     pub frequency_range_hz: (u32, u32),
-    /// Reboots into the chip's bootloader, or `None` when the board has no
-    /// remote way in: the control port then reports the request unsupported
+    /// Reboots into the chip's USB DFU bootloader, or `None` when the board has
+    /// no remote way in: the control port then reports the request unsupported
     /// and never reboots.
     pub bootloader: Option<fn() -> !>,
+    /// Marks a trial-booted image confirmed in the bootloader state partition.
+    /// Returns `true` on success (or when already confirmed).
+    pub confirm_boot: fn() -> bool,
     /// Warm-restarts the whole chip, USB controller included, so the host sees
     /// the stick leave and come back.
     pub reset: fn() -> !,
