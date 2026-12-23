@@ -148,7 +148,12 @@ if [ "$ENTER_ONLY" -eq 1 ]; then
     exit 0
 fi
 
-dfu-util -d "$DFU_VID_PID" -S "$SERIAL" -D "$IMAGE"
+dfu_log=$(mktemp)
+trap 'rm -f "$dfu_log"' EXIT
+dfu-util -d "$DFU_VID_PID" -S "$SERIAL" -R -D "$IMAGE" 2>&1 | tee "$dfu_log"
+if grep -Fq "DFU Status:" "$dfu_log"; then
+    die "bootloader rejected $IMAGE (signature or flash verification failed)"
+fi
 
 control_port_back() {
     [ "$(ports_of | wc -l)" -eq 2 ]

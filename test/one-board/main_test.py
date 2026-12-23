@@ -215,21 +215,35 @@ def test_enter_bootloader_enumerates_usb_dfu(fprime_test_api, sticks):
 @pytest.mark.reboots
 def test_dfu_rejects_corrupted_signature(fprime_test_api, sticks, tmp_path):
     one = sticks["one"]
-    bad = bytearray(bench.dfu_bin(one).read_bytes())
+    orig, _new_ver, signed = _mutated_dfu_image(one, tmp_path)
+    bad = bytearray(signed.read_bytes())
     bad[-1] ^= 0x01
     bad_path = tmp_path / "bad.dfu.bin"
     bad_path.write_bytes(bytes(bad))
 
     _enter_dfu(fprime_test_api, one)
     res = subprocess.run(
-        ["dfu-util", "-d", "0028:0010", "-S", one.usb_serial, "-D", str(bad_path)],
+        [
+            "dfu-util",
+            "-d",
+            "0028:0010",
+            "-S",
+            one.usb_serial,
+            "-R",
+            "-D",
+            str(bad_path),
+        ],
         check=False,
         capture_output=True,
+        text=True,
         timeout=60,
     )
-    assert res.returncode != 0
+    output = (res.stdout or "") + (res.stderr or "")
+    assert res.returncode != 0 or "DFU Status:" in output, output
+    # Bootloader must not mark the corrupted image for swap; reset returns to `orig`.
     bench.reset(one)
-    bench.wait_for_ports(one)
+    _wait_for_gds(fprime_test_api, one)
+    _assert_reported_version(fprime_test_api, orig)
 
 
 def _mutated_dfu_image(stick: bench.Stick, tmp_path) -> tuple[str, str, object]:
@@ -260,20 +274,24 @@ def _mutated_dfu_image(stick: bench.Stick, tmp_path) -> tuple[str, str, object]:
 
 
 def _dfu_download(stick: bench.Stick, image_path) -> None:
-    subprocess.run(
+    res = subprocess.run(
         [
             "dfu-util",
             "-d",
             "0028:0010",
             "-S",
             stick.usb_serial,
+            "-R",
             "-D",
             str(image_path),
         ],
         check=True,
         capture_output=True,
+        text=True,
         timeout=60,
     )
+    output = (res.stdout or "") + (res.stderr or "")
+    assert "DFU Status:" not in output, output
 
 
 def _wait_for_gds(fprime_test_api, stick: bench.Stick, timeout_s: float = 60.0) -> None:

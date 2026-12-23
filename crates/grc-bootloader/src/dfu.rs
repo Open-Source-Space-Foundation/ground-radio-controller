@@ -27,6 +27,10 @@ const SIGNATURE_LEN: usize = 64;
 /// timer resets during an active transfer.
 static DFU_ACTIVITY: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
+/// Signals when a signed DFU image has passed verification and been marked for
+/// swap, so `run_dfu` resets automatically even if the host omits `dfu-util -R`.
+static DFU_COMPLETE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
 /// Wraps `embassy-usb-dfu`'s [`FirmwareHandler`] to signal download activity
 /// and reject undersized transfers before `FirmwareHandler::finish` subtracts
 /// the signature length.
@@ -68,7 +72,11 @@ impl<DFU: NorFlash, STATE: NorFlash, RST: Reset> Handler for GuardedHandler<'_, 
             warn!("dfu image too short ({} bytes)", self.received);
             return Err(Status::ErrVerify);
         }
-        self.inner.finish()
+        let res = self.inner.finish();
+        if res.is_ok() {
+            DFU_COMPLETE.signal(());
+        }
+        res
     }
 
     fn system_reset(&mut self) {
@@ -88,7 +96,7 @@ pub fn new_state<DFU: NorFlash, STATE: NorFlash, RST: Reset>(
 ) -> GuardedDfuState<DFU, STATE, RST> {
     DfuState::new(
         GuardedHandler::new(updater, reset, public_key),
-        DfuAttributes::CAN_DOWNLOAD | DfuAttributes::MANIFESTATION_TOLERANT,
+        DfuAttributes::CAN_DOWNLOAD,
     )
 }
 
@@ -133,23 +141,36 @@ where
     dfu_mode::usb_dfu(&mut builder, dfu_state, DFU_BLOCK_SIZE, |_| {});
     let mut usb = builder.build();
 
+    DFU_ACTIVITY.reset();
+    DFU_COMPLETE.reset();
     info!("dfu mode ready serial={}", serial);
-    let idle = async {
-        match idle_timeout {
-            Some(timeout) => loop {
-                match select(Timer::after(timeout), DFU_ACTIVITY.wait()).await {
-                    Either::First(()) => {
-                        warn!("dfu idle timeout; rebooting to active firmware");
-                        reset.sys_reset();
+    let reset_guard = async {
+        let idle = async {
+            match idle_timeout {
+                Some(timeout) => loop {
+                    match select(Timer::after(timeout), DFU_ACTIVITY.wait()).await {
+                        Either::First(()) => {
+                            warn!("dfu idle timeout; rebooting to active firmware");
+                            return;
+                        }
+                        Either::Second(()) => {}
                     }
-                    Either::Second(()) => {}
-                }
-            },
-            None => core::future::pending::<()>().await,
+                },
+                None => core::future::pending::<()>().await,
+            }
+        };
+        let manifest_done = async {
+            DFU_COMPLETE.wait().await;
+            // Allow the host to read the final GETSTATUS (and issue USB reset if `-R` was used).
+            Timer::after(Duration::from_millis(500)).await;
+            info!("dfu manifest complete; rebooting to swap firmware");
+        };
+        match select(idle, manifest_done).await {
+            Either::First(()) | Either::Second(()) => {}
         }
     };
 
-    match select(usb.run(), idle).await {
+    match select(usb.run(), reset_guard).await {
         Either::First(never) => match never {},
         Either::Second(()) => {}
     }
