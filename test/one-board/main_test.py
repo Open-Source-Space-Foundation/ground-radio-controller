@@ -293,12 +293,14 @@ def _wait_for_gds(fprime_test_api, stick: bench.Stick, timeout_s: float = 60.0) 
 
 
 def _assert_reported_version(fprime_test_api, expected: str) -> None:
-    ev_start = fprime_test_api.get_event_test_history().size()
+    # Clear history after a reboot so TimeOrderHistory (sorted by stick uptime)
+    # does not insert low-timestamp post-reboot events ahead of `start`.
+    fprime_test_api.clear_histories()
     fprime_test_api.send_and_assert_command("CdhCore.version.VERSION", timeout=5)
     assert fprime_test_api.await_event(
         "CdhCore.version.FirmwareVersion",
         args=[expected],
-        start=ev_start,
+        start=0,
         timeout=2,
     )
 
@@ -314,13 +316,13 @@ def test_dfu_updates_and_confirms_firmware(fprime_test_api, sticks, tmp_path):
         _dfu_download(one, signed)
         _wait_for_gds(fprime_test_api, one)
         _assert_reported_version(fprime_test_api, new_ver)
-        ev_start = fprime_test_api.get_event_test_history().size()
+        fprime_test_api.clear_histories()
         fprime_test_api.send_and_assert_command(
             "ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT", [key], timeout=5
         )
         assert fprime_test_api.await_event(
             "ReferenceDeployment.bootloaderTrigger.BootConfirmed",
-            start=ev_start,
+            start=0,
             timeout=2,
         )
         # Confirmed update must persist across a reset (no rollback).
