@@ -246,13 +246,16 @@ passive component BootloaderTrigger {
   @ First step: opens the arm window
   sync command ARM_BOOTLOADER(key: U32) opcode 0x0
 
-  @ Second step: reboot into the ROM USB bootloader (BOOTSEL)
+  @ Second step: reboot into the USB DFU bootloader
   sync command TRIGGER_BOOTLOADER(key: U32) opcode 0x1
+
+  @ Confirm a trial-booted firmware image so the bootloader stops rollback
+  sync command CONFIRM_BOOT(key: U32) opcode 0x2
 
   @ TRIGGER_BOOTLOADER is allowed for the next window_s seconds
   event BootloaderArmed(window_s: U32) \
     severity activity high id 0x0 \
-    format "Bootloader entry armed for {} s; send TRIGGER_BOOTLOADER to reboot into BOOTSEL"
+    format "Bootloader entry armed for {} s; send TRIGGER_BOOTLOADER to reboot into USB DFU"
 
   @ A bootloader command carried another board's key
   event BootloaderKeyRejected(key: U32, expected: U32) \
@@ -263,13 +266,17 @@ passive component BootloaderTrigger {
   event BootloaderNotArmed \
     severity warning low id 0x2 format "TRIGGER_BOOTLOADER rejected: send ARM_BOOTLOADER first"
 
-  @ Rebooting into the ROM bootloader now
+  @ Rebooting into the USB DFU bootloader now
   event EnteringBootloader \
-    severity activity high id 0x3 format "Rebooting into the ROM USB bootloader"
+    severity activity high id 0x3 format "Rebooting into the USB DFU bootloader"
 
   @ This board has no remote bootloader entry
   event BootloaderUnsupported \
     severity warning low id 0x4 format "This board cannot enter its bootloader remotely"
+
+  @ Trial-booted firmware confirmed in bootloader state
+  event BootConfirmed \
+    severity activity high id 0x5 format "Confirmed trial firmware boot"
 }
 
 passive component Version {

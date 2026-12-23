@@ -54,8 +54,10 @@ pub enum Effect {
     None,
     /// Run a radio command, then call [`Control::radio_op_done`].
     Radio(RadioOp),
-    /// Flush the TM frame, then reboot into BOOTSEL (section 6.3).
-    EnterBootsel,
+    /// Flush the TM frame, then reboot into the USB DFU bootloader (section 6.3).
+    EnterBootloader,
+    /// Mark the trial boot confirmed in flash, then call [`Control::confirm_boot_done`].
+    ConfirmBoot,
     /// Flush the TM frame, then warm-restart the stick.
     Restart,
     /// Drop every frame waiting in the uplink queue, then call
@@ -198,6 +200,9 @@ impl Control {
             Command::TriggerBootloader { key } => {
                 self.bootloader_command(Input::Trigger { key }, opcode, now_ms, report)
             }
+            Command::ConfirmBoot { key } => {
+                self.bootloader_command(Input::Confirm { key }, opcode, now_ms, report)
+            }
             Command::FlushUplink => Effect::FlushUplink,
         }
     }
@@ -206,6 +211,20 @@ impl Control {
     pub fn flush_uplink_done(&self, dropped: u32, report: &mut impl FnMut(Report)) {
         report(Report::Event(Event::QueueFlushed { dropped }));
         complete(grc_fprime::opcode::FLUSH, CmdResponse::Ok, report);
+    }
+
+    /// Answers `CONFIRM_BOOT` after the board writes `BOOT_MAGIC` to flash.
+    pub fn confirm_boot_done(&self, ok: bool, report: &mut impl FnMut(Report)) {
+        if ok {
+            report(Report::Event(Event::BootConfirmed));
+            complete(grc_fprime::opcode::CONFIRM_BOOT, CmdResponse::Ok, report);
+        } else {
+            complete(
+                grc_fprime::opcode::CONFIRM_BOOT,
+                CmdResponse::ExecutionError,
+                report,
+            );
+        }
     }
 
     /// Answers a [`RadioOp`] the radio task has finished.
@@ -262,8 +281,9 @@ impl Control {
             Outcome::Entering => {
                 // No response: the stick is about to leave USB.
                 report(Report::Event(Event::EnteringBootloader));
-                Effect::EnterBootsel
+                Effect::EnterBootloader
             }
+            Outcome::Confirmed => Effect::ConfirmBoot,
         }
     }
 }
@@ -630,8 +650,44 @@ mod tests {
             Ok(Command::TriggerBootloader { key: KEY }),
             1_000,
         );
-        assert_eq!(effect, Effect::EnterBootsel);
+        assert_eq!(effect, Effect::EnterBootloader);
         assert_eq!(events(&reports).last(), Some(&Event::EnteringBootloader));
+    }
+
+    #[test]
+    fn confirm_boot_with_right_key_returns_effect_and_completes() {
+        let mut control = Control::new(KEY, RANGE);
+        let (effect, reports) = run(&mut control, Ok(Command::ConfirmBoot { key: KEY }), 0);
+        assert_eq!(effect, Effect::ConfirmBoot);
+        assert_eq!(
+            events(&reports),
+            [Event::OpCodeDispatched {
+                opcode: opcode::CONFIRM_BOOT,
+                port: 0
+            }]
+        );
+
+        let mut ok_reports = Vec::new();
+        control.confirm_boot_done(true, &mut |r| ok_reports.push(r));
+        assert_eq!(
+            events(&ok_reports),
+            [
+                Event::BootConfirmed,
+                Event::OpCodeCompleted {
+                    opcode: opcode::CONFIRM_BOOT
+                }
+            ]
+        );
+
+        let mut err_reports = Vec::new();
+        control.confirm_boot_done(false, &mut |r| err_reports.push(r));
+        assert_eq!(
+            events(&err_reports),
+            [Event::OpCodeError {
+                opcode: opcode::CONFIRM_BOOT,
+                response: CmdResponse::ExecutionError
+            }]
+        );
     }
 
     #[test]

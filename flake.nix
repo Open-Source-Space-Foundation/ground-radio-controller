@@ -193,6 +193,9 @@
               ./deny.toml
               ./.cargo
               ./crates
+              ./keys
+              ./scripts/sign-firmware.py
+              ./scripts/make-factory-image.py
               # Read by a test in grc-ccsds.
               ./research/bench/gds-session
             ];
@@ -218,6 +221,40 @@
           # The sticks (crates/boards.toml): the crate, the probe-rs chip and
           # the UF2 family of each.
           boards = builtins.fromTOML (builtins.readFile ./crates/boards.toml);
+          bootloaderArgs =
+            board:
+            let
+              b = boards.${board};
+              featureFlags = pkgs.lib.optionalString (
+                b ? bootloader_features
+              ) " --no-default-features --features ${b.bootloader_features}";
+            in
+            common
+            // {
+              pname = "${b.bootloader_crate}-${board}";
+              version = "0.0.0";
+              cargoExtraArgs = "-p ${b.bootloader_crate}${featureFlags} --target thumbv8m.main-none-eabihf";
+              nativeBuildInputs = [
+                pkgs.flip-link
+                pkgs.gcc-arm-embedded
+              ]
+              ++ pkgs.lib.optional (b ? uf2_family) pkgs.picotool;
+              doCheck = false;
+              cargoArtifacts = null;
+              doInstallCargoArtifacts = false;
+              preBuild = ''
+                export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="${firmwareLinkFlags} --remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo''${cargoVendorDir:+ --remap-path-prefix=$cargoVendorDir=/vendor}"
+              '';
+              installPhaseCommand = ''
+                mkdir -p $out
+                cp target/thumbv8m.main-none-eabihf/release/${b.bootloader_crate} $out/bootloader.elf
+                arm-none-eabi-objcopy -O binary $out/bootloader.elf $out/bootloader.bin
+                ${pkgs.lib.optionalString (
+                  b ? uf2_family
+                ) "picotool uf2 convert $out/bootloader.elf $out/bootloader.uf2 --family ${b.uf2_family}"}
+              '';
+            };
+          bootloader = board: craneLib.buildPackage (bootloaderArgs board);
           firmwareArgs =
             board:
             common
@@ -225,22 +262,31 @@
               pname = board.crate;
               version = "0.0.0";
               cargoExtraArgs = "-p ${board.crate} --target thumbv8m.main-none-eabihf";
-              nativeBuildInputs = [ pkgs.flip-link ] ++ pkgs.lib.optional (board ? uf2_family) pkgs.picotool;
+              nativeBuildInputs = [
+                pkgs.flip-link
+                pkgs.gcc-arm-embedded
+                pkgs.python314
+              ]
+              ++ pkgs.lib.optional (board ? uf2_family) pkgs.picotool;
               doCheck = false;
               GRC_VERSION = self.rev or self.dirtyRev;
               # The build directory differs from one build to the next on a
               # Mac, and it ends up in the debug info. Remapped, two builds
               # give the same ELF.
               preBuild = ''
-                export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="${firmwareLinkFlags} --remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo"
+                export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="${firmwareLinkFlags} --remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo''${cargoVendorDir:+ --remap-path-prefix=$cargoVendorDir=/vendor}"
               '';
             };
           # The image the HIL bench flashes (test/bench.py builds it). The spreading
           # factor is set at run time (ADR 0007), so there is one image per board.
           firmware =
             board:
+            let
+              b = boards.${board};
+              bl = bootloader board;
+            in
             craneLib.buildPackage (
-              firmwareArgs boards.${board}
+              firmwareArgs b
               // {
                 # No dependency cache: crane's dummy sources drop memory.x, so
                 # the deps-only link step fails.
@@ -248,17 +294,33 @@
                 doInstallCargoArtifacts = false;
                 installPhaseCommand = ''
                   mkdir -p $out
-                  cp target/thumbv8m.main-none-eabihf/release/${boards.${board}.crate} $out/${boards.${board}.crate}.elf
-                  ${pkgs.lib.optionalString (boards.${board} ? uf2_family)
-                    "picotool uf2 convert $out/${boards.${board}.crate}.elf $out/${boards.${board}.crate}.uf2 --family ${boards.${board}.uf2_family}"
+                  cp target/thumbv8m.main-none-eabihf/release/${b.crate} $out/${b.crate}.elf
+                  arm-none-eabi-objcopy -O binary $out/${b.crate}.elf $out/${b.crate}.bin
+                  python3 scripts/sign-firmware.py sign --dev ${board} \
+                    $out/${b.crate}.bin $out/${b.crate}.dfu.bin
+                  cp ${bl}/bootloader.elf $out/bootloader.elf
+                  cp ${bl}/bootloader.bin $out/bootloader.bin
+                  python3 scripts/make-factory-image.py \
+                    $out/bootloader.bin $out/${b.crate}.bin $out/factory.bin \
+                    --active-offset ${b.active_offset}
+                  ${pkgs.lib.optionalString (b ? uf2_family)
+                    "picotool uf2 convert $out/factory.bin -t bin $out/factory.uf2 -o ${b.flash_base} --family ${b.uf2_family}"
                   }
                   cp crates/grc-fprime/dictionary.json $out/dictionary.json
+                '';
+                postFixup = ''
+                  python3 scripts/sign-firmware.py verify --pubkey keys/dev/${board}.pub \
+                    $out/${b.crate}.dfu.bin
                 '';
               }
             );
         in
         {
           packages = {
+            bootloader-v1 = bootloader "v1";
+            bootloader-v2 = bootloader "v2";
+            bootloader-v3 = bootloader "v3";
+            bootloader-v5e = bootloader "v5e";
             firmware-v2 = firmware "v2";
             firmware-v3 = firmware "v3";
             firmware-v1 = firmware "v1";
@@ -311,6 +373,7 @@
           gcc-arm-embedded
           probe-rs-tools
           picotool
+          dfu-util
           # Wrapped so nixpkgs' Python setup hook doesn't leak its own
           # interpreter into PATH/PYTHONPATH of the dev shell.
           # Hook executables and linters that .pre-commit-config.yaml runs.

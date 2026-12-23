@@ -1,0 +1,40 @@
+[package]
+name = "grc-boot-rp2350"
+description = "Embassy-boot USB DFU bootloader for RP2350 GRC sticks (v1, v2, v5e)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+cortex-m.workspace = true
+cortex-m-rt.workspace = true
+defmt.workspace = true
+defmt-rtt.workspace = true
+embassy-boot.workspace = true
+embassy-boot-rp.workspace = true
+embassy-embedded-hal.workspace = true
+embassy-executor.workspace = true
+embassy-rp.workspace = true
+embassy-sync.workspace = true
+embassy-time.workspace = true
+embassy-usb-dfu.workspace = true
+grc-bootloader = { workspace = true, features = ["usb-dfu"] }
+grc-stick.workspace = true
+static_cell.workspace = true
+
+[features]
+default = ["board-v2"]
+board-v1 = []
+board-v2 = []
+board-v5e = []
+prod-keys = []
+
+[package.metadata.cargo-machete]
+ignored = ["cortex-m-rt"]
+
+[lints]
+workspace = true

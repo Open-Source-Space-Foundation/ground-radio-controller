@@ -1,0 +1,46 @@
+[package]
+name = "grc-bootloader"
+description = "Shared DFU bootloader policy, partition layouts, and USB DFU runner for GRC sticks"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+readme = "README.md"
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+embassy-boot = { version = "0.7", default-features = false, optional = true }
+embassy-futures = { workspace = true, optional = true }
+embassy-sync = { workspace = true, optional = true }
+embassy-time = { workspace = true, optional = true }
+embassy-usb = { workspace = true, optional = true }
+embassy-usb-dfu = { workspace = true, optional = true }
+embedded-storage = { workspace = true, optional = true }
+static_cell = { workspace = true, optional = true }
+
+[dev-dependencies]
+embassy-boot = { version = "0.7", default-features = false, features = ["ed25519-salty"] }
+embassy-embedded-hal.workspace = true
+embassy-sync.workspace = true
+embedded-storage.workspace = true
+
+[features]
+default = []
+usb-dfu = [
+  "dep:defmt",
+  "dep:embassy-boot",
+  "dep:embassy-futures",
+  "dep:embassy-sync",
+  "dep:embassy-time",
+  "dep:embassy-usb",
+  "dep:embassy-usb-dfu",
+  "dep:embedded-storage",
+  "dep:static_cell",
+  "embassy-boot/defmt",
+  "embassy-boot/ed25519-salty",
+]
+
+[lints]
+workspace = true

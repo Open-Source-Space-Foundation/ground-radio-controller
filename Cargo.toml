@@ -9,6 +9,7 @@ default-members = [
   "crates/grc-stick",
   "crates/grc-radio",
   "crates/grc-bench",
+  "crates/grc-bootloader",
 ]
 
 [workspace.package]
@@ -28,6 +29,7 @@ grc-fprime = { path = "crates/grc-fprime" }
 grc-stick = { path = "crates/grc-stick" }
 grc-radio = { path = "crates/grc-radio" }
 grc-board = { path = "crates/grc-board", default-features = false }
+grc-bootloader = { path = "crates/grc-bootloader" }
 grc-rp2350 = { path = "crates/grc-rp2350" }
 
 # Link-time proof that input never panics (architecture section 14.3).
@@ -74,6 +76,15 @@ embassy-time = { version = "0.5", features = ["defmt"] }
 embassy-sync = "0.8"
 embassy-embedded-hal = "0.6"
 embassy-usb = { version = "0.6", features = ["defmt"] }
+embassy-boot = { version = "0.7", features = ["defmt"] }
+embassy-boot-rp = { version = "0.10", features = ["defmt"] }
+embassy-boot-stm32 = { version = "0.8", features = ["defmt"] }
+embassy-usb-dfu = { version = "0.3", default-features = false, features = [
+  "dfu",
+  "ed25519-salty",
+  "defmt",
+] }
+embedded-storage = "0.3"
 static_cell = "2"
 tracing = { version = "0.1", default-features = false }
 tracing-core = { version = "0.1", default-features = false }

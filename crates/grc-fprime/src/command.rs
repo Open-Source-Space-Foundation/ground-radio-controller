@@ -84,8 +84,13 @@ pub enum Command {
         /// The key, the last 4 bytes of the chip id.
         key: u32,
     },
-    /// `TRIGGER_BOOTLOADER`: reboot into BOOTSEL if armed.
+    /// `TRIGGER_BOOTLOADER`: reboot into the USB DFU bootloader if armed.
     TriggerBootloader {
+        /// The key, the last 4 bytes of the chip id.
+        key: u32,
+    },
+    /// `CONFIRM_BOOT`: mark a trial-booted image as confirmed so rollback stops.
+    ConfirmBoot {
         /// The key, the last 4 bytes of the chip id.
         key: u32,
     },
@@ -107,6 +112,7 @@ impl Command {
             Self::ContinuousWave { .. } => opcode::CONTINUOUS_WAVE,
             Self::ArmBootloader { .. } => opcode::ARM_BOOTLOADER,
             Self::TriggerBootloader { .. } => opcode::TRIGGER_BOOTLOADER,
+            Self::ConfirmBoot { .. } => opcode::CONFIRM_BOOT,
             Self::FlushUplink => opcode::FLUSH,
         }
     }
@@ -170,6 +176,7 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
         }
         opcode::ARM_BOOTLOADER => reader.u32().map(|key| Command::ArmBootloader { key }),
         opcode::TRIGGER_BOOTLOADER => reader.u32().map(|key| Command::TriggerBootloader { key }),
+        opcode::CONFIRM_BOOT => reader.u32().map(|key| Command::ConfirmBoot { key }),
         opcode::FLUSH => Some(Command::FlushUplink),
         _ => return Err(Rejection::InvalidOpcode(op)),
     };
@@ -220,6 +227,10 @@ mod tests {
         assert_eq!(
             Command::TriggerBootloader { key: 1 }.opcode(),
             opcode::TRIGGER_BOOTLOADER
+        );
+        assert_eq!(
+            Command::ConfirmBoot { key: 1 }.opcode(),
+            opcode::CONFIRM_BOOT
         );
         assert_eq!(Command::FlushUplink.opcode(), opcode::FLUSH);
     }
@@ -367,6 +378,10 @@ mod tests {
         assert_eq!(
             decode_command(&packet_data(opcode::TRIGGER_BOOTLOADER, &key)),
             Ok(Command::TriggerBootloader { key: 0x1234_5678 })
+        );
+        assert_eq!(
+            decode_command(&packet_data(opcode::CONFIRM_BOOT, &key)),
+            Ok(Command::ConfirmBoot { key: 0x1234_5678 })
         );
     }
 

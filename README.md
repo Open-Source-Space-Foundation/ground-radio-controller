@@ -117,7 +117,8 @@ the same release into the GDS; v1.x dictionaries are not compatible.
 | `0x1001700B` | `ReferenceDeployment.uhf.TRANSMIT(state)` | Enables or disables uplink TX (`ENABLED` / `DISABLED`). Boots `ENABLED`. Stops active CW when disabled. |
 | `0x1001700C` | `ReferenceDeployment.uhf.CONTINUOUS_WAVE(state, duration_s)` | Starts an unmodulated carrier bounded by firmware max (`30 s`) or stops it. Refused while TX is disabled; a request during an uplink send starts once the send ends. |
 | `0x1001E000` | `ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER(key)` | Opens the 30 s bootloader-entry window for the board matching `key`. |
-| `0x1001E001` | `ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER(key)` | Reboots into ROM BOOTSEL if armed (RP2350); reports `BootloaderUnsupported` on v3. |
+| `0x1001E001` | `ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER(key)` | Reboots into the USB DFU bootloader if armed (all boards). |
+| `0x1001E002` | `ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT(key)` | Confirms a trial-booted firmware image so the bootloader stops automatic rollback. |
 
 #### Events provided
 
@@ -151,6 +152,7 @@ the same release into the GDS; v1.x dictionaries are not compatible.
 | `0x1001E002` | `ReferenceDeployment.bootloaderTrigger.BootloaderNotArmed` | `WARNING_LO` |
 | `0x1001E003` | `ReferenceDeployment.bootloaderTrigger.EnteringBootloader` | `ACTIVITY_HI` |
 | `0x1001E004` | `ReferenceDeployment.bootloaderTrigger.BootloaderUnsupported` | `WARNING_LO` |
+| `0x1001E005` | `ReferenceDeployment.bootloaderTrigger.BootConfirmed` | `ACTIVITY_HI` |
 
 #### Telemetry channels provided
 
@@ -200,7 +202,7 @@ v2.x intentionally omits these F Prime v1.x components and services:
 The only prerequisites are [Nix](https://nixos.org/download/) with flakes
 enabled (`experimental-features = nix-command flakes`) and, optionally,
 [direnv](https://direnv.net/). The flake provides every tool: the
-Rust toolchain, Python 3.14, uv, probe-rs, picotool, and the linters.
+Rust toolchain, Python 3.14, uv, probe-rs, picotool, dfu-util, and the linters.
 Nothing is downloaded outside Nix and the Python venv.
 
 Enter the environment with `direnv allow` (uses `.envrc`) or `nix develop`.
@@ -212,75 +214,72 @@ pre-commit and commit-msg git hooks. Commit subjects, and PR titles, must be
 `feat`, `perf` or breaking change is tagged `vX.Y.Z` and published as a GitHub
 release with its firmware attached.
 
-Build the firmware of a board with Nix, which gives its ELF and, on the
-RP2350 boards, a UF2 (`CONTRIBUTING.md` has the other commands):
+Build the firmware and bootloader of a board with Nix, which gives its ELF,
+unsigned `.bin`, signed `.dfu.bin`, bootloader ELF, and combined factory image
+(`factory.bin`, plus `factory.uf2` on RP2350 boards; `CONTRIBUTING.md` has the
+other commands):
 
 ```sh
 nix build .#firmware-v2    # or -v1, -v3, -v5e
 ```
 
-To flash an RP2350 board, plug it in via USB, hold BOOTSEL, press RST, release
-BOOTSEL, then copy the UF2 (`result/grc-board-v2.uf2`, or `<board>-rust.uf2`
-from a release) onto the `RP2350` USB storage device that appeared on your PC.
-With a debug probe, `make rust-run BOARD=v2` flashes the board and shows its
-RTT log. The V3 (STM32U575) has no USB bootloader until firmware is on it, so
-flash it over SWD (J22 or the STDC14 header):
+For initial provisioning of a blank RP2350 board (or a one-time remote
+migration of an older BOOTSEL-only stick via `picotool`), hold BOOTSEL, press
+RST, release BOOTSEL, and copy `result/factory.uf2` (or `<board>-factory.uf2`
+from a release) onto the `RP2350` USB storage device. For initial provisioning
+of a blank V3 (STM32U575), flash `result/factory.bin` over SWD (J22 or the
+STDC14 header):
 
 ```sh
-probe-rs download --chip STM32U575VI --probe <selector> result/grc-board-v3.elf
+probe-rs download --chip STM32U575VI --probe <selector> \
+    --binary-format bin --base-address 0x08000000 result/factory.bin
 ```
+
+With a debug probe, `make rust-run BOARD=v2` flashes the active slot and shows
+its RTT log.
 
 ### Remote Flashing (no buttons)
 
-An RP2350 board that runs this firmware can reboot itself into the ROM USB
-bootloader (BOOTSEL) on command, so a stick at a remote station can be
-reflashed over SSH. It takes two commands, each carrying the last 8 hex
-digits of the stick's USB serial number as its key (`0x969699F2` for
-`291E95CA969699F2`):
+Every board (`v1`, `v2`, `v3`, `v5e`) runs a shared `embassy-boot` + USB DFU
+bootloader (ADR 0008) with signed A/B updates and automatic rollback, so any
+stick at a remote station can be reflashed over SSH using the same flow. It
+takes two commands to enter DFU mode, each carrying the last 8 hex digits of
+the stick's USB serial number as its key (`0x969699F2` for `291E95CA969699F2`):
 
-1. `ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER` opens a 30 s window.
-2. `ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER` reboots into BOOTSEL.
+1. `ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER(key)` opens a 30 s
+   window.
+2. `ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER(key)` reboots into
+   USB DFU mode (`0028:0010`) with a 90 s idle timeout back to the active app.
+3. After `dfu-util` writes a signed `.dfu.bin`, the bootloader verifies the
+   Ed25519 signature, swaps slots, and starts a trial boot guarded by a 10 s
+   hardware watchdog and a 60 s confirmation deadline.
+4. `ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT(key)` commits the trial
+   boot. If the new image crashes, hangs, or is not confirmed within 60 s, the
+   bootloader automatically rolls back to the previous working slot.
 
-`TRIGGER_BOOTLOADER` without a live arm, or either command with another
-stick's key, is rejected with a warning event and disarms. A single stray or
-replayed command can't drop the stick off the air, and a command sent to the
-wrong stick's GDS does nothing. The stick stops receiving and transmitting
-the moment it reboots, so never send them during a pass.
+`TRIGGER_BOOTLOADER` without a live arm, or any bootloader command with another
+stick's key, is rejected with a warning event and disarms. The stick stops
+receiving and transmitting the moment it reboots, so never run an update during
+a pass.
 
-`scripts/remote-flash.sh` runs the whole sequence on the host the stick is
-plugged into, Linux or macOS:
+`scripts/remote-flash.sh` runs the whole sequence on Linux or macOS for any
+board:
 
 ```sh
 scripts/remote-flash.sh --serial 291E95CA969699F2 \
-    --gds http://127.0.0.1:5051 --uf2 proves_radio_stick_v2-rust.uf2
+    --gds http://127.0.0.1:5051 --image proves_radio_stick_v2-rust.dfu.bin
 ```
 
-It refuses to start while any process holds the stick's data port open,
-since that usually means a pass, and refuses a UF2 that lacks this feature,
-since the next update would then need hands on the stick.
-`--allow-busy` and `--allow-any-image` skip those checks, and
-`--check-image --uf2 FILE` runs only the UF2 check, with no stick. Rust
-images up to v2.2.0 lack the marker the check looks for even though they
-can enter BOOTSEL, so they pass only with `--allow-any-image`. A pass that is
+It refuses to start while any process holds the stick's data port open, since
+that usually means a pass (`--allow-busy` skips this check). A pass that is
 armed but has not opened the data port yet is not detected, so check the
 station's schedule first.
 
-Then it sends both commands through the GDS at `--gds` (the web address of
-the GDS on this stick's control port), waits for the stick in
-BOOTSEL under the same serial number, flashes, verifies and boots the new
-image with `picotool`, and waits for the control port to come back.
-
-That GDS must load a dictionary that has the two commands, and the stick must
-already run firmware that has them, so the first update to this firmware
-still needs BOOTSEL by hand or a debug probe.
-
-With `--enter-only` the script stops in BOOTSEL; from there
-`picotool reboot --ser <serial>` boots the old image again. The host needs
-`curl`, `python3`, `lsof` or `fuser`, and `picotool` 2.x (Homebrew packages
-it; older distro packages are 1.x, which can't target a serial number). On
-Linux it also needs picotool's udev rules or root. The Radio Stick
-V3 (STM32U575) answers `TRIGGER_BOOTLOADER` with `BootloaderUnsupported` for
-now.
+With `--enter-only` the script stops in USB DFU mode (the bootloader's 90 s
+idle timeout boots the active image again automatically). With `--no-confirm`
+it skips `CONFIRM_BOOT` so the next reset rolls back. The host needs `curl`,
+`dfu-util`, and `lsof` or `fuser`; on Linux it also needs a udev rule for
+`0028:0010` (see `ansible/files/99-grc-hil.rules`) or root.
 
 For the Make helpers described below, try:
 
@@ -299,10 +298,10 @@ chip and release name.
 
 | Board | `nix build` | Release files | MCU | LoRa radio |
 | --- | --- | --- | --- | --- |
-| Ground Radio Controller (V1) | `.#firmware-v1` | `proves_radio_stick_v1-rust.*` | RP2350A | SX1276 |
-| PROVES Radio Stick V2 | `.#firmware-v2` | `proves_radio_stick_v2-rust.*` | RP2350A | SX1268 (E22-400M30S) |
-| PROVES Radio Stick V3 | `.#firmware-v3` | `proves_radio_stick_v3-rust.elf` | STM32U575 | SX1268 (E22-400M30S) |
-| PROVES Flight Control Board v5e | `.#firmware-v5e` | `proves_flight_control_board_v5e-rust.*` | RP2350A | SX1268 (E22-400M30S) |
+| Ground Radio Controller (V1) | `.#firmware-v1` | `proves_radio_stick_v1-*` | RP2350A | SX1276 |
+| PROVES Radio Stick V2 | `.#firmware-v2` | `proves_radio_stick_v2-*` | RP2350A | SX1268 (E22-400M30S) |
+| PROVES Radio Stick V3 | `.#firmware-v3` | `proves_radio_stick_v3-*` | STM32U575 | SX1268 (E22-400M30S) |
+| PROVES Flight Control Board v5e | `.#firmware-v5e` | `proves_flight_control_board_v5e-*` | RP2350A | SX1268 (E22-400M30S) |
 
 <!-- markdownlint-enable MD013 -->
 

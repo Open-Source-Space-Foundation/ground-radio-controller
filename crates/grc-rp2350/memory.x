@@ -1,5 +1,7 @@
+/* RP2350 ACTIVE application slot (`512 KiB` starting at `0x1002_0000`).
+   Must match `grc_bootloader::layout::RP2350`. */
 MEMORY {
-    FLASH : ORIGIN = 0x10000000, LENGTH = 16384K
+    FLASH : ORIGIN = 0x10020000, LENGTH = 512K
     RAM   : ORIGIN = 0x20000000, LENGTH = 512K
     SRAM8 : ORIGIN = 0x20080000, LENGTH = 4K
     SRAM9 : ORIGIN = 0x20081000, LENGTH = 4K

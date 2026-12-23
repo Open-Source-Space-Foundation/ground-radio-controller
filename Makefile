@@ -46,6 +46,8 @@ rust-check: ## Format, lint and document the Rust workspace
 	GRC_VERSION=check cargo clippy -p grc-board-v2 --target thumbv8m.main-none-eabihf -- -Dwarnings
 	GRC_VERSION=check cargo clippy -p grc-board-v3 --target thumbv8m.main-none-eabihf -- -Dwarnings
 	GRC_VERSION=check cargo clippy -p grc-board-v5e --target thumbv8m.main-none-eabihf -- -Dwarnings
+	cargo clippy -p grc-boot-rp2350 --target thumbv8m.main-none-eabihf -- -Dwarnings
+	cargo clippy -p grc-boot-stm32u5 --target thumbv8m.main-none-eabihf -- -Dwarnings
 
 # `no-panic` needs unwinding: with `panic = abort` its guard never fires.
 rust-no-panic: ## Link the input-handling functions with a no-panic proof
@@ -69,7 +71,11 @@ rust-test: ## Run the Rust tests on the host
 	cargo nextest run -p grc-board
 	cargo test --doc
 
-rust-build: ## Build the firmware of every stick (needs flip-link)
+rust-build: ## Build the firmware and bootloaders of every stick (needs flip-link)
+	cargo build --release -p grc-boot-rp2350 --no-default-features --features board-v1 --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-boot-rp2350 --no-default-features --features board-v2 --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-boot-rp2350 --no-default-features --features board-v5e --target thumbv8m.main-none-eabihf
+	cargo build --release -p grc-boot-stm32u5 --target thumbv8m.main-none-eabihf
 	cargo build --release -p grc-board-v2 --target thumbv8m.main-none-eabihf
 	cargo build --release -p grc-board-v3 --target thumbv8m.main-none-eabihf
 	cargo build --release -p grc-board-v5e --target thumbv8m.main-none-eabihf
