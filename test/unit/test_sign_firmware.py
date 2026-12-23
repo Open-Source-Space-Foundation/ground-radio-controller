@@ -112,3 +112,12 @@ def test_make_factory_image_places_bootloader_state_and_app(tmp_path):
     assert data[:16] == b"\xaa" * 16
     assert data[0x100:0x200] == b"\xff" * 0x100
     assert data[0x200:] == b"\x55" * 32
+
+
+def test_sign_release_assets_fails_closed_when_keys_missing(tmp_path, monkeypatch):
+    sra = _load_script("sign-release-assets.py")
+    for board in ("V1", "V2", "V3", "V5E"):
+        monkeypatch.delenv(f"GRC_SIGNING_KEY_{board}", raising=False)
+
+    with pytest.raises(SystemExit, match="GRC_SIGNING_KEY_V2"):
+        sra.main([str(tmp_path)])

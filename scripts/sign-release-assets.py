@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Signs staged release firmware and rebuilds production-keyed bootloaders.
 
-For each board in `crates/boards.toml`, if `GRC_SIGNING_KEY_<BOARD>` is set in
-the environment:
+Requires `GRC_SIGNING_KEY_<BOARD>` in the environment for every board in
+`crates/boards.toml` and fails closed if any key is missing, so tagged releases
+never silently ship dev-keyed images. For each board:
 
 1. Derives the 32-byte Ed25519 public key (and asserts it matches
    `keys/prod/<board>.pub` when that file exists).
@@ -156,12 +157,18 @@ def main(argv: list[str]) -> int:
     assets = Path(argv[0])
     with (ROOT / "crates" / "boards.toml").open("rb") as file:
         boards = tomllib.load(file)
+    missing = [
+        f"GRC_SIGNING_KEY_{board.upper()}"
+        for board in boards
+        if not os.environ.get(f"GRC_SIGNING_KEY_{board.upper()}")
+    ]
+    if missing:
+        raise SystemExit(
+            "refusing to cut release without production signing keys: "
+            + ", ".join(missing)
+        )
     for board, info in boards.items():
-        var = f"GRC_SIGNING_KEY_{board.upper()}"
-        if os.environ.get(var):
-            sign_board(board, info, assets, var)
-        else:
-            print(f"skipping production signing for {board}: {var} not set", flush=True)
+        sign_board(board, info, assets, f"GRC_SIGNING_KEY_{board.upper()}")
     return 0
 
 

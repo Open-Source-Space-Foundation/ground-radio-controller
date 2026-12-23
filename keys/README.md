@@ -13,9 +13,10 @@ be flashed onto another.
   deterministically by `scripts/sign-firmware.py --dev <board>`. Used for local
   builds, pull requests, and the HIL bench so signature verification is tested
   on every PR without requiring production secrets.
-- **`keys/prod/<board>.pub`**: Production public keys committed before cutting
-  signed field releases. The corresponding 32-byte hex private seeds live only
-  in GitHub Actions `release` environment secrets:
+- **`keys/prod/<board>.pub`**: Optional committed production public keys
+  (cross-checked by `scripts/sign-release-assets.py` when present). The
+  corresponding 32-byte hex private seeds live only in GitHub Actions
+  repository secrets:
   - `GRC_SIGNING_KEY_V1`
   - `GRC_SIGNING_KEY_V2`
   - `GRC_SIGNING_KEY_V3`
@@ -29,8 +30,9 @@ Generate one keypair per board on a trusted machine:
 scripts/sign-firmware.py keygen
 ```
 
-Store `seed_hex` in the matching GitHub Actions `release` environment secret,
-and write the raw 32-byte public key to `keys/prod/<board>.pub`:
+Store `seed_hex` in the matching GitHub Actions repository secret (and back it
+up in your password manager), and optionally write the raw 32-byte public key
+to `keys/prod/<board>.pub`:
 
 ```sh
 GRC_SIGNING_KEY_V2=<seed_hex> \
