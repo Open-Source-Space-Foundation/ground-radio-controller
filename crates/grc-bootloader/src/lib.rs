@@ -63,43 +63,45 @@ pub const fn is_valid_vector_table(
     sp_ok && pc_ok
 }
 
-/// Masks interrupts, disables SysTick, clears pending NVIC interrupts, and
-/// resets `MSPLIM` to zero before jumping into the active application.
+/// Disables SysTick, disables and clears every NVIC interrupt, clears `MSPLIM`
+/// to zero, and leaves `PRIMASK` unmasked (`cpsie i`) before jumping into the
+/// active application.
 ///
 /// Clearing `MSPLIM` is required on Cortex-M33 with `flip-link`: if the
 /// bootloader set `MSPLIM` above the app's stack pointer, `bootload` would
 /// raise an immediate stack-overflow fault before the app's reset handler runs.
+/// Re-enabling `PRIMASK` after disabling all NVIC/SysTick sources is required
+/// because ARM Cortex-M reset defaults to `PRIMASK = 0` and `cortex-m-rt` does
+/// not execute `cpsie i` on startup.
 ///
 /// # Safety
 ///
 /// Must only be called immediately before handing control to the application
-/// reset vector; interrupts are permanently disabled for the bootloader.
+/// reset vector.
 #[cfg(all(feature = "usb-dfu", target_arch = "arm"))]
 pub unsafe fn prepare_for_app_jump() {
-    // SAFETY: Caller guarantees we are immediately jumping to the app vector table.
-    unsafe {
-        core::arch::asm!(
-            "cpsid i",
-            "movs r0, #0",
-            "msr MSPLIM, r0",
-            "isb",
-            out("r0") _,
-            options(nomem, nostack)
-        );
-    }
-    // Disable SysTick and clear every NVIC enable/pending bit so no bootloader
-    // interrupt fires when the app enables interrupts.
-    // SAFETY: Standard Cortex-M33 SCS register addresses; interrupts are masked.
+    // SAFETY: Standard Cortex-M33 SCS register addresses. Interrupts are masked
+    // while SysTick and NVIC sources are disabled and cleared, then PRIMASK is
+    // restored to 0 (normal reset state) with all IRQ sources still disabled.
     unsafe {
         const SYST_CSR: *mut u32 = 0xE000_E010 as *mut u32;
         const NVIC_ICER0: *mut u32 = 0xE000_E180 as *mut u32;
         const NVIC_ICPR0: *mut u32 = 0xE000_E280 as *mut u32;
+        core::arch::asm!("cpsid i", options(nomem, nostack));
         core::ptr::write_volatile(SYST_CSR, 0);
         for i in 0..16_usize {
             core::ptr::write_volatile(NVIC_ICER0.add(i), 0xFFFF_FFFF);
             core::ptr::write_volatile(NVIC_ICPR0.add(i), 0xFFFF_FFFF);
         }
-        core::arch::asm!("dsb", "isb", options(nomem, nostack));
+        core::arch::asm!(
+            "movs r0, #0",
+            "msr MSPLIM, r0",
+            "dsb",
+            "isb",
+            "cpsie i",
+            out("r0") _,
+            options(nomem, nostack)
+        );
     }
 }
 

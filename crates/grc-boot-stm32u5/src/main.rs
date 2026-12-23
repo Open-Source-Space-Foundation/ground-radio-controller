@@ -210,7 +210,6 @@ fn enter_dfu(
 
 #[cortex_m_rt::entry]
 fn main() -> ! {
-    let p = embassy_stm32::init(clocks());
     // Freeze IWDG when a debug probe halts the core.
     pac::DBGMCU.apb1lfzr().modify(|w| w.set_dbg_iwdg_stop(true));
 
@@ -222,8 +221,15 @@ fn main() -> ! {
     );
 
     if dfu_requested || !app_valid {
+        let p = embassy_stm32::init(clocks());
         enter_dfu(p.FLASH, p.USB_OTG_FS, p.PA12, p.PA11, app_valid);
     }
+
+    // Keep SYSCLK on the default MSI clock (do not touch HSE or PLL1) so the
+    // application can configure PLL1 cleanly from reset state after the jump.
+    let mut boot_cfg = embassy_stm32::Config::default();
+    boot_cfg.rcc.ls = LsConfig::default_lsi();
+    let p = embassy_stm32::init(boot_cfg);
 
     let mut wdg = IndependentWatchdog::new(p.IWDG, (WATCHDOG_TIMEOUT_S * 1_000_000) as u32);
     wdg.unleash();
@@ -239,7 +245,8 @@ fn main() -> ! {
     };
     let loader = BootLoader::prepare::<_, _, _, { STM32U5.erase_size as usize }>(config);
     info!("booting active slot at 0x{:x}", STM32U5.active_addr());
-    // SAFETY: Interrupts are masked, MSPLIM is cleared, and ACTIVE holds a valid vector table.
+    // SAFETY: SysTick/NVIC are disabled, MSPLIM is cleared, PRIMASK is restored,
+    // and ACTIVE holds a valid vector table.
     unsafe {
         grc_bootloader::prepare_for_app_jump();
         loader.load(STM32U5.active_addr());
