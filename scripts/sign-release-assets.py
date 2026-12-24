@@ -4,25 +4,27 @@ in place.
 
 Requires `GRC_SIGNING_KEY_<BOARD>` in the environment for every board in
 `crates/boards.toml` and fails closed if any key is missing, so tagged releases
-never silently ship dev-keyed images. For each board:
+never silently ship dev-keyed images. It first checks every board, and changes
+nothing unless all pass:
 
-1. Derives the 32-byte Ed25519 public key and asserts it matches the committed
-   `keys/prod/<board>.pub`, the key the release's bootloader was built for.
-2. Signs `<dir>/<release_name>-rust.bin` into `<release_name>-rust.dfu.bin`
-   and verifies the signature.
-3. Moves `<dir>/prod/<release_name>-bootloader.elf` and `-factory.*` (built by
-   Nix from `keys/prod/<board>.pub`, see scripts/stage-rust-firmware.py) over
-   the dev-keyed files of the same names.
-4. Removes `<release_name>-rust-dev.dfu.bin` so production releases do not mix
-   dev-signed and production-signed DFU images.
+1. The seed's Ed25519 public key matches the committed `keys/prod/<board>.pub`.
+2. `<dir>/prod/<release_name>-bootloader.elf` and `-factory.*` (built by Nix,
+   see scripts/stage-rust-firmware.py) each hold that public key and not
+   `keys/dev/<board>.pub`.
+
+Then, for each board, it signs `<dir>/<release_name>-rust.bin` into
+`<release_name>-rust.dfu.bin`, verifies the signature, moves the `prod/` files
+over the dev-keyed files of the same names, and removes
+`<release_name>-rust-dev.dfu.bin`, so a release never mixes dev-signed and
+production-signed images.
 
 The script builds nothing and uses only the Python standard library. Each
 seed is taken out of the environment at start and handed only to the
-`sign-firmware.py` call that needs it, so no other process ever sees one.
-Run it with a plain `python3`, not inside `nix develop`, whose shell hook
-installs packages.
+`sign-firmware.py` call that needs it, so no other process ever sees one. Run
+it as `python3 -I -S`, not inside `nix develop`, whose shell hook installs
+packages.
 
-    scripts/sign-release-assets.py <release-assets-dir>
+    python3 -I -S scripts/sign-release-assets.py <release-assets-dir>
 """
 
 from __future__ import annotations
@@ -37,39 +39,60 @@ from pathlib import Path
 import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
-SIGNER = ROOT / "scripts" / "sign-firmware.py"
+SIGNER = Path(__file__).resolve().parent / "sign-firmware.py"
 
 
 def _signer(*args: str, key: tuple[str, str] | None = None) -> None:
-    """Runs sign-firmware.py with an environment that holds `key` and nothing else."""
+    """Runs sign-firmware.py isolated, with an environment that holds `key` and nothing else."""
     env = dict([key]) if key else {}
-    subprocess.run([sys.executable, str(SIGNER), *args], check=True, cwd=ROOT, env=env)
+    subprocess.run(
+        [sys.executable, "-I", "-S", str(SIGNER), *args], check=True, cwd=ROOT, env=env
+    )
+
+
+def _prod_files(info: dict) -> list[str]:
+    name = info["release_name"]
+    files = [f"{name}-bootloader.elf", f"{name}-factory.bin"]
+    if "uf2_family" in info:
+        files.append(f"{name}-factory.uf2")
+    return files
+
+
+def check_board(board: str, info: dict, assets: Path, key: tuple[str, str]) -> None:
+    """Fails unless the seed, the committed prod key and the prod files agree."""
+    prod_pub = ROOT / "keys" / "prod" / f"{board}.pub"
+    dev_pub = (ROOT / "keys" / "dev" / f"{board}.pub").read_bytes()
+    with tempfile.TemporaryDirectory(prefix=f"grc-prod-{board}-") as tmp:
+        derived = Path(tmp) / f"{board}.pub"
+        _signer("pubkey", "--key-env", key[0], str(derived), key=key)
+        if not prod_pub.is_file() or prod_pub.read_bytes() != derived.read_bytes():
+            raise SystemExit(
+                f"{key[0]} does not match committed {prod_pub.relative_to(ROOT)}"
+            )
+    for file in _prod_files(info):
+        path = assets / "prod" / file
+        if not path.is_file():
+            raise SystemExit(f"no production-keyed {file} in {assets}/prod")
+        data = path.read_bytes()
+        if prod_pub.read_bytes() not in data or dev_pub in data:
+            raise SystemExit(f"{path} does not hold only the production key of {board}")
 
 
 def sign_board(board: str, info: dict, assets: Path, key: tuple[str, str]) -> None:
     name = info["release_name"]
-    app_bin = assets / f"{name}-rust.bin"
     dfu_out = assets / f"{name}-rust.dfu.bin"
-    committed = ROOT / "keys" / "prod" / f"{board}.pub"
-    prod_files = [f"{name}-bootloader.elf", f"{name}-factory.bin"]
-    if "uf2_family" in info:
-        prod_files.append(f"{name}-factory.uf2")
-    missing = [f for f in prod_files if not (assets / "prod" / f).is_file()]
-    if missing:
-        raise SystemExit(f"no production-keyed {', '.join(missing)} in {assets}/prod")
-
-    with tempfile.TemporaryDirectory(prefix=f"grc-prod-{board}-") as tmp:
-        pub_path = Path(tmp) / f"{board}.pub"
-        _signer("pubkey", "--key-env", key[0], str(pub_path), key=key)
-        if not committed.is_file() or committed.read_bytes() != pub_path.read_bytes():
-            raise SystemExit(
-                f"{key[0]} does not match committed {committed.relative_to(ROOT)}"
-            )
-
-    _signer("sign", "--key-env", key[0], str(app_bin), str(dfu_out), key=key)
-    _signer("verify", "--pubkey", str(committed), str(dfu_out))
-
-    for file in prod_files:
+    _signer(
+        "sign",
+        "--key-env",
+        key[0],
+        str(assets / f"{name}-rust.bin"),
+        str(dfu_out),
+        key=key,
+    )
+    _signer(
+        "verify", "--pubkey", str(ROOT / "keys" / "prod" / f"{board}.pub"), str(dfu_out)
+    )
+    for file in _prod_files(info):
         shutil.move(assets / "prod" / file, assets / file)
     (assets / f"{name}-rust-dev.dfu.bin").unlink(missing_ok=True)
     print(f"signed production release assets for {board} ({name})", flush=True)
@@ -93,6 +116,8 @@ def main(argv: list[str]) -> int:
             "refusing to cut release without production signing keys: "
             + ", ".join(missing)
         )
+    for board, info in boards.items():
+        check_board(board, info, assets, keys[board])
     for board, info in boards.items():
         sign_board(board, info, assets, keys[board])
     (assets / "prod").rmdir()

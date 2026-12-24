@@ -193,7 +193,8 @@
               ./deny.toml
               ./.cargo
               ./crates
-              ./keys
+              ./keys/dev
+              ./keys/prod
               ./scripts/sign-firmware.py
               ./scripts/make-factory-image.py
               # Read by a test in grc-ccsds.
@@ -223,17 +224,17 @@
           boards = builtins.fromTOML (builtins.readFile ./crates/boards.toml);
           # `tier` is "dev" or "prod": which committed `keys/<tier>/<board>.pub`
           # the bootloader accepts DFU images signed for. Both build from
-          # public keys only, so no signing seed is ever in the build.
+          # public keys only, so no signing seed is ever in the build. The key
+          # is picked by GRC_BOOT_PUBKEY, not the `prod-keys` feature, so the
+          # two tiers compile the same code and differ only in the key bytes
+          # and what moves with them: HIL boots the dev one.
           bootloaderArgs =
             tier: board:
             let
               b = boards.${board};
-              features =
-                pkgs.lib.optional (b ? bootloader_features) b.bootloader_features
-                ++ pkgs.lib.optional (tier == "prod") "prod-keys";
               featureFlags = pkgs.lib.optionalString (
-                features != [ ]
-              ) " --no-default-features --features ${pkgs.lib.concatStringsSep "," features}";
+                b ? bootloader_features
+              ) " --no-default-features --features ${b.bootloader_features}";
             in
             common
             // {
@@ -250,6 +251,7 @@
               doInstallCargoArtifacts = false;
               preBuild = ''
                 export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="${firmwareLinkFlags} --remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo''${cargoVendorDir:+ --remap-path-prefix=$cargoVendorDir=/vendor}"
+                export GRC_BOOT_PUBKEY=$PWD/keys/${tier}/${board}.pub
               '';
               installPhaseCommand = ''
                 mkdir -p $out

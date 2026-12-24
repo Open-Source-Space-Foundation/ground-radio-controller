@@ -19,7 +19,9 @@ be flashed onto another.
   `scripts/sign-release-assets.py` refuses a seed that does not match. The
   corresponding 32-byte hex private seeds live only in GitHub Actions
   repository secrets, and only the release job's signing step, which runs no
-  third-party code, reads them:
+  third-party code, reads them. The seeds of the keys committed now were in
+  the environment of every release build up to v3.0.0 (#128), so until they
+  are replaced, no release's bootloader should go on a field stick:
   - `GRC_SIGNING_KEY_V1`
   - `GRC_SIGNING_KEY_V2`
   - `GRC_SIGNING_KEY_V3`

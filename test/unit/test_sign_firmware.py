@@ -121,3 +121,106 @@ def test_sign_release_assets_fails_closed_when_keys_missing(tmp_path, monkeypatc
 
     with pytest.raises(SystemExit, match="GRC_SIGNING_KEY_V2"):
         sra.main([str(tmp_path)])
+
+
+# Logs the environment each signer child got, then runs the real signer.
+# Python itself adds LC_CTYPE at startup when the locale is C (PEP 538).
+SPY = """import json, os, runpy, sys
+with open(os.path.join(os.path.dirname(__file__), "envs.jsonl"), "a") as log:
+    log.write(json.dumps(sorted(set(os.environ) - {{"LC_CTYPE"}})) + "\\n")
+sys.argv = [{signer!r}] + sys.argv[1:]
+runpy.run_path({signer!r}, run_name="__main__")
+"""
+
+
+@pytest.fixture
+def release(tmp_path, monkeypatch):
+    """A repo tree with throwaway keys for a UF2 board (v2) and a non-UF2 one
+    (v3), their staged assets, and the release signer pointed at both."""
+    sf = _load_script("sign-firmware.py")
+    sra = _load_script("sign-release-assets.py")
+    root, assets = tmp_path / "repo", tmp_path / "assets"
+    (root / "crates").mkdir(parents=True)
+    (root / "crates" / "boards.toml").write_text(
+        '[v2]\nrelease_name = "s2"\nuf2_family = "rp2350-arm-s"\n'
+        '[v3]\nrelease_name = "s3"\n'
+    )
+    (assets / "prod").mkdir(parents=True)
+    keys = {}
+    for board, name in (("v2", "s2"), ("v3", "s3")):
+        seed, dev_seed = bytes([len(board)] * 32), sf.dev_seed(board)
+        keys[board] = sf.public_key_from_seed(seed)
+        for tier, s in (("prod", seed), ("dev", dev_seed)):
+            (root / "keys" / tier).mkdir(parents=True, exist_ok=True)
+            (root / "keys" / tier / f"{board}.pub").write_bytes(
+                sf.public_key_from_seed(s)
+            )
+        monkeypatch.setenv(f"GRC_SIGNING_KEY_{board.upper()}", seed.hex())
+        (assets / f"{name}-rust.bin").write_bytes(b"\x42" * 100)
+        (assets / f"{name}-rust-dev.dfu.bin").write_bytes(b"dev")
+        files = [f"{name}-bootloader.elf", f"{name}-factory.bin"]
+        files += [f"{name}-factory.uf2"] if board == "v2" else []
+        for file in files:
+            (assets / file).write_bytes(b"dev" + sf.public_key_from_seed(dev_seed))
+            (assets / "prod" / file).write_bytes(b"prod" + keys[board])
+    spy = root / "spy.py"
+    spy.write_text(SPY.format(signer=str(ROOT / "scripts" / "sign-firmware.py")))
+    monkeypatch.setattr(sra, "ROOT", root)
+    monkeypatch.setattr(sra, "SIGNER", spy)
+    return sra, root, assets, keys
+
+
+def test_sign_release_assets_signs_and_ships_prod_files(release):
+    sra, _, assets, keys = release
+    assert sra.main([str(assets)]) == 0
+
+    assert not (assets / "prod").exists()
+    assert not list(assets.glob("*-rust-dev.dfu.bin"))
+    assert (assets / "s2-factory.uf2").read_bytes() == b"prod" + keys["v2"]
+    assert (assets / "s3-bootloader.elf").read_bytes() == b"prod" + keys["v3"]
+    assert (assets / "s3-rust.dfu.bin").read_bytes()[:100] == b"\x42" * 100
+    assert not any(var.startswith("GRC_SIGNING_KEY_") for var in sra.os.environ)
+
+
+def test_sign_release_assets_gives_each_child_only_its_own_seed(release):
+    sra, root, assets, _ = release
+    sra.main([str(assets)])
+
+    envs = (root / "envs.jsonl").read_text().splitlines()
+    assert envs == [
+        '["GRC_SIGNING_KEY_V2"]',
+        '["GRC_SIGNING_KEY_V3"]',
+        '["GRC_SIGNING_KEY_V2"]',
+        "[]",
+        '["GRC_SIGNING_KEY_V3"]',
+        "[]",
+    ]
+
+
+def test_sign_release_assets_refuses_seed_not_matching_committed_key(
+    release, monkeypatch
+):
+    sra, _, assets, _ = release
+    monkeypatch.setenv("GRC_SIGNING_KEY_V3", bytes([9] * 32).hex())
+
+    with pytest.raises(SystemExit, match="GRC_SIGNING_KEY_V3 does not match"):
+        sra.main([str(assets)])
+    assert not (assets / "s2-rust.dfu.bin").exists()
+
+
+def test_sign_release_assets_refuses_dev_keyed_prod_file(release):
+    sra, root, assets, keys = release
+    dev = (root / "keys" / "dev" / "v3.pub").read_bytes()
+    (assets / "prod" / "s3-factory.bin").write_bytes(keys["v3"] + dev)
+
+    with pytest.raises(SystemExit, match="s3-factory.bin does not hold only"):
+        sra.main([str(assets)])
+    assert not (assets / "s2-rust.dfu.bin").exists()
+
+
+def test_sign_release_assets_refuses_missing_prod_file(release):
+    sra, _, assets, _ = release
+    (assets / "prod" / "s2-factory.uf2").unlink()
+
+    with pytest.raises(SystemExit, match="no production-keyed s2-factory.uf2"):
+        sra.main([str(assets)])
