@@ -137,7 +137,10 @@ ports_of() {
             /"USB Serial Number"/ { cur = index($0, s) > 0 }
             cur && /"IOCalloutDevice"/ { gsub(/.*= "|"/, ""); print }' | sort -u
     else
-        compgen -G "$SERIAL_BY_ID/*_$SERIAL-if0[02]" | sort || true
+        local port # not compgen: Nix's non-interactive bash lacks it
+        for port in "$SERIAL_BY_ID"/*_"$SERIAL"-if0[02]; do
+            [ -e "$port" ] && echo "$port"
+        done | sort
     fi
 }
 
