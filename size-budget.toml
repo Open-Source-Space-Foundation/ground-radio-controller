@@ -1,0 +1,60 @@
+# Per-board flash and RAM size budgets (in bytes) for app firmware and
+# bootloaders. Checked by `scripts/size-report.py`.
+#
+# Partition limits from `memory.x`, `crates/grc-bootloader/src/layout.rs`, and
+# `crates/boards.toml`:
+#   - RP2350 (v1, v2, v5e):
+#       app:        512 KiB (524,288 B) ACTIVE flash, 512 KiB (524,288 B) RAM
+#                   (`crates/grc-rp2350/memory.x`)
+#       bootloader: 112 KiB (114,688 B) flash, 512 KiB (524,288 B) RAM
+#                   (`crates/grc-boot-rp2350/memory.x`)
+#   - STM32U575VI (v3):
+#       app:        512 KiB (524,288 B) ACTIVE flash, 768 KiB (786,432 B) RAM
+#                   (`crates/grc-board-v3/memory.x`)
+#       bootloader: 112 KiB (114,688 B) flash, 768 KiB (786,432 B) RAM
+#                   (`crates/grc-boot-stm32u5/memory.x`)
+#
+# Budgets sit well below the raw partition limits to catch unintended bloat
+# early while leaving generous headroom:
+#   - app flash:        256 KiB (50% of the 512 KiB ACTIVE slot)
+#   - app static RAM:    64 KiB (leaves >= 448 KiB RP2350 / 704 KiB STM32U5 for flip-link stack)
+#   - bootloader flash:  80 KiB (~71% of the 112 KiB bootloader partition)
+#   - bootloader RAM:    32 KiB (static `.data` + `.bss` + `.uninit` only)
+#
+# Baseline measurements at creation (from `nix build .#firmware-<board>`):
+#   v1  app:        111,048 B flash, 14,616 B RAM   | bootloader: 40,136 B flash, 5,684 B RAM
+#   v2  app:        106,716 B flash, 14,920 B RAM   | bootloader: 40,144 B flash, 5,684 B RAM
+#   v3  app:        114,444 B flash, 15,752 B RAM   | bootloader: 50,840 B flash, 5,892 B RAM
+#   v5e app:        106,660 B flash, 14,912 B RAM   | bootloader: 40,144 B flash, 5,684 B RAM
+
+[v1.app]
+flash = 262144
+ram = 65536
+
+[v1.bootloader]
+flash = 81920
+ram = 32768
+
+[v2.app]
+flash = 262144
+ram = 65536
+
+[v2.bootloader]
+flash = 81920
+ram = 32768
+
+[v3.app]
+flash = 262144
+ram = 65536
+
+[v3.bootloader]
+flash = 81920
+ram = 32768
+
+[v5e.app]
+flash = 262144
+ram = 65536
+
+[v5e.bootloader]
+flash = 81920
+ram = 32768
