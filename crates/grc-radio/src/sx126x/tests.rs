@@ -499,3 +499,51 @@ fn a_packet_carries_the_frequency_error_estimate() {
         .unwrap();
     assert_eq!(meta.freq_error_hz, -992);
 }
+
+#[test]
+fn a_send_keys_rf_right_after_txen_goes_high_and_rxen_low() {
+    let (trace, mut radio) = traced_radio();
+    block_on(radio.send(&[1, 2])).unwrap_err();
+    let trace = trace.borrow();
+    let key_up = trace
+        .iter()
+        .position(|s| s == &Step::Spi(vec![op::SET_TX, 0, 0, 0]))
+        .unwrap();
+    assert_eq!(
+        trace[key_up - 2..key_up],
+        [Step::TxEn(true), Step::RxEn(false)]
+    );
+}
+
+#[test]
+fn a_send_that_works_ends_with_both_switch_lines_low() {
+    let (trace, mut radio) = traced_radio();
+    *radio.spi.irq_status.borrow_mut() = IRQ_TX_DONE;
+    block_on(radio.send(&[1])).unwrap();
+    let trace = trace.borrow();
+    let last = |tx: bool| {
+        trace
+            .iter()
+            .rev()
+            .find_map(|s| match s {
+                Step::TxEn(level) if tx => Some(*level),
+                Step::RxEn(level) if !tx => Some(*level),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(!last(true) && !last(false));
+}
+
+#[test]
+fn a_tx_power_above_22_dbm_is_written_as_22() {
+    let bus = Bus::default();
+    let mut cfg = config();
+    cfg.tx_power_dbm = 30;
+    block_on(Sx126x::new(bus.clone(), pins(), NoDelay, cfg).init()).unwrap();
+    let powers: Vec<_> = written(&bus)
+        .into_iter()
+        .filter(|w| w[0] == op::SET_TX_PARAMS)
+        .collect();
+    assert_eq!(powers, [vec![op::SET_TX_PARAMS, 22, 0x04]]);
+}
