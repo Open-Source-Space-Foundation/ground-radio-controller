@@ -302,8 +302,8 @@ station's schedule first.
 With `--enter-only` the script stops in USB DFU mode (the bootloader's 90 s
 idle timeout boots the active image again automatically). With `--no-confirm`
 it skips `CONFIRM_BOOT` so the stick rolls back within 60 s. The host needs
-`curl`, `python3`, `dfu-util`, and `lsof` or `fuser`; on Linux it also needs a udev rule for
-`0028:0010` (see `ansible/files/99-grc-hil.rules`) or root.
+`curl`, `python3`, `dfu-util`, and `lsof` or `fuser`; on Linux it also needs a
+udev rule for `0028:0010` (see `ansible/files/99-grc-hil.rules`) or root.
 
 For the Make helpers described below, try:
 
