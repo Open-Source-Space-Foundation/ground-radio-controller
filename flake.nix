@@ -696,6 +696,17 @@
             CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS = firmwareLinkFlags;
           };
 
+          # Lightweight shell for Kani proofs in CI: no FPP/JDK, Ansible,
+          # probe-rs, pre-commit hooks, or Python venv sync.
+          kani = pkgs.mkShell {
+            packages = [
+              pkgs.gnumake
+              pkgs.git
+            ]
+            ++ pkgs.lib.optional (kani pkgs != null) (kani pkgs);
+            GRC_NIX_SHELL = "1";
+          };
+
           # Miri and cargo-fuzz: `nix develop .#nightly -c cargo miri test`.
           nightly = pkgs.mkShell {
             packages = [
