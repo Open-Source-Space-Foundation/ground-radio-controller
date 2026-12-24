@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,12 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 SIGNER = Path(__file__).resolve().parent / "sign-firmware.py"
+
+_UF2_BLOCK = 512
+_UF2_MAGIC_START0 = 0x0A324655
+_UF2_MAGIC_START1 = 0x9E5D5157
+_UF2_MAGIC_END = 0x0AB16F30
+_UF2_MAX_PAYLOAD = 476
 
 
 def _signer(*args: str, key: tuple[str, str] | None = None) -> None:
@@ -58,6 +65,26 @@ def _prod_files(info: dict) -> list[str]:
     return files
 
 
+def _uf2_payload(path: Path, raw: bytes) -> bytes:
+    """Reassembles UF2 block payloads so keys spanning 256-byte blocks stay contiguous."""
+    if not raw or len(raw) % _UF2_BLOCK != 0:
+        raise SystemExit(f"{path} is not a valid UF2 image")
+    blocks: list[tuple[int, int, bytes]] = []
+    for i in range(0, len(raw), _UF2_BLOCK):
+        magic0, magic1, _flags, addr, size = struct.unpack_from("<5I", raw, i)
+        (magic_end,) = struct.unpack_from("<I", raw, i + _UF2_BLOCK - 4)
+        if (
+            magic0 != _UF2_MAGIC_START0
+            or magic1 != _UF2_MAGIC_START1
+            or magic_end != _UF2_MAGIC_END
+            or size > _UF2_MAX_PAYLOAD
+        ):
+            raise SystemExit(f"{path} is not a valid UF2 image")
+        blocks.append((addr, i, raw[i + 32 : i + 32 + size]))
+    blocks.sort(key=lambda block: (block[0], block[1]))
+    return b"".join(payload for _, _, payload in blocks)
+
+
 def check_board(board: str, info: dict, assets: Path, key: tuple[str, str]) -> None:
     """Fails unless the seed, the committed prod key and the prod files agree."""
     prod_pub = ROOT / "keys" / "prod" / f"{board}.pub"
@@ -69,12 +96,18 @@ def check_board(board: str, info: dict, assets: Path, key: tuple[str, str]) -> N
             raise SystemExit(
                 f"{key[0]} does not match committed {prod_pub.relative_to(ROOT)}"
             )
+    prod_key = prod_pub.read_bytes()
+    app_bin = assets / f"{info['release_name']}-rust.bin"
+    if not app_bin.is_file():
+        raise SystemExit(f"no staged application binary {app_bin}")
     for file in _prod_files(info):
         path = assets / "prod" / file
         if not path.is_file():
             raise SystemExit(f"no production-keyed {file} in {assets}/prod")
         data = path.read_bytes()
-        if prod_pub.read_bytes() not in data or dev_pub in data:
+        if path.suffix == ".uf2":
+            data = _uf2_payload(path, data)
+        if prod_key not in data or dev_pub in data:
             raise SystemExit(f"{path} does not hold only the production key of {board}")
 
 
@@ -118,6 +151,12 @@ def main(argv: list[str]) -> int:
         )
     for board, info in boards.items():
         check_board(board, info, assets, keys[board])
+    expected_prod = {f for info in boards.values() for f in _prod_files(info)}
+    extra_prod = sorted(
+        p.name for p in (assets / "prod").iterdir() if p.name not in expected_prod
+    )
+    if extra_prod:
+        raise SystemExit(f"unexpected files in {assets}/prod: " + ", ".join(extra_prod))
     for board, info in boards.items():
         sign_board(board, info, assets, keys[board])
     (assets / "prod").rmdir()
