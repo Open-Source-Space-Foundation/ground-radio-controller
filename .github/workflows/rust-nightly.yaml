@@ -1,7 +1,8 @@
 name: rust-nightly
 
 # Slow checks for the Rust spike: advisories, mutation testing, coverage,
-# and the long fuzz run. Kani and a short fuzz run are in ci.yaml.
+# the slow Kani proofs and the long fuzz run. The other Kani proofs and a
+# short fuzz run are in ci.yaml.
 on:
   schedule:
     - cron: "17 3 * * *"
@@ -54,6 +55,19 @@ jobs:
       # Its own run, as in `make rust-test`.
       - run: nix develop -c cargo llvm-cov nextest --no-report -p grc-board
       - run: nix develop -c cargo llvm-cov report --summary-only
+
+  kani:
+    name: kani (slow proofs)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - run: nix develop -c make rust-kani-slow
 
   fuzz:
     name: fuzz
