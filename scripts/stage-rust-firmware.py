@@ -3,8 +3,11 @@
 and copies it into a directory under the names a release carries:
 `<name>-rust.elf`, `<name>-rust.bin`, `<name>-rust-dev.dfu.bin`,
 `<name>-bootloader.elf`, `<name>-factory.bin`, `<name>-factory.uf2` (RP2350),
-and one `dictionary.json`. CI builds it once, and the bench, the
-reproducibility check and the release all use these files.
+and one `dictionary.json`. Those bootloaders and factory images take
+dev-signed DFU images; `prod/` holds the same three files built for
+`keys/prod/<board>.pub`, which the release ships in their place. CI builds it
+once, and the bench, the reproducibility check and the release all use these
+files.
 
     scripts/stage-rust-firmware.py <directory> [board ...]
 """
@@ -19,21 +22,21 @@ import tomllib
 ROOT = Path(__file__).resolve().parent.parent
 
 
+def nix_build(package: str) -> Path:
+    command = ["nix", "build", f".#{package}", "--no-link", "--print-out-paths"]
+    return Path(
+        subprocess.run(
+            command, check=True, capture_output=True, text=True, cwd=ROOT
+        ).stdout.strip()
+    )
+
+
 def stage(boards: dict[str, dict], target: Path) -> None:
-    target.mkdir(parents=True, exist_ok=True)
+    prod = target / "prod"
+    prod.mkdir(parents=True, exist_ok=True)
     for board, info in boards.items():
-        command = [
-            "nix",
-            "build",
-            f".#firmware-{board}",
-            "--no-link",
-            "--print-out-paths",
-        ]
-        out = Path(
-            subprocess.run(
-                command, check=True, capture_output=True, text=True, cwd=ROOT
-            ).stdout.strip()
-        )
+        out = nix_build(f"firmware-{board}")
+        release = nix_build(f"release-{board}")
         name, crate = info["release_name"], info["crate"]
         # Store files are read-only, so each copy is written over a fresh file.
         shutil.copyfile(out / f"{crate}.elf", target / f"{name}-rust.elf")
@@ -43,6 +46,10 @@ def stage(boards: dict[str, dict], target: Path) -> None:
         shutil.copyfile(out / "factory.bin", target / f"{name}-factory.bin")
         if "uf2_family" in info:
             shutil.copyfile(out / "factory.uf2", target / f"{name}-factory.uf2")
+        shutil.copyfile(release / "bootloader.elf", prod / f"{name}-bootloader.elf")
+        shutil.copyfile(release / "factory.bin", prod / f"{name}-factory.bin")
+        if "uf2_family" in info:
+            shutil.copyfile(release / "factory.uf2", prod / f"{name}-factory.uf2")
         # The same for every board.
         shutil.copyfile(out / "dictionary.json", target / "dictionary.json")
 

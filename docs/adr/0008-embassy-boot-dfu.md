@@ -53,3 +53,6 @@ bootloader using two application slots (A/B, no Golden slot):
   on the bench.
 - CI and releases keep reproducible unsigned builds in Nix, using dev keys on
   PRs and the HIL bench and production signing keys in the release workflow.
+  The production-keyed bootloaders are built in Nix from the committed
+  `keys/prod/*.pub`, so the signing seeds reach only the stdlib signer and
+  never a build script or proc macro.

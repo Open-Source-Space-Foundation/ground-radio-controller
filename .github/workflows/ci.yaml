@@ -331,13 +331,17 @@ jobs:
           merge-multiple: true
           path: release-assets
 
-      - name: Sign release DFU images and bootloaders
+      # Only the stdlib signer runs with the seeds: the production-keyed
+      # bootloaders and factory images were built in `build` from the public
+      # keys, and the runner's python3 runs no package code (no `nix develop`,
+      # whose shell hook installs packages).
+      - name: Sign release DFU images
         env:
           GRC_SIGNING_KEY_V1: ${{ secrets.GRC_SIGNING_KEY_V1 }}
           GRC_SIGNING_KEY_V2: ${{ secrets.GRC_SIGNING_KEY_V2 }}
           GRC_SIGNING_KEY_V3: ${{ secrets.GRC_SIGNING_KEY_V3 }}
           GRC_SIGNING_KEY_V5E: ${{ secrets.GRC_SIGNING_KEY_V5E }}
-        run: nix develop -c python3 scripts/sign-release-assets.py release-assets
+        run: python3 scripts/sign-release-assets.py release-assets
 
       - name: Release
         env:
