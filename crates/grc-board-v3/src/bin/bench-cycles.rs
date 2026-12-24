@@ -17,8 +17,7 @@ use embassy_executor::Spawner;
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     fault::set_stack_limit();
-    let mut core =
-        cortex_m::Peripherals::take().unwrap_or_else(|| panic!("core peripherals taken"));
+    let mut core = defmt::unwrap!(cortex_m::Peripherals::take());
     core.DCB.enable_trace();
     core.DWT.enable_cycle_counter();
     let _p = embassy_stm32::init(clocks::clocks());

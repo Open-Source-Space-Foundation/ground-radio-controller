@@ -6,14 +6,7 @@
 //! arithmetic below is checked or saturating and slices are read with `get`.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
-#![deny(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects,
-    clippy::cast_possible_truncation
-)]
+#![deny(clippy::arithmetic_side_effects, clippy::cast_possible_truncation)]
 
 mod crc;
 mod space_packet;

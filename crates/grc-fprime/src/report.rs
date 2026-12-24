@@ -371,7 +371,6 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)] // tests may panic
 mod tests {
     use super::*;
     use crate::Severity;

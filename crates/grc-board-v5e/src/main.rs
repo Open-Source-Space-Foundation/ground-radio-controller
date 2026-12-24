@@ -118,6 +118,7 @@ async fn main(spawner: Spawner) {
     )));
 
     #[cfg(feature = "fault-test-panic")]
+    #[allow(clippy::panic)] // the point of the fault-test-panic feature
     {
         embassy_time::Timer::after_secs(8).await;
         panic!("forced panic");

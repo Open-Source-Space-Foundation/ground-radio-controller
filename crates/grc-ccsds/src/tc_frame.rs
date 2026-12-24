@@ -165,11 +165,7 @@ pub fn tc_frame_payload(frame: &[u8]) -> Option<&[u8]> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
-)] // tests may panic
+#[allow(clippy::arithmetic_side_effects)] // tests may panic
 mod tests {
     use super::*;
 

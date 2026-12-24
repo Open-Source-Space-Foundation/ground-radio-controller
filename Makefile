@@ -59,9 +59,7 @@ rust-miri: ## Run the Rust tests under Miri (pinned nightly from the flake)
 
 # Each target for FUZZ_SECONDS, default 60.
 rust-fuzz: ## Fuzz the TC detector and the command decoder
-	cd fuzz && for target in tc_detector decode_command; do \
-		nix develop ..#nightly -c cargo fuzz run $$target -- -max_total_time=$${FUZZ_SECONDS:-60} || exit 1; \
-	done
+	scripts/fuzz.sh "$${FUZZ_SECONDS:-60}"
 
 # The driver proofs over init and a packet read take 7 to 13 minutes each, so
 # they run nightly.
@@ -78,6 +76,7 @@ rust-kani-slow: ## Run the slow Kani proofs (nightly)
 rust-test: ## Run the Rust tests on the host
 	cargo nextest run
 	cargo nextest run -p grc-board
+	cargo test -p grc-bench --benches
 	cargo test --doc
 
 rust-build: ## Build the firmware and bootloaders of every stick (needs flip-link)

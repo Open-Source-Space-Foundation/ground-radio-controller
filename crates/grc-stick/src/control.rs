@@ -341,7 +341,6 @@ mod proofs {
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)] // tests may panic
 mod tests {
     use super::*;
     use grc_fprime::{DeserialStatus, opcode};

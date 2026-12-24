@@ -1,5 +1,8 @@
 //! Shared test double and helpers for `radio_task` integration tests.
 #![allow(dead_code)]
+// Clippy's `allow-*-in-tests` only covers `#[test]` / `#[cfg(test)]` items, not
+// helper modules shared across integration test binaries.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use core::cell::{Cell, RefCell};
 use core::future::poll_fn;

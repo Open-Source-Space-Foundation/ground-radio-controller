@@ -4,9 +4,10 @@
 // The criterion macros generate undocumented functions.
 #![allow(missing_docs)]
 
-use criterion::{Criterion, black_box, criterion_group, criterion_main};
+use criterion::{Criterion, criterion_group, criterion_main};
 use grc_ccsds::{MAX_TC_FRAME_LEN, Step, TcFrameDetector, TmFrameBuilder, crc16};
 use grc_fprime::{Command, Event, Time, decode_command, encode_event};
+use std::hint::black_box;
 
 /// A max-size TC frame with a valid CRC.
 fn max_frame() -> Vec<u8> {

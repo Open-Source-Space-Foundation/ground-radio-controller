@@ -1,15 +1,30 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "helpers:pinGitHubActionDigests"],
+  "extends": [
+    "config:recommended",
+    "helpers:pinGitHubActionDigests",
+    ":semanticCommits"
+  ],
+  "timezone": "America/Chicago",
   "ignorePaths": ["pyproject.toml", "requirements.txt"],
-  "automerge": true,
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 2am on sunday"],
+    "automerge": true
+  },
   "packageRules": [
+    {
+      "description": "Automerge non-major updates; major updates wait for a human",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "automerge": true
+    },
     {
       "description": "The Embassy crates share types, so they move together, and only once every one has a release that agrees (approve it on the dashboard)",
       "matchManagers": ["cargo"],
       "matchPackageNames": ["/^embassy-/"],
       "groupName": "embassy",
-      "dependencyDashboardApproval": true
+      "dependencyDashboardApproval": true,
+      "automerge": false
     }
   ],
   "nix": { "enabled": true }

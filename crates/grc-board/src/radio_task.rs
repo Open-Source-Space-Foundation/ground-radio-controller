@@ -581,7 +581,11 @@ async fn packet<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stat
 /// flags) and say so. Failures in a row end in a reset.
 fn read_lost(machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
     if machine.step(Input::RxLost, now_ms()) == Action::Reset {
-        panic!("radio kept failing to read packets");
+        #[allow(clippy::panic)]
+        // intentional chip reset via panic handler after repeated RX read failures
+        {
+            panic!("radio kept failing to read packets");
+        }
     }
     if stats.config_failed.allow() {
         bus.report(Report::Event(Event::ConfigurationFailed {
@@ -617,6 +621,8 @@ async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats
                 }));
             }
         }
+        #[allow(clippy::panic)]
+        // intentional chip reset via panic handler when RX cannot be restarted
         Action::Reset => panic!("radio did not restart RX"),
         _ => {}
     }

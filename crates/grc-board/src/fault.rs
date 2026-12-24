@@ -83,5 +83,7 @@ macro_rules! fault_handlers {
 pub fn overflow_stack(depth: u32) -> u32 {
     let pad = [depth as u8; 64];
     let next = overflow_stack(depth.wrapping_add(1));
-    next.wrapping_add(u32::from(core::hint::black_box(pad)[0]))
+    next.wrapping_add(u32::from(
+        core::hint::black_box(pad).first().copied().unwrap_or(0),
+    ))
 }

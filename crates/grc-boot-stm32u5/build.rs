@@ -1,9 +1,10 @@
 //! Copies `memory.x` and the v3 32-byte Ed25519 public key into `OUT_DIR`.
+use std::error::Error;
 use std::{env, fs, path::PathBuf};
 
-fn main() {
-    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    fs::copy("memory.x", out.join("memory.x")).expect("copy memory.x");
+fn main() -> Result<(), Box<dyn Error>> {
+    let out = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR not set")?);
+    fs::copy("memory.x", out.join("memory.x"))?;
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=memory.x");
     println!("cargo:rerun-if-env-changed=GRC_BOOT_PUBKEY");
@@ -20,13 +21,15 @@ fn main() {
     };
     println!("cargo:rerun-if-changed={}", key_path.display());
     let key = fs::read(&key_path)
-        .unwrap_or_else(|e| panic!("failed to read public key {}: {e}", key_path.display()));
-    assert_eq!(
-        key.len(),
-        32,
-        "Ed25519 public key {} must be 32 bytes, got {}",
-        key_path.display(),
-        key.len()
-    );
-    fs::write(out.join("pubkey.bin"), key).expect("write pubkey.bin");
+        .map_err(|e| format!("failed to read public key {}: {e}", key_path.display()))?;
+    if key.len() != 32 {
+        return Err(format!(
+            "Ed25519 public key {} must be 32 bytes, got {}",
+            key_path.display(),
+            key.len()
+        )
+        .into());
+    }
+    fs::write(out.join("pubkey.bin"), key)?;
+    Ok(())
 }

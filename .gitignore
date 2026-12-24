@@ -6,6 +6,7 @@ logs/
 /fprime-venv/
 /.idea/
 /.vscode/
+/.pre-commit-config.yaml
 .DS_Store
 *.gcov
 /bench.toml

@@ -4,6 +4,7 @@ targets = ["thumbv8m.main-none-eabihf", "aarch64-apple-darwin", "x86_64-unknown-
 
 [advisories]
 version = 2
+yanked = "deny"
 # Unmaintained notices with no fix, all pulled in by the HAL crates. They are
 # build-time or `no_std` code that handles no input from outside. Drop each
 # entry when the HAL moves off the crate.

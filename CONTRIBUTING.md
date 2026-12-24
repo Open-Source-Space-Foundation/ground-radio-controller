@@ -5,8 +5,10 @@ and `test/README.md`. The design is in `research/rust-spike/`.
 
 ## Setup
 
-Tooling comes from the Nix flake. Run `direnv allow` or `nix develop`. The
-shell has the pinned toolchain (`rust-toolchain.toml`) and the cargo tools.
+Tooling and git hooks (`git-hooks.nix`) come from the Nix flake. Run
+`direnv allow` or `nix develop`. The shell has the pinned toolchain
+(`rust-toolchain.toml`), the cargo tools, and installs the `pre-commit` and
+`commit-msg` hooks.
 
 ## Commands
 
@@ -19,7 +21,7 @@ shell has the pinned toolchain (`rust-toolchain.toml`) and the cargo tools.
 - `make rust-repro`: build each stick's firmware a second time with Nix and
   compare.
 - `nix flake check`: the same checks as CI, in the Nix sandbox.
-- `make fmt`: all hooks, including `cargo fmt` and `taplo`.
+- `make fmt`: all `git-hooks.nix` hooks, including `rustfmt` and `taplo`.
 
 `cargo build` on a host builds the portable crates only. The board crates
 build for the sticks: `make rust-build` builds the v1, v2, v3 and v5e, or
@@ -35,11 +37,13 @@ features, and cargo would unify them.
 - **Supported compiler.** `rust-version` in `Cargo.toml` is the lowest
   compiler the portable crates build with. CI checks it. The firmware builds
   with the pinned toolchain.
-- **Lints.** Shared lints are in `[workspace.lints]`. The portable crates
+- **Lints.** Shared lints, including panic-prevention rules (`unwrap_used`,
+  `expect_used`, `panic`, `indexing_slicing`, with test exemptions in
+  `clippy.toml`), are in `[workspace.lints]`. The portable crates
   (`grc-ccsds`, `grc-fprime`, `grc-stick`) also forbid `unsafe` and deny
-  panicking code in `lib.rs`, because input must never panic. Do not allow a
-  lint to get past a failure; fix the code or name the rule and the reason in
-  a comment at the site.
+  unchecked arithmetic and truncating casts in `lib.rs`, because input must
+  never panic. Do not allow a lint to get past a failure; fix the code or name
+  the rule and the reason in a comment at the site.
 - **Nightly.** A pinned nightly runs Miri and `cargo-fuzz`. It never builds the
   firmware.
   It comes from the flake's `nightly` dev shell, not from rustup:
