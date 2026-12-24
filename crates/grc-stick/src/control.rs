@@ -297,6 +297,49 @@ fn complete(opcode: u32, response: CmdResponse, report: &mut impl FnMut(Report))
     report(Report::Event(event));
 }
 
+/// Kani proofs of the radio commands' bounds: `cargo kani -p grc-stick`.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    const RANGE: (u32, u32) = (410_000_000, 493_000_000);
+
+    /// A carrier the radio task is asked to start lasts 1 to
+    /// `MAX_CW_DURATION_S` seconds, whatever duration the command carried.
+    #[kani::proof]
+    fn a_continuous_wave_command_is_clamped_to_the_cap() {
+        let mut control = Control::new(kani::any(), RANGE);
+        let state = if kani::any() {
+            ContinuousWaveState::On
+        } else {
+            ContinuousWaveState::Off
+        };
+        let command = Command::ContinuousWave {
+            state,
+            duration_s: kani::any(),
+        };
+        let effect = control.handle(Ok(command), kani::any(), &mut |_| {});
+        if let Effect::Radio(RadioOp::StartCw { duration_s }) = effect {
+            assert!(duration_s >= 1 && duration_s <= MAX_CW_DURATION_S);
+        }
+    }
+
+    /// A retune the radio task is asked for is inside the board's range.
+    #[kani::proof]
+    fn a_set_freq_command_stays_in_the_board_range() {
+        let low: u32 = kani::any();
+        let high: u32 = kani::any();
+        let mut control = Control::new(kani::any(), (low, high));
+        let command = Command::SetFreq {
+            freq_hz: kani::any(),
+        };
+        let effect = control.handle(Ok(command), kani::any(), &mut |_| {});
+        if let Effect::Radio(RadioOp::SetFreq(hz)) = effect {
+            assert!(hz >= low && hz <= high);
+        }
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::indexing_slicing)] // tests may panic
 mod tests {
