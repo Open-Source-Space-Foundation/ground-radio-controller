@@ -780,6 +780,7 @@ def _flash_over_usb(stick: Stick) -> None:
         "--serial", stick.usb_serial,
         "--gds", url,
         "--image", str(image),
+        "--expect-version", firmware_version(elf(stick)),
     ]  # fmt: skip
     if _in_dfu(stick):
         _run([*command, "--no-confirm"], timeout_s=REMOTE_FLASH_S)

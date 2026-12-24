@@ -274,10 +274,18 @@ if the stick answers with a `BootConfirmed` event. A stick that cannot answer
 runs firmware from before the DFU bootloader (v3.0.0): `TRIGGER_BOOTLOADER`
 would leave it in ROM BOOTSEL, which has no timeout, so it would stay off the
 air. If a stick still lands in ROM BOOTSEL, the script reboots it into its old
-image with `picotool` and exits non-zero. After the flash it resends
-`CONFIRM_BOOT` until `BootConfirmed` arrives and exits non-zero if none comes
-before the 60 s trial deadline, because the GDS answers every command with
-HTTP 200 even when the frame never reaches the stick.
+image with `picotool` if installed (otherwise it prints the recovery steps)
+and exits non-zero.
+
+After the flash it resends `CONFIRM_BOOT` until `BootConfirmed` arrives, since
+the GDS answers every command with HTTP 200 even when the frame never reaches
+the stick. Then it reads `VERSION` and succeeds only if the firmware version
+changed. A new image that resets before it confirms is rolled back, and the
+old image answers `CONFIRM_BOOT` too. To reflash the same version, or when
+the stick starts in USB DFU mode with no version to compare, pass
+`--expect-version <hash>`. The script exits 0 when done, 2 on bad usage, 3
+when it refused before sending anything that reboots the stick, and 1 when it
+failed after the stick rebooted.
 
 An RP2350 stick still on a pre-DFU (ROM BOOTSEL) image moves to the DFU
 bootloader once, remotely, with `--migrate`:
@@ -287,12 +295,16 @@ scripts/remote-flash.sh --serial 291E95CA969699F2 \
     --gds http://127.0.0.1:5051 --migrate proves_radio_stick_v2-factory.uf2
 ```
 
-It enters ROM BOOTSEL the old way, loads the release's `<board>-factory.uf2`
-with `picotool` 2.x (on Linux a udev rule for `2e8a:000f`), and succeeds only
-once the stick answers `CONFIRM_BOOT`, so the GDS must load the new release's
-`dictionary.json`. This is one-way: the DFU bootloader cannot be replaced or
-removed over USB. A V3 (STM32U575) stick on pre-DFU firmware cannot enter its
-bootloader remotely and needs SWD.
+It checks that the stick reports the board named in the file (`--assume-board`
+for firmware that reports none), enters ROM BOOTSEL the old way, loads the
+release's `<board>-factory.uf2` with `picotool` 2.x (on Linux a udev rule for
+`2e8a:000f`), and succeeds only once the stick answers `CONFIRM_BOOT`, so the
+GDS must load the new release's `dictionary.json`. This is one-way: the DFU
+bootloader and its public key cannot be replaced over USB. So `--migrate`
+refuses an image whose bootloader carries a dev key or a v3.0.0 production key,
+which were exposed in the v3.0.0 release build (issue #128): no field stick
+moves until the keys are rotated. A V3 (STM32U575) stick on pre-DFU firmware
+cannot enter its bootloader remotely and needs SWD.
 
 It refuses to start while any process holds the stick's data port open, since
 that usually means a pass (`--allow-busy` skips this check). A pass that is
@@ -301,7 +313,8 @@ station's schedule first.
 
 With `--enter-only` the script stops in USB DFU mode (the bootloader's 90 s
 idle timeout boots the active image again automatically). With `--no-confirm`
-it skips `CONFIRM_BOOT` so the stick rolls back within 60 s. The host needs
+it skips `CONFIRM_BOOT` so the stick rolls back within 60 s; a second run in
+that window confirms the pending image in its first step. The host needs
 `curl`, `python3`, `dfu-util`, and `lsof` or `fuser`; on Linux it also needs a
 udev rule for `0028:0010` (see `ansible/files/99-grc-hil.rules`) or root.
 
