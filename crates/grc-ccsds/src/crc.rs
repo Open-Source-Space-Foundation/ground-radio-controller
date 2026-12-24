@@ -46,7 +46,6 @@ pub fn crc16(data: &[u8]) -> u16 {
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)] // tests may panic
 mod tests {
     use super::crc16;
 

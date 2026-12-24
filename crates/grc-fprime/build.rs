@@ -5,6 +5,7 @@
 //! firmware and the GDS read one source.
 
 use serde_json::Value;
+use std::error::Error;
 use std::fmt::Write as _;
 use std::{env, fs, path::PathBuf};
 
@@ -23,68 +24,66 @@ fn constant_name(qualified: &str) -> String {
     out
 }
 
-fn items<'a>(dictionary: &'a Value, key: &str) -> &'a Vec<Value> {
+fn items<'a>(dictionary: &'a Value, key: &str) -> Result<&'a Vec<Value>, Box<dyn Error>> {
     dictionary[key]
         .as_array()
-        .unwrap_or_else(|| panic!("dictionary has no {key} list"))
+        .ok_or_else(|| format!("dictionary has no {key} list").into())
 }
 
-fn main() {
+fn main() -> Result<(), Box<dyn Error>> {
     println!("cargo:rerun-if-changed=dictionary.json");
-    let text = fs::read_to_string("dictionary.json").expect("read dictionary.json");
-    let dictionary: Value = serde_json::from_str(&text).expect("parse dictionary.json");
+    let text = fs::read_to_string("dictionary.json")?;
+    let dictionary: Value = serde_json::from_str(&text)?;
     let mut out = String::new();
 
     out.push_str("/// Command opcodes.\npub mod opcode {\n");
-    for command in items(&dictionary, "commands") {
-        let name = command["name"].as_str().expect("command name");
-        let opcode = command["opcode"].as_u64().expect("opcode");
+    for command in items(&dictionary, "commands")? {
+        let name = command["name"].as_str().ok_or("command name")?;
+        let opcode = command["opcode"].as_u64().ok_or("opcode")?;
         writeln!(
             out,
             "    /// `{name}`\n    pub const {}: u32 = {opcode:#x};",
             constant_name(name)
-        )
-        .expect("write");
+        )?;
     }
     out.push_str("}\n\n/// Event ids and the names the GDS shows.\npub mod event {\n");
-    for event in items(&dictionary, "events") {
-        let name = event["name"].as_str().expect("event name");
-        let id = event["id"].as_u64().expect("event id");
-        let severity = event["severity"].as_str().expect("severity");
+    for event in items(&dictionary, "events")? {
+        let name = event["name"].as_str().ok_or("event name")?;
+        let id = event["id"].as_u64().ok_or("event id")?;
+        let severity = event["severity"].as_str().ok_or("severity")?;
         writeln!(
             out,
             "    /// `{name}`\n    pub const {}: super::EventInfo = super::EventInfo {{ id: {id:#x}, severity: super::Severity::{}, name: \"{name}\" }};",
             constant_name(name),
-            severity_variant(severity)
-        )
-        .expect("write");
+            severity_variant(severity)?
+        )?;
     }
     out.push_str("}\n\n/// Telemetry channel ids and names.\npub mod channel {\n");
-    for channel in items(&dictionary, "telemetryChannels") {
-        let name = channel["name"].as_str().expect("channel name");
-        let id = channel["id"].as_u64().expect("channel id");
+    for channel in items(&dictionary, "telemetryChannels")? {
+        let name = channel["name"].as_str().ok_or("channel name")?;
+        let id = channel["id"].as_u64().ok_or("channel id")?;
         writeln!(
             out,
             "    /// `{name}`\n    pub const {}: super::ChannelInfo = super::ChannelInfo {{ id: {id:#x}, name: \"{name}\" }};",
             constant_name(name)
-        )
-        .expect("write");
+        )?;
     }
     out.push_str("}\n");
 
-    let path = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR")).join("ids.rs");
-    fs::write(path, out).expect("write ids.rs");
+    let path = PathBuf::from(env::var_os("OUT_DIR").ok_or("OUT_DIR not set")?).join("ids.rs");
+    fs::write(path, out)?;
+    Ok(())
 }
 
-fn severity_variant(severity: &str) -> &'static str {
+fn severity_variant(severity: &str) -> Result<&'static str, Box<dyn Error>> {
     match severity {
-        "COMMAND" => "Command",
-        "ACTIVITY_HI" => "ActivityHi",
-        "ACTIVITY_LO" => "ActivityLo",
-        "WARNING_HI" => "WarningHi",
-        "WARNING_LO" => "WarningLo",
-        "FATAL" => "Fatal",
-        "DIAGNOSTIC" => "Diagnostic",
-        other => panic!("unknown severity {other}"),
+        "COMMAND" => Ok("Command"),
+        "ACTIVITY_HI" => Ok("ActivityHi"),
+        "ACTIVITY_LO" => Ok("ActivityLo"),
+        "WARNING_HI" => Ok("WarningHi"),
+        "WARNING_LO" => Ok("WarningLo"),
+        "FATAL" => Ok("Fatal"),
+        "DIAGNOSTIC" => Ok("Diagnostic"),
+        other => Err(format!("unknown severity {other}").into()),
     }
 }

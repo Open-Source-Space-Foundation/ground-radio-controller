@@ -298,7 +298,6 @@ fn complete(opcode: u32, response: CmdResponse, report: &mut impl FnMut(Report))
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)] // tests may panic
 mod tests {
     use super::*;
     use grc_fprime::{DeserialStatus, opcode};

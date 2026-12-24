@@ -59,9 +59,7 @@ rust-miri: ## Run the Rust tests under Miri (pinned nightly from the flake)
 
 # Each target for FUZZ_SECONDS, default 60.
 rust-fuzz: ## Fuzz the TC detector and the command decoder
-	cd fuzz && for target in tc_detector decode_command; do \
-		nix develop ..#nightly -c cargo fuzz run $$target -- -max_total_time=$${FUZZ_SECONDS:-60} || exit 1; \
-	done
+	scripts/fuzz.sh "$${FUZZ_SECONDS:-60}"
 
 rust-kani: ## Run the Kani proofs (Kani from the flake)
 	cargo-kani -p grc-stick
@@ -69,6 +67,7 @@ rust-kani: ## Run the Kani proofs (Kani from the flake)
 rust-test: ## Run the Rust tests on the host
 	cargo nextest run
 	cargo nextest run -p grc-board
+	cargo test -p grc-bench --benches
 	cargo test --doc
 
 rust-build: ## Build the firmware and bootloaders of every stick (needs flip-link)

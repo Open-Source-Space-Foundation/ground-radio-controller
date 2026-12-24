@@ -196,11 +196,7 @@ impl Downlink {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
-)] // tests may panic
+#[allow(clippy::arithmetic_side_effects)] // tests may panic
 mod tests {
     use super::*;
     use grc_ccsds::crc16;

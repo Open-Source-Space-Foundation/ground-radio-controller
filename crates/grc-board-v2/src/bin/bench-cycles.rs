@@ -14,8 +14,7 @@ grc_rp2350::image_and_faults!();
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     grc_board::fault::set_stack_limit();
-    let mut core =
-        cortex_m::Peripherals::take().unwrap_or_else(|| panic!("core peripherals taken"));
+    let mut core = defmt::unwrap!(cortex_m::Peripherals::take());
     core.DCB.enable_trace();
     core.DWT.enable_cycle_counter();
     let _p = embassy_rp::init(Default::default());

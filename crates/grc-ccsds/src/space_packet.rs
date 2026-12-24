@@ -70,7 +70,6 @@ pub fn parse_tc_packet(bytes: &[u8]) -> Option<TcPacket<'_>> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)] // tests may panic
 mod tests {
     use super::*;
 

@@ -1,9 +1,3 @@
-#![allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    clippy::arithmetic_side_effects
-)] // tests may panic
-
 use super::*;
 use crate::CodingRate;
 use core::convert::Infallible;

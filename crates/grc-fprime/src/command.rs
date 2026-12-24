@@ -187,7 +187,6 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)] // tests may panic
 mod tests {
     use super::*;
 

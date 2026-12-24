@@ -189,6 +189,7 @@
               ./Cargo.lock
               ./rust-toolchain.toml
               ./rustfmt.toml
+              ./clippy.toml
               ./taplo.toml
               ./deny.toml
               ./.cargo
