@@ -106,7 +106,6 @@ pub unsafe fn prepare_for_app_jump() {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::indexing_slicing)]
 mod tests {
     use super::*;
     use core::cell::RefCell;

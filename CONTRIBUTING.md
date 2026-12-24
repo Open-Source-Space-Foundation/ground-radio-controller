@@ -35,11 +35,13 @@ features, and cargo would unify them.
 - **Supported compiler.** `rust-version` in `Cargo.toml` is the lowest
   compiler the portable crates build with. CI checks it. The firmware builds
   with the pinned toolchain.
-- **Lints.** Shared lints are in `[workspace.lints]`. The portable crates
+- **Lints.** Shared lints, including panic-prevention rules (`unwrap_used`,
+  `expect_used`, `panic`, `indexing_slicing`, with test exemptions in
+  `clippy.toml`), are in `[workspace.lints]`. The portable crates
   (`grc-ccsds`, `grc-fprime`, `grc-stick`) also forbid `unsafe` and deny
-  panicking code in `lib.rs`, because input must never panic. Do not allow a
-  lint to get past a failure; fix the code or name the rule and the reason in
-  a comment at the site.
+  unchecked arithmetic and truncating casts in `lib.rs`, because input must
+  never panic. Do not allow a lint to get past a failure; fix the code or name
+  the rule and the reason in a comment at the site.
 - **Nightly.** A pinned nightly runs Miri and `cargo-fuzz`. It never builds the
   firmware.
   It comes from the flake's `nightly` dev shell, not from rustup:
