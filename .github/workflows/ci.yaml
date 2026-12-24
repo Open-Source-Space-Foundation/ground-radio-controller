@@ -19,9 +19,11 @@ jobs:
   fmt:
     name: fmt
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
@@ -29,12 +31,31 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
 
-      - name: Format Check
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+
+      - name: Pre-commit hooks
+        run: nix build --print-build-logs --no-link .#checks.x86_64-linux.pre-commit
+
+      - name: Cross-system flake evaluation
+        run: nix flake check --all-systems --no-build
+
+      - name: Scan commits with gitleaks
         env:
-          # Direct pushes to main are how CI runs there.
-          SKIP: no-commit-to-branch
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
         run: |
-          nix develop -c make fmt
+          zero_sha="0000000000000000000000000000000000000000"
+          if [ "$EVENT" = "pull_request" ]; then
+            range="${PR_BASE}..${PR_HEAD}"
+          elif [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "$zero_sha" ]; then
+            range="${PUSH_SHA}^..${PUSH_SHA}"
+          else
+            range="${PUSH_BEFORE}..${PUSH_SHA}"
+          fi
+          nix shell --inputs-from . nixpkgs#gitleaks -c gitleaks git --redact --no-banner --log-opts="$range"
 
   # A pull request that touches only docs, research notes or markdown has
   # nothing to build or run on the bench, so `build` and the Rust jobs (and
@@ -42,8 +63,10 @@ jobs:
   changes:
     name: changes
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       code: ${{ steps.diff.outputs.code }}
+      mutants: ${{ steps.diff.outputs.mutants }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -59,19 +82,27 @@ jobs:
         run: |
           if [ "$EVENT" != pull_request ]; then
             echo "code=true" >> "$GITHUB_OUTPUT"
+            echo "mutants=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           # A failed diff stops the job (it is not captured in a pipeline), so
           # an error never reads as "docs only".
           files="$(git diff --name-only "origin/$BASE...HEAD")"
           code=false
+          mutants=false
           while IFS= read -r file; do
             case "$file" in
               docs/* | research/* | *.md | "") ;;
               *) code=true ;;
             esac
+            case "$file" in
+              crates/grc-ccsds/src/* | crates/grc-fprime/src/* | crates/grc-stick/src/* | crates/grc-bootloader/src/* | crates/grc-radio/src/*)
+                mutants=true
+                ;;
+            esac
           done <<< "$files"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "mutants=$mutants" >> "$GITHUB_OUTPUT"
 
   # The ruleset on main requires the build and hil checks by name, and a
   # skipped matrix job reports under its unexpanded name, so those checks would
@@ -82,6 +113,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'false'
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       matrix:
         check:
@@ -101,6 +133,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -109,22 +142,30 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      # fmt, taplo, clippy, rustdoc and the tests, in the Nix sandbox.
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-basics-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-basics-${{ runner.os }}-
+      # fmt, taplo, clippy, rustdoc, tests and pre-commit, in the Nix sandbox.
       - name: nix flake check
         run: nix flake check
       - name: no-panic
-        run: nix develop -c make rust-no-panic
+        run: nix develop .#ci -c make rust-no-panic
       - name: unused dependencies
-        run: nix develop -c cargo machete
+        run: nix develop .#ci -c cargo machete
       - name: portable crates build without std
         run: |
-          nix develop -c cargo check --locked --target thumbv8m.main-none-eabihf \
+          nix develop .#ci -c cargo check --locked --target thumbv8m.main-none-eabihf \
             -p grc-ccsds -p grc-fprime -p grc-stick -p grc-radio -p grc-bootloader
 
   msrv:
     name: msrv
     needs: basics
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -139,6 +180,7 @@ jobs:
     name: test
     needs: basics
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -147,12 +189,88 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - run: nix develop -c make rust-test
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-test-${{ runner.os }}-
+      - run: nix develop .#ci -c make rust-test
+
+  mutants-diff:
+    name: mutants-diff
+    needs: [changes, test]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.mutants == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-test-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-test-${{ runner.os }}-
+      - name: Run diff-scoped mutation testing
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          git diff "origin/$BASE...HEAD" -- \
+            crates/grc-ccsds/src \
+            crates/grc-fprime/src \
+            crates/grc-stick/src \
+            crates/grc-bootloader/src \
+            crates/grc-radio/src > pr.diff
+          if [ ! -s pr.diff ]; then
+            echo "No diff in portable crate sources." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          status=0
+          nix develop .#ci -c nix shell --inputs-from . nixpkgs#cargo-mutants \
+            -c cargo mutants --in-diff pr.diff --test-tool nextest --no-shuffle || status=$?
+          {
+            echo "### PR Mutation Testing (advisory)"
+            echo ""
+            for bucket in caught missed unviable timeout; do
+              count=0
+              if [ -f "mutants.out/${bucket}.txt" ]; then
+                count="$(wc -l < "mutants.out/${bucket}.txt" | tr -d ' ')"
+              fi
+              echo "- **${bucket}:** ${count}"
+            done
+            if [ -s mutants.out/missed.txt ]; then
+              echo ""
+              echo "#### Missed mutants"
+              echo '```text'
+              head -n 50 mutants.out/missed.txt
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - name: Upload mutation testing report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-diff-report
+          path: mutants.out
+          if-no-files-found: ignore
+          retention-days: 14
 
   miri:
     name: miri
     needs: basics
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -161,6 +279,13 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-miri-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-miri-${{ runner.os }}-
       # The pinned nightly comes from the flake and never builds the firmware.
       - run: nix develop .#nightly -c cargo miri test --locked
 
@@ -168,6 +293,7 @@ jobs:
     name: kani
     needs: basics
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -176,12 +302,20 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-kani-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-kani-${{ runner.os }}-
       - run: nix develop -c make rust-kani
 
   fuzz:
     name: fuzz
     needs: basics
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -190,8 +324,15 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/target
+          key: cargo-fuzz-${{ runner.os }}-${{ hashFiles('flake.lock', 'fuzz/Cargo.lock') }}
+          restore-keys: |
+            cargo-fuzz-${{ runner.os }}-
       # Thirty seconds a target; the nightly run goes longer.
-      - run: nix develop -c make rust-fuzz FUZZ_SECONDS=30
+      - run: nix develop .#ci -c make rust-fuzz FUZZ_SECONDS=30
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -202,6 +343,7 @@ jobs:
     name: deny
     needs: basics
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -210,7 +352,9 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - run: nix develop -c cargo deny check
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      # Live RustSec advisories run nightly so upstream notices do not block PRs.
+      - run: nix shell --inputs-from . nixpkgs#cargo-deny -c cargo deny check licenses bans sources
 
   # Builds the Rust firmware of each board, once. `hil` flashes it, `release`
   # ships it and `reproducible` checks that a build on another machine gives
@@ -220,6 +364,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       # One broken board must not hide the results of the others.
       fail-fast: false
@@ -241,6 +386,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
 
       - name: Build the firmware
         env:
@@ -256,11 +402,54 @@ jobs:
             --pubkey "keys/dev/${BOARD}.pub" \
             "rust-firmware/${NAME}-rust-dev.dfu.bin"
 
-      - name: Size
+      - name: Restore size baseline
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: size-baseline/size-report.json
+          key: size-baseline-v1-${{ github.event.pull_request.base.sha }}
+          restore-keys: |
+            size-baseline-v1-${{ github.event.pull_request.base.sha }}-
+            size-baseline-v1-
+
+      - name: Check firmware size budgets
         env:
           BOARD: ${{ matrix.board }}
+          NAME: ${{ matrix.name }}
         run: |
-          nix develop -c rust-size -A "$(nix build ".#firmware-$BOARD" --no-link --print-out-paths)/grc-board-$BOARD.elf"
+          args=(
+            check
+            --budget size-budget.toml
+            --board "$BOARD"
+            --app-elf "rust-firmware/${NAME}-rust.elf"
+            --bootloader-elf "rust-firmware/${NAME}-bootloader.elf"
+            --size-tool arm-none-eabi-size
+            --json-out "size-report-${BOARD}.json"
+            --markdown-out "size-report-${BOARD}.md"
+          )
+          if [ -f size-baseline/size-report.json ]; then
+            args+=(--baseline size-baseline/size-report.json)
+          fi
+          status=0
+          nix shell --inputs-from . nixpkgs#python314 nixpkgs#gcc-arm-embedded \
+            -c scripts/size-report.py "${args[@]}" || status=$?
+          if [ -f "size-report-${BOARD}.md" ]; then
+            {
+              echo "### Firmware Size (${NAME})"
+              echo ""
+              cat "size-report-${BOARD}.md"
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$status"
+
+      - name: Upload size report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: size-report-${{ matrix.board }}
+          path: size-report-${{ matrix.board }}.json
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload the firmware
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -269,11 +458,48 @@ jobs:
           path: rust-firmware
           if-no-files-found: error
 
+  # Publishes the merged per-board size baseline on pushes to main so PRs can
+  # compute flash/RAM deltas without write permissions or release tag churn.
+  size-baseline:
+    name: size-baseline
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download per-board size reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: size-report-*
+          merge-multiple: true
+          path: size-reports
+      - name: Merge baseline report
+        run: |
+          mkdir -p size-baseline
+          python3 scripts/size-report.py merge size-reports/size-report-*.json \
+            --json-out size-baseline/size-report.json \
+            --markdown-out size-baseline/size-report.md
+          {
+            echo "### Firmware Size Baseline (main)"
+            echo ""
+            cat size-baseline/size-report.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Save baseline cache
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: size-baseline/size-report.json
+          key: size-baseline-v1-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+
   # A build on another machine must give the same bytes as the one above.
+  # Intentionally omits Nix caching so the derivations actually rebuild.
   reproducible:
     name: reproducible
     needs: build
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -300,6 +526,7 @@ jobs:
     needs: [build, reproducible, hil]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     permissions:
       contents: write # pushes the tag, creates the release, uploads its assets
     # Releases are decided one at a time against the tags that exist. A push

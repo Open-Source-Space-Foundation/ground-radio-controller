@@ -470,7 +470,10 @@
             };
 
             nixfmt.enable = true;
-            statix.enable = true;
+            statix = {
+              enable = true;
+              settings.ignore = [ ".direnv" ];
+            };
             deadnix.enable = true;
 
             markdownlint = {
@@ -494,7 +497,7 @@
             };
             taplo = {
               enable = true;
-              files = "^(Cargo\\.toml|crates/.*Cargo\\.toml|rust-toolchain\\.toml|deny\\.toml|taplo\\.toml)$";
+              files = "^(Cargo\\.toml|crates/.*Cargo\\.toml|rust-toolchain\\.toml|clippy\\.toml|deny\\.toml|taplo\\.toml)$";
             };
 
             ruff.enable = true;
