@@ -9,14 +9,15 @@ automatically.
 
 Build with Nix (`nix build .#firmware-v2`, `-v3`, `-v1`, `-v5e`) or
 `make rust-build`; `make rust-run BOARD=v2` flashes a stick over a probe.
-Lint and format with `make fmt` (runs pre-commit).
+Lint and format with `make fmt` (runs the hooks defined via `git-hooks.nix` in
+`flake.nix`), or run the sandboxed suite with `nix flake check`.
 
-The pre-commit git hook needs the flake's tools on PATH, or it fails with
-"Executable ... not found". An agent shell is non-interactive, so direnv never
-loads there. Load it once at session start with `direnv export bash` (in Claude
-Code, a SessionStart hook that appends its output to `$CLAUDE_ENV_FILE`), then
-commit with plain `git commit`. Without that, `nix develop -c git commit ...`
-also works.
+Entering the dev shell installs the `pre-commit` and `commit-msg` git hooks and
+generates `.pre-commit-config.yaml` (skipped when `CI` is set). An agent shell
+is non-interactive, so direnv never loads there. Load it once at session start
+with `direnv export bash` (in Claude Code, a SessionStart hook that appends its
+output to `$CLAUDE_ENV_FILE`), then commit with plain `git commit`. Without
+that, `nix develop -c git commit ...` also works.
 
 ## Tests
 

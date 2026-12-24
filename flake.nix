@@ -8,6 +8,10 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
     crane.url = "github:ipetkov/crane";
+    git-hooks = {
+      url = "github:cachix/git-hooks.nix";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
   outputs =
@@ -16,12 +20,12 @@
       nixpkgs,
       rust-overlay,
       crane,
+      git-hooks,
       ...
     }:
     let
       systems = [
         "aarch64-darwin"
-        "x86_64-darwin"
         "aarch64-linux"
         "x86_64-linux"
       ];
@@ -402,6 +406,175 @@
           };
         };
 
+      # Shared git-hooks.nix definition: `withRepo = false` runs in the Nix
+      # sandbox (`checks.<system>.pre-commit`); `withRepo = true` adds the
+      # hooks that need the real git repo / commit message and is installed by
+      # `devShells.default`.
+      hooksFor =
+        pkgs:
+        { withRepo }:
+        let
+          fppDictionary = pkgs.writeShellApplication {
+            name = "fpp-dictionary";
+            runtimeInputs = [ (fpp pkgs) ];
+            text = ''
+              exec ${pkgs.bash}/bin/bash dictionary/generate.sh
+            '';
+          };
+
+          shared = {
+            # File hygiene checks from pre-commit-hooks.
+            trim-trailing-whitespace = {
+              enable = true;
+              stages = [ "pre-commit" ];
+            };
+            end-of-file-fixer.enable = true;
+            mixed-line-endings.enable = true;
+            check-yaml.enable = true;
+            check-json.enable = true;
+            check-added-large-files = {
+              enable = true;
+              stages = [ "pre-commit" ];
+            };
+            check-merge-conflicts.enable = true;
+            check-case-conflicts.enable = true;
+            detect-private-keys.enable = true;
+            check-symlinks.enable = true;
+            destroyed-symlinks = {
+              enable = true;
+              name = "detect destroyed symlinks";
+              package = pkgs.python3Packages.pre-commit-hooks;
+              entry = "${pkgs.python3Packages.pre-commit-hooks}/bin/destroyed-symlinks";
+              types = [ "file" ];
+            };
+
+            # Every shell script, found by extension or shebang. The Jinja
+            # templates are not shell until ansible fills them in, and .envrc
+            # is direnv syntax.
+            shellcheck = {
+              enable = true;
+              excludes = [
+                "\\.j2$"
+                "^\\.envrc$"
+              ];
+            };
+
+            actionlint = {
+              enable = true;
+              files = "^\\.github/workflows/.*\\.ya?ml$";
+            };
+            zizmor = {
+              enable = true;
+              args = [ "--offline" ];
+              files = "^\\.github/workflows/.*\\.ya?ml$";
+            };
+
+            nixfmt.enable = true;
+            statix.enable = true;
+            deadnix.enable = true;
+
+            markdownlint = {
+              enable = true;
+              entry = "${pkgs.markdownlint-cli}/bin/markdownlint";
+            };
+
+            # Spelling in code, comments and docs. _typos.toml holds the allowed terms.
+            typos = {
+              enable = true;
+              entry = "${pkgs.typos}/bin/typos --force-exclude";
+            };
+
+            # Rust and TOML. rustfmt reads rustfmt.toml; taplo reads taplo.toml.
+            rustfmt = {
+              enable = true;
+              packageOverrides = {
+                cargo = rustToolchain pkgs;
+                rustfmt = rustToolchain pkgs;
+              };
+            };
+            taplo = {
+              enable = true;
+              files = "^(Cargo\\.toml|crates/.*Cargo\\.toml|rust-toolchain\\.toml|deny\\.toml|taplo\\.toml)$";
+            };
+
+            ruff.enable = true;
+            ruff-check-imports = {
+              enable = true;
+              name = "ruff check (import sorting)";
+              package = pkgs.ruff;
+              entry = "${pkgs.ruff}/bin/ruff check --fix --select I";
+              types = [ "python" ];
+              after = [ "ruff" ];
+              before = [ "ruff-format" ];
+            };
+            ruff-format.enable = true;
+
+            ansible-lint = {
+              enable = true;
+              entry = "${pkgs.ansible-lint}/bin/ansible-lint --offline --strict ansible/hil-runner.yml";
+              files = "^ansible/";
+              pass_filenames = false;
+            };
+
+            # Regenerates crates/grc-fprime/dictionary.json from dictionary/*.fpp;
+            # fails when the committed file was stale or edited by hand.
+            fpp-dictionary = {
+              enable = true;
+              name = "fpp dictionary";
+              entry = pkgs.lib.getExe fppDictionary;
+              files = "^(dictionary/|crates/grc-fprime/dictionary\\.json$)";
+              pass_filenames = false;
+              extraPackages = [ (fpp pkgs) ];
+            };
+          };
+
+          repoOnly = {
+            # Stops a commit made directly on main.
+            no-commit-to-branch.enable = true;
+
+            # Scans what is staged for a commit, so a secret is stopped before
+            # it reaches history.
+            gitleaks = {
+              enable = true;
+              args = [
+                "git"
+                "--pre-commit"
+                "--staged"
+                "--redact"
+                "--no-banner"
+              ];
+              always_run = true;
+              pass_filenames = false;
+            };
+
+            # Regenerates the HIL bench plate files; fails if a committed one is stale.
+            bench-plate = {
+              enable = true;
+              name = "bench plate files";
+              entry = "nix run .#bench-plate";
+              files = "^(docs/hil-bench/|flake\\.(nix|lock)$)";
+              pass_filenames = false;
+            };
+
+            # The release job reads conventional commit subjects, so a commit
+            # whose subject is not one is stopped here, and by the pr-title
+            # workflow on a PR.
+            conventional-commit = {
+              enable = true;
+              name = "conventional commit";
+              package = pkgs.cocogitto;
+              entry = "${pkgs.cocogitto}/bin/cog verify --ignore-merge-commits --ignore-fixup-commits --file";
+              stages = [ "commit-msg" ];
+              always_run = true;
+            };
+          };
+        in
+        git-hooks.lib.${pkgs.stdenv.hostPlatform.system}.run {
+          src = ./.;
+          default_stages = [ "pre-commit" ];
+          hooks = shared // pkgs.lib.optionalAttrs withRepo repoOnly;
+        };
+
       tools =
         pkgs:
         with pkgs;
@@ -414,28 +587,10 @@
           probe-rs-tools
           picotool
           dfu-util
-          # Wrapped so nixpkgs' Python setup hook doesn't leak its own
-          # interpreter into PATH/PYTHONPATH of the dev shell.
-          # Hook executables and linters that .pre-commit-config.yaml runs.
-          python3Packages.pre-commit-hooks
-          typos
-          shellcheck
-          actionlint
-          zizmor
-          nixfmt
-          statix
-          deadnix
-          markdownlint-cli
-          gitleaks
-          ruff
           # Sets up the HIL runner (ansible/).
           ansible
-          ansible-lint
           # Downloads the peer's release in the hil job.
           gh
-          # Checks commit messages are conventional commits (commit-msg hook).
-          cocogitto
-          (writeShellScriptBin "pre-commit" ''exec ${pre-commit}/bin/pre-commit "$@"'')
         ]
         ++ rustTools pkgs;
 
@@ -476,39 +631,76 @@
     in
     {
       packages = forAll (pkgs: (rustBuild pkgs).packages);
-      checks = forAll (pkgs: (rustBuild pkgs).checks);
+      checks = forAll (
+        pkgs:
+        (rustBuild pkgs).checks
+        // {
+          pre-commit = hooksFor pkgs { withRepo = false; };
+        }
+      );
 
-      devShells = forAll (pkgs: {
-        default = pkgs.mkShell (
-          {
-            packages = tools pkgs;
-            shellHook = ''
-              # Nix's Python setup hook fills PYTHONPATH; keep it out of the venv.
-              unset PYTHONPATH
-              export VIRTUAL_ENV="$PWD/fprime-venv"
-              export PATH="$VIRTUAL_ENV/bin:$PATH"
-              # Implicit venv: sync on entry (a no-op unless requirements changed).
-              ${syncVenv}
-              ( cd "$(git rev-parse --show-toplevel)" && sync_venv )
-              # Enforce the git hook: install it whenever it is missing.
-              for hook_type in pre-commit commit-msg; do
-                if hook="$(git rev-parse --git-path "hooks/$hook_type" 2>/dev/null)" && [ ! -e "$hook" ]; then
-                  pre-commit install --hook-type "$hook_type" >/dev/null || echo "warning: pre-commit install failed" >&2
+      devShells = forAll (
+        pkgs:
+        let
+          devHooks = hooksFor pkgs { withRepo = true; };
+        in
+        {
+          default = pkgs.mkShell (
+            {
+              packages = tools pkgs ++ devHooks.enabledPackages ++ [ devHooks.config.package ];
+              shellHook = ''
+                # Nix's Python setup hook fills PYTHONPATH; keep it out of the venv.
+                unset PYTHONPATH
+                export VIRTUAL_ENV="$PWD/fprime-venv"
+                export PATH="$VIRTUAL_ENV/bin:$PATH"
+                # Implicit venv: sync on entry (a no-op unless requirements changed).
+                ${syncVenv}
+                ( cd "$(git rev-parse --show-toplevel)" && sync_venv )
+                # Install git hooks locally; skip in CI so workflows never modify .git/hooks.
+                if [ -z "''${CI:-}" ]; then
+                  # Remove legacy Python pre-commit hooks before git-hooks.nix installs
+                  # prek hooks so prek does not keep running them in migration mode.
+                  for hook_type in pre-commit commit-msg; do
+                    for suffix in "" ".legacy"; do
+                      if hook="$(git rev-parse --git-path "hooks/''${hook_type}''${suffix}" 2>/dev/null)" \
+                        && [ -f "$hook" ] \
+                        && grep -q "File generated by pre-commit: https://pre-commit.com" "$hook"; then
+                        rm -f "$hook"
+                      fi
+                    done
+                  done
+                  ${devHooks.shellHook}
                 fi
-              done
-            '';
-          }
-          // env pkgs
-        );
+              '';
+            }
+            // env pkgs
+          );
 
-        # Miri and cargo-fuzz: `nix develop .#nightly -c cargo miri test`.
-        nightly = pkgs.mkShell {
-          packages = [
-            (rustNightly pkgs)
-            pkgs.cargo-fuzz
-          ];
-        };
-      });
+          # Lightweight shell for Rust CI jobs: no Kani, FPP/JDK, Ansible,
+          # probe-rs, pre-commit hooks, or Python venv sync.
+          ci = pkgs.mkShell {
+            packages = with pkgs; [
+              (rustToolchain pkgs)
+              flip-link
+              cargo-nextest
+              cargo-machete
+              cargo-binutils
+              gnumake
+              git
+            ];
+            GRC_NIX_SHELL = "1";
+            CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS = firmwareLinkFlags;
+          };
+
+          # Miri and cargo-fuzz: `nix develop .#nightly -c cargo miri test`.
+          nightly = pkgs.mkShell {
+            packages = [
+              (rustNightly pkgs)
+              pkgs.cargo-fuzz
+            ];
+          };
+        }
+      );
 
       apps = forAll (pkgs: {
         # Regenerate the HIL bench plate files in docs/hil-bench from its scripts.
