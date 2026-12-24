@@ -223,8 +223,7 @@ other commands):
 nix build .#firmware-v2    # or -v1, -v3, -v5e
 ```
 
-For initial provisioning of a blank RP2350 board (or a one-time remote
-migration of an older BOOTSEL-only stick via `picotool`), hold BOOTSEL, press
+For initial provisioning of a blank RP2350 board, hold BOOTSEL, press
 RST, release BOOTSEL, and copy `result/factory.uf2` (or `<board>-factory.uf2`
 from a release) onto the `RP2350` USB storage device. For initial provisioning
 of a blank V3 (STM32U575), flash `result/factory.bin` over SWD (J22 or the
@@ -270,6 +269,31 @@ scripts/remote-flash.sh --serial 291E95CA969699F2 \
     --gds http://127.0.0.1:5051 --image proves_radio_stick_v2-rust.dfu.bin
 ```
 
+Before it reboots the stick, the script sends `CONFIRM_BOOT` and goes on only
+if the stick answers with a `BootConfirmed` event. A stick that cannot answer
+runs firmware from before the DFU bootloader (v3.0.0): `TRIGGER_BOOTLOADER`
+would leave it in ROM BOOTSEL, which has no timeout, so it would stay off the
+air. If a stick still lands in ROM BOOTSEL, the script reboots it into its old
+image with `picotool` and exits non-zero. After the flash it resends
+`CONFIRM_BOOT` until `BootConfirmed` arrives and exits non-zero if none comes
+before the 60 s trial deadline, because the GDS answers every command with
+HTTP 200 even when the frame never reaches the stick.
+
+An RP2350 stick still on a pre-DFU (ROM BOOTSEL) image moves to the DFU
+bootloader once, remotely, with `--migrate`:
+
+```sh
+scripts/remote-flash.sh --serial 291E95CA969699F2 \
+    --gds http://127.0.0.1:5051 --migrate proves_radio_stick_v2-factory.uf2
+```
+
+It enters ROM BOOTSEL the old way, loads the release's `<board>-factory.uf2`
+with `picotool` 2.x (on Linux a udev rule for `2e8a:000f`), and succeeds only
+once the stick answers `CONFIRM_BOOT`, so the GDS must load the new release's
+`dictionary.json`. This is one-way: the DFU bootloader cannot be replaced or
+removed over USB. A V3 (STM32U575) stick on pre-DFU firmware cannot enter its
+bootloader remotely and needs SWD.
+
 It refuses to start while any process holds the stick's data port open, since
 that usually means a pass (`--allow-busy` skips this check). A pass that is
 armed but has not opened the data port yet is not detected, so check the
@@ -277,8 +301,8 @@ station's schedule first.
 
 With `--enter-only` the script stops in USB DFU mode (the bootloader's 90 s
 idle timeout boots the active image again automatically). With `--no-confirm`
-it skips `CONFIRM_BOOT` so the next reset rolls back. The host needs `curl`,
-`dfu-util`, and `lsof` or `fuser`; on Linux it also needs a udev rule for
+it skips `CONFIRM_BOOT` so the stick rolls back within 60 s. The host needs
+`curl`, `python3`, `dfu-util`, and `lsof` or `fuser`; on Linux it also needs a udev rule for
 `0028:0010` (see `ansible/files/99-grc-hil.rules`) or root.
 
 For the Make helpers described below, try:
