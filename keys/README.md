@@ -13,10 +13,15 @@ be flashed onto another.
   deterministically by `scripts/sign-firmware.py --dev <board>`. Used for local
   builds, pull requests, and the HIL bench so signature verification is tested
   on every PR without requiring production secrets.
-- **`keys/prod/<board>.pub`**: Optional committed production public keys
-  (cross-checked by `scripts/sign-release-assets.py` when present). The
+- **`keys/prod/<board>.pub`**: Committed production public keys. Nix builds
+  the release bootloaders and factory images from them (`nix build
+  .#release-<board>`), so no build ever needs a seed.
+  `scripts/sign-release-assets.py` refuses a seed that does not match. The
   corresponding 32-byte hex private seeds live only in GitHub Actions
-  repository secrets:
+  repository secrets, and only the release job's signing step, which runs no
+  third-party code, reads them. The seeds of the keys committed now were in
+  the environment of every release build up to v3.0.0 (#128), so until they
+  are replaced, no release's bootloader should go on a field stick:
   - `GRC_SIGNING_KEY_V1`
   - `GRC_SIGNING_KEY_V2`
   - `GRC_SIGNING_KEY_V3`
@@ -31,8 +36,8 @@ scripts/sign-firmware.py keygen
 ```
 
 Store `seed_hex` in the matching GitHub Actions repository secret (and back it
-up in your password manager), and optionally write the raw 32-byte public key
-to `keys/prod/<board>.pub`:
+up in your password manager), and commit the raw 32-byte public key as
+`keys/prod/<board>.pub`:
 
 ```sh
 GRC_SIGNING_KEY_V2=<seed_hex> \

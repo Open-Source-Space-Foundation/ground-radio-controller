@@ -193,7 +193,8 @@
               ./deny.toml
               ./.cargo
               ./crates
-              ./keys
+              ./keys/dev
+              ./keys/prod
               ./scripts/sign-firmware.py
               ./scripts/make-factory-image.py
               # Read by a test in grc-ccsds.
@@ -221,8 +222,14 @@
           # The sticks (crates/boards.toml): the crate, the probe-rs chip and
           # the UF2 family of each.
           boards = builtins.fromTOML (builtins.readFile ./crates/boards.toml);
+          # `tier` is "dev" or "prod": which committed `keys/<tier>/<board>.pub`
+          # the bootloader accepts DFU images signed for. Both build from
+          # public keys only, so no signing seed is ever in the build. The key
+          # is picked by GRC_BOOT_PUBKEY, not the `prod-keys` feature, so the
+          # two tiers compile the same code and differ only in the key bytes
+          # and what moves with them: HIL boots the dev one.
           bootloaderArgs =
-            board:
+            tier: board:
             let
               b = boards.${board};
               featureFlags = pkgs.lib.optionalString (
@@ -231,7 +238,7 @@
             in
             common
             // {
-              pname = "${b.bootloader_crate}-${board}";
+              pname = "${b.bootloader_crate}-${board}${pkgs.lib.optionalString (tier == "prod") "-prod"}";
               version = "0.0.0";
               cargoExtraArgs = "-p ${b.bootloader_crate}${featureFlags} --target thumbv8m.main-none-eabihf";
               nativeBuildInputs = [
@@ -244,6 +251,7 @@
               doInstallCargoArtifacts = false;
               preBuild = ''
                 export CARGO_TARGET_THUMBV8M_MAIN_NONE_EABIHF_RUSTFLAGS="${firmwareLinkFlags} --remap-path-prefix=$PWD=/src --remap-path-prefix=$CARGO_HOME=/cargo''${cargoVendorDir:+ --remap-path-prefix=$cargoVendorDir=/vendor}"
+                export GRC_BOOT_PUBKEY=$PWD/keys/${tier}/${board}.pub
               '';
               installPhaseCommand = ''
                 mkdir -p $out
@@ -254,7 +262,7 @@
                 ) "picotool uf2 convert $out/bootloader.elf $out/bootloader.uf2 --family ${b.uf2_family}"}
               '';
             };
-          bootloader = board: craneLib.buildPackage (bootloaderArgs board);
+          bootloader = tier: board: craneLib.buildPackage (bootloaderArgs tier board);
           firmwareArgs =
             board:
             common
@@ -283,7 +291,7 @@
             board:
             let
               b = boards.${board};
-              bl = bootloader board;
+              bl = bootloader "dev" board;
             in
             craneLib.buildPackage (
               firmwareArgs b
@@ -314,13 +322,45 @@
                 '';
               }
             );
+          # What a release ships for a board besides the signed app: the
+          # bootloader built for `keys/prod/<board>.pub` and the factory image
+          # of it with this commit's app. The release job only signs the app,
+          # so these come from here, where the `reproducible` job checks them.
+          release =
+            board:
+            let
+              b = boards.${board};
+              app = firmware board;
+              bl = bootloader "prod" board;
+            in
+            pkgs.runCommand "release-${board}"
+              {
+                nativeBuildInputs = [
+                  pkgs.python314
+                ]
+                ++ pkgs.lib.optional (b ? uf2_family) pkgs.picotool;
+              }
+              ''
+                mkdir -p $out
+                cp ${bl}/bootloader.elf $out/bootloader.elf
+                python3 ${./scripts/make-factory-image.py} \
+                  ${bl}/bootloader.bin ${app}/${b.crate}.bin $out/factory.bin \
+                  --active-offset ${b.active_offset}
+                ${pkgs.lib.optionalString (b ? uf2_family)
+                  "picotool uf2 convert $out/factory.bin -t bin $out/factory.uf2 -o ${b.flash_base} --family ${b.uf2_family}"
+                }
+              '';
         in
         {
           packages = {
-            bootloader-v1 = bootloader "v1";
-            bootloader-v2 = bootloader "v2";
-            bootloader-v3 = bootloader "v3";
-            bootloader-v5e = bootloader "v5e";
+            bootloader-v1 = bootloader "dev" "v1";
+            bootloader-v2 = bootloader "dev" "v2";
+            bootloader-v3 = bootloader "dev" "v3";
+            bootloader-v5e = bootloader "dev" "v5e";
+            release-v1 = release "v1";
+            release-v2 = release "v2";
+            release-v3 = release "v3";
+            release-v5e = release "v5e";
             firmware-v2 = firmware "v2";
             firmware-v3 = firmware "v3";
             firmware-v1 = firmware "v1";

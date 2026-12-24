@@ -245,14 +245,14 @@ jobs:
       - name: Build the firmware
         env:
           BOARD: ${{ matrix.board }}
-        run: scripts/stage-rust-firmware.py "rust-firmware" "$BOARD"
+        run: nix shell --inputs-from . nixpkgs#python314 -c scripts/stage-rust-firmware.py "rust-firmware" "$BOARD"
 
       - name: Verify signed DFU image
         env:
           BOARD: ${{ matrix.board }}
           NAME: ${{ matrix.name }}
         run: |
-          python3 scripts/sign-firmware.py verify \
+          nix shell --inputs-from . nixpkgs#python314 -c python3 scripts/sign-firmware.py verify \
             --pubkey "keys/dev/${BOARD}.pub" \
             "rust-firmware/${NAME}-rust-dev.dfu.bin"
 
@@ -290,7 +290,7 @@ jobs:
           path: rust-firmware
 
       - name: Build it again
-        run: scripts/stage-rust-firmware.py rebuilt
+        run: nix shell --inputs-from . nixpkgs#python314 -c scripts/stage-rust-firmware.py rebuilt
 
       - name: Compare
         run: diff -r rust-firmware rebuilt
@@ -331,13 +331,23 @@ jobs:
           merge-multiple: true
           path: release-assets
 
-      - name: Sign release DFU images and bootloaders
+      # Resolve Nix's pinned Python before the signing seeds enter the
+      # environment, so neither `nix` nor `nix develop`'s shell hook runs with
+      # them.
+      - name: Build Nix Python
+        run: nix build --inputs-from . nixpkgs#python314 -o "$RUNNER_TEMP/nix-python"
+
+      # Only the stdlib signer runs with the seeds: the production-keyed
+      # bootloaders and factory images were built in `build` from the public
+      # keys, and Nix's python3 runs isolated (-I -S: no site packages).
+      - name: Sign release DFU images
         env:
           GRC_SIGNING_KEY_V1: ${{ secrets.GRC_SIGNING_KEY_V1 }}
           GRC_SIGNING_KEY_V2: ${{ secrets.GRC_SIGNING_KEY_V2 }}
           GRC_SIGNING_KEY_V3: ${{ secrets.GRC_SIGNING_KEY_V3 }}
           GRC_SIGNING_KEY_V5E: ${{ secrets.GRC_SIGNING_KEY_V5E }}
-        run: nix develop -c python3 scripts/sign-release-assets.py release-assets
+        run: |
+          "$RUNNER_TEMP/nix-python/bin/python3" -I -S scripts/sign-release-assets.py release-assets
 
       - name: Release
         env:

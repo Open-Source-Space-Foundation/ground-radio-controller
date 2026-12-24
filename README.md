@@ -223,6 +223,9 @@ other commands):
 nix build .#firmware-v2    # or -v1, -v3, -v5e
 ```
 
+That bootloader takes DFU images signed with the dev key. The one a release
+ships, built for the production key, is `nix build .#release-v2`.
+
 For initial provisioning of a blank RP2350 board (or a one-time remote
 migration of an older BOOTSEL-only stick via `picotool`), hold BOOTSEL, press
 RST, release BOOTSEL, and copy `result/factory.uf2` (or `<board>-factory.uf2`
