@@ -26,17 +26,19 @@ struct Bus {
     irq_status: Rc<RefCell<u16>>,
     /// The payload a received packet holds, and its raw RSSI and SNR bytes.
     rx: Rc<RefCell<(Vec<u8>, u8, u8)>>,
+    /// A read whose opcode is this one fails.
+    fail_op: Option<u8>,
 }
 
 impl ErrorType for Bus {
-    type Error = Infallible;
+    type Error = embedded_hal::spi::ErrorKind;
 }
 
 impl SpiDevice<u8> for Bus {
     async fn transaction(
         &mut self,
         operations: &mut [Operation<'_, u8>],
-    ) -> Result<(), Infallible> {
+    ) -> Result<(), Self::Error> {
         for operation in operations {
             match operation {
                 Operation::Write(bytes) => {
@@ -47,6 +49,9 @@ impl SpiDevice<u8> for Bus {
                 }
                 Operation::TransferInPlace(frame) => {
                     self.writes.borrow_mut().push(frame.to_vec());
+                    if self.fail_op == Some(frame[0]) {
+                        return Err(embedded_hal::spi::ErrorKind::Other);
+                    }
                     match frame[0] {
                         op::READ_REGISTER => {
                             let address = u16::from_be_bytes([frame[1], frame[2]]);
@@ -540,4 +545,21 @@ fn a_tx_power_above_22_dbm_is_written_as_22() {
         .filter(|w| w[0] == op::SET_TX_PARAMS)
         .collect();
     assert_eq!(powers, [vec![op::SET_TX_PARAMS, 22, 0x04]]);
+}
+
+#[test]
+fn a_send_whose_irq_read_fails_stands_by_then_lowers_txen() {
+    let (trace, mut radio) = traced_radio();
+    radio.spi.fail_op = Some(op::GET_IRQ_STATUS);
+    assert_eq!(block_on(radio.send(&[1])), Err(Error::Spi));
+    let trace = trace.borrow();
+    let tail = trace.len() - 3;
+    assert_eq!(
+        trace[tail..],
+        [
+            Step::Spi(vec![op::SET_STANDBY, STDBY_XOSC]),
+            Step::TxEn(false),
+            Step::RxEn(false)
+        ]
+    );
 }
