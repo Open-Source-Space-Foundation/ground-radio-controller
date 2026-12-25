@@ -42,7 +42,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: cargo-mutants-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: cargo-mutants-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock') }}
           restore-keys: |
             cargo-mutants-${{ runner.os }}-
       - run: nix develop .#ci -c nix shell --inputs-from . nixpkgs#cargo-mutants -c cargo mutants --test-tool nextest
@@ -65,7 +65,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target
-          key: cargo-coverage-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: cargo-coverage-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock') }}
           restore-keys: |
             cargo-coverage-${{ runner.os }}-
       - run: nix develop .#ci -c nix shell --inputs-from . nixpkgs#cargo-llvm-cov -c cargo llvm-cov nextest --no-report

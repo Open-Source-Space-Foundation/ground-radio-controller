@@ -6,6 +6,8 @@
     ":semanticCommits"
   ],
   "timezone": "America/Chicago",
+  "minimumReleaseAge": "3 days",
+  "internalChecksFilter": "strict",
   "ignorePaths": ["pyproject.toml", "requirements.txt"],
   "lockFileMaintenance": {
     "enabled": true,

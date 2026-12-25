@@ -7,7 +7,7 @@ and `test/README.md`. The design is in `research/rust-spike/`.
 
 Tooling and git hooks (`git-hooks.nix`) come from the Nix flake. Run
 `direnv allow` or `nix develop`. The shell has the pinned toolchain
-(`rust-toolchain.toml`), the cargo tools, and installs the `pre-commit` and
+(`flake.nix`), the cargo tools, and installs the `pre-commit` and
 `commit-msg` hooks.
 
 ## Commands

@@ -16,7 +16,7 @@ default-members = [
 version = "0.0.0"
 edition = "2024"
 # Lowest compiler the portable crates build with (CI checks it). The firmware
-# builds with the pinned toolchain in rust-toolchain.toml.
+# builds with the pinned toolchain in flake.nix.
 rust-version = "1.88"
 license = "Apache-2.0"
 repository = "https://github.com/Open-Source-Space-Foundation/ground-radio-controller"
