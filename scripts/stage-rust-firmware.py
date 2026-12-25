@@ -26,7 +26,7 @@ def nix_build(package: str) -> Path:
     command = ["nix", "build", f".#{package}", "--no-link", "--print-out-paths"]
     return Path(
         subprocess.run(
-            command, check=True, capture_output=True, text=True, cwd=ROOT
+            command, check=True, stdout=subprocess.PIPE, text=True, cwd=ROOT
         ).stdout.strip()
     )
 

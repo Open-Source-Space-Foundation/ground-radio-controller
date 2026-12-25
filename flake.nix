@@ -41,8 +41,19 @@
           )
         );
 
-      # The compiler the firmware builds with, read from rust-toolchain.toml.
-      rustToolchain = pkgs: pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+      # The compiler the firmware builds with, pinned through rust-overlay in
+      # flake.lock. A pinned nightly for Miri and cargo-fuzz is separate.
+      rustToolchain =
+        pkgs:
+        pkgs.rust-bin.stable.latest.minimal.override {
+          extensions = [
+            "clippy"
+            "rustfmt"
+            "rust-src"
+            "llvm-tools"
+          ];
+          targets = [ "thumbv8m.main-none-eabihf" ];
+        };
 
       # How the firmware links: the memory layout and the defmt sections. They
       # are set here and not in .cargo/config.toml, because a cargo that finds
@@ -191,7 +202,6 @@
             fileset = pkgs.lib.fileset.unions [
               ./Cargo.toml
               ./Cargo.lock
-              ./rust-toolchain.toml
               ./rustfmt.toml
               ./clippy.toml
               ./taplo.toml
@@ -498,7 +508,7 @@
             };
             taplo = {
               enable = true;
-              files = "^(Cargo\\.toml|crates/.*Cargo\\.toml|rust-toolchain\\.toml|clippy\\.toml|deny\\.toml|taplo\\.toml)$";
+              files = "^(Cargo\\.toml|crates/.*Cargo\\.toml|clippy\\.toml|deny\\.toml|taplo\\.toml)$";
             };
 
             ruff.enable = true;
