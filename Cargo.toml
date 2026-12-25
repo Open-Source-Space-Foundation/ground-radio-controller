@@ -73,9 +73,9 @@ embassy-stm32 = { version = "0.6", features = [
   "defmt",
 ] }
 embassy-time = { version = "0.5", features = ["defmt"] }
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 embassy-embedded-hal = "0.6"
-embassy-usb = { version = "0.6", features = ["defmt"] }
+embassy-usb = { version = "0.7", features = ["defmt"] }
 embassy-boot = { version = "0.7", features = ["defmt"] }
 embassy-boot-rp = { version = "0.10", features = ["defmt"] }
 embassy-boot-stm32 = { version = "0.8", features = ["defmt"] }
