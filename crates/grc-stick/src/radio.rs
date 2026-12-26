@@ -483,8 +483,12 @@ mod proofs {
         assert_eq!(tick_machine.state(), State::Listening);
     }
 
-    /// The longest carrier the control port allows, in milliseconds.
-    const MAX_CW_MS: u64 = MAX_CW_DURATION_S as u64 * 1_000;
+    /// The longest carrier the control port allows, in milliseconds. A fn, not
+    /// a const, so cargo-mutants files its mutants under `proofs::` and skips
+    /// them with the rest of this Kani-only module.
+    fn max_cw_ms() -> u64 {
+        u64::from(MAX_CW_DURATION_S) * 1_000
+    }
 
     fn any_input_but_start_cw() -> Input {
         let input = any_input();
@@ -503,13 +507,13 @@ mod proofs {
         let mut machine = any_machine();
         let now_ms: u64 = kani::any();
         let duration_ms: u64 = kani::any();
-        kani::assume(duration_ms <= MAX_CW_MS);
+        kani::assume(duration_ms <= max_cw_ms());
         let action = machine.step(Input::StartCw { duration_ms }, now_ms);
         if matches!(action, Action::StartCw | Action::ExtendCw) {
             let State::ContinuousWave { deadline_ms } = machine.state() else {
                 panic!("a carrier started outside ContinuousWave");
             };
-            assert!(u128::from(deadline_ms) <= u128::from(now_ms) + u128::from(MAX_CW_MS));
+            assert!(u128::from(deadline_ms) <= u128::from(now_ms) + u128::from(max_cw_ms()));
         }
     }
 
