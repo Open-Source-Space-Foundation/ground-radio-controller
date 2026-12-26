@@ -513,6 +513,16 @@
             };
             ruff-format.enable = true;
 
+            # Every Kani proof names its source document and has a row in
+            # docs/verification/kani-traceability.md.
+            kani-traceability = {
+              enable = true;
+              name = "kani traceability";
+              entry = "${pkgs.python3}/bin/python3 scripts/check-kani-traceability.py";
+              files = "(\\.rs$|^docs/verification/kani-traceability\\.md$|^scripts/check-kani-traceability\\.py$)";
+              pass_filenames = false;
+            };
+
             ansible-lint = {
               enable = true;
               entry = "${pkgs.ansible-lint}/bin/ansible-lint --offline --strict ansible/hil-runner.yml";
