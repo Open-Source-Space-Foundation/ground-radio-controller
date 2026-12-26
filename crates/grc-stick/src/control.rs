@@ -306,6 +306,10 @@ mod proofs {
 
     /// A carrier the radio task is asked to start lasts 1 to
     /// `MAX_CW_DURATION_S` seconds, whatever duration the command carried.
+    ///
+    /// Source: project policy: MAX_CW_DURATION_S cap, proves-omni-radio-stick issue #18 (GRC
+    /// transmit safety); needed because the chip has no CW timeout: Semtech DS_SX1268 Rev 1.2,
+    /// §13.1.9 SetTxContinuousWave, p.78.
     #[kani::proof]
     fn a_continuous_wave_command_is_clamped_to_the_cap() {
         let mut control = Control::new(kani::any(), RANGE);
@@ -325,6 +329,9 @@ mod proofs {
     }
 
     /// A retune the radio task is asked for is inside the board's range.
+    ///
+    /// Source: docs/adr/0006-set-freq-is-range-checked.md; Ebyte E22-400M30S User Manual V1.3, §2
+    /// specification, operating frequency 410-493 MHz, p.5.
     #[kani::proof]
     fn a_set_freq_command_stays_in_the_board_range() {
         let low: u32 = kani::any();
