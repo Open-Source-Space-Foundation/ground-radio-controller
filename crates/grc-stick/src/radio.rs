@@ -332,6 +332,7 @@ impl Machine {
 #[cfg(kani)]
 mod proofs {
     use super::*;
+    use crate::config::MAX_CW_DURATION_S;
 
     fn any_state() -> State {
         match kani::any::<u8>() % 5 {
@@ -384,6 +385,9 @@ mod proofs {
     }
 
     /// Whatever the state, input and time, a step returns.
+    ///
+    /// Source: project policy (no datasheet basis): proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety).
     #[kani::proof]
     fn step_never_panics() {
         let mut machine = any_machine();
@@ -391,6 +395,9 @@ mod proofs {
     }
 
     /// A radio that failed at boot stays failed and never sends or retunes.
+    ///
+    /// Source: project policy (no datasheet basis): proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety).
     #[kani::proof]
     fn failed_is_absorbing() {
         let mut machine = Machine {
@@ -411,6 +418,9 @@ mod proofs {
     }
 
     /// A machine with transmit disabled never starts a send or continuous wave.
+    ///
+    /// Source: project policy (no datasheet basis): proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety).
     #[kani::proof]
     fn disabled_tx_never_sends() {
         let mut machine = any_machine();
@@ -424,6 +434,9 @@ mod proofs {
 
     /// A send starts only from a state that is receiving or waiting to, and a
     /// send is never started while one is in progress.
+    ///
+    /// Source: project policy (no datasheet basis): proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety).
     #[kani::proof]
     fn a_send_never_starts_while_sending() {
         let mut machine = any_machine();
@@ -436,6 +449,9 @@ mod proofs {
     }
 
     /// A reset is asked for only once the retries are used up.
+    ///
+    /// Source: project policy (no datasheet basis): proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety).
     #[kani::proof]
     fn reset_only_after_the_retries() {
         let mut machine = any_machine();
@@ -446,28 +462,119 @@ mod proofs {
     }
 
     /// Continuous wave exits on `StopCw` or on a `Tick` at or after `deadline_ms`.
+    ///
+    /// Source: project policy (no datasheet basis): proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety).
     #[kani::proof]
     fn continuous_wave_exits_on_stop_or_deadline() {
-        let deadline_ms: u64 = kani::any();
-        let now_ms: u64 = kani::any();
-        let mut stop_machine = Machine {
-            state: State::ContinuousWave { deadline_ms },
-            rx_failures: 0,
-            rx_lost: 0,
-            tx_enabled: true,
+        let machine = any_machine();
+        let Some(deadline_ms) = machine.deadline_ms() else {
+            return;
         };
+        kani::assume(matches!(machine.state, State::ContinuousWave { .. }));
+        let now_ms: u64 = kani::any();
+        let mut stop_machine = machine;
         assert_eq!(stop_machine.step(Input::StopCw, now_ms), Action::StopCw);
         assert_eq!(stop_machine.state(), State::Listening);
 
         kani::assume(now_ms >= deadline_ms);
-        let mut tick_machine = Machine {
-            state: State::ContinuousWave { deadline_ms },
-            rx_failures: 0,
-            rx_lost: 0,
-            tx_enabled: true,
-        };
+        let mut tick_machine = machine;
         assert_eq!(tick_machine.step(Input::Tick, now_ms), Action::StopCw);
         assert_eq!(tick_machine.state(), State::Listening);
+    }
+
+    /// The longest carrier the control port allows, in milliseconds. A fn, not
+    /// a const, so cargo-mutants files its mutants under `proofs::` and skips
+    /// them with the rest of this Kani-only module.
+    fn max_cw_ms() -> u64 {
+        u64::from(MAX_CW_DURATION_S) * 1_000
+    }
+
+    fn any_input_but_start_cw() -> Input {
+        let input = any_input();
+        kani::assume(!matches!(input, Input::StartCw { .. }));
+        input
+    }
+
+    /// A carrier started or extended for at most the cap ends at most the cap
+    /// after now, for any now.
+    ///
+    /// Source: project policy: CW deadline, proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety); needed because the chip has no CW timeout: Semtech DS_SX1268 Rev 1.2, §13.1.9
+    /// SetTxContinuousWave, p.78.
+    #[kani::proof]
+    fn a_cw_deadline_is_at_most_the_cap_after_now() {
+        let mut machine = any_machine();
+        let now_ms: u64 = kani::any();
+        let duration_ms: u64 = kani::any();
+        kani::assume(duration_ms <= max_cw_ms());
+        let action = machine.step(Input::StartCw { duration_ms }, now_ms);
+        if matches!(action, Action::StartCw | Action::ExtendCw) {
+            let State::ContinuousWave { deadline_ms } = machine.state() else {
+                panic!("a carrier started outside ContinuousWave");
+            };
+            assert!(u128::from(deadline_ms) <= u128::from(now_ms) + u128::from(max_cw_ms()));
+        }
+    }
+
+    /// Without a new `StartCw`, no input moves a carrier's deadline later, so
+    /// a `Tick` once that deadline has passed always ends it.
+    ///
+    /// Source: project policy: CW deadline, proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety); needed because the chip has no CW timeout: Semtech DS_SX1268 Rev 1.2, §13.1.9
+    /// SetTxContinuousWave, p.78.
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn without_start_cw_a_tick_past_the_deadline_ends_cw() {
+        let mut machine = any_machine();
+        let Some(deadline_ms) = machine.deadline_ms() else {
+            return;
+        };
+        kani::assume(matches!(machine.state, State::ContinuousWave { .. }));
+        let mut now_ms: u64 = kani::any();
+        for _ in 0..4 {
+            let later: u64 = kani::any();
+            kani::assume(later >= now_ms);
+            now_ms = later;
+            machine.step(any_input_but_start_cw(), now_ms);
+            if let State::ContinuousWave { deadline_ms: d } = machine.state() {
+                assert!(d <= deadline_ms);
+            }
+        }
+        let tick_ms: u64 = kani::any();
+        kani::assume(tick_ms >= now_ms && tick_ms >= deadline_ms);
+        machine.step(Input::Tick, tick_ms);
+        assert!(!matches!(machine.state(), State::ContinuousWave { .. }));
+    }
+
+    /// Once `SetTransmit(false)` is taken, no run of inputs without
+    /// `SetTransmit(true)` starts a send or a carrier.
+    ///
+    /// Source: project policy (no datasheet basis): proves-omni-radio-stick issue #18 (GRC transmit
+    /// safety).
+    #[kani::proof]
+    #[kani::unwind(5)]
+    fn transmit_stays_off_until_set_transmit_true() {
+        let mut machine = any_machine();
+        let mut now_ms: u64 = kani::any();
+        let taken = machine.step(Input::SetTransmit(false), now_ms);
+        // The task never feeds a command while Sending, and Failed rejects it.
+        kani::assume(matches!(
+            taken,
+            Action::SetTransmit(false) | Action::StopCwAndDisableTx
+        ));
+        for _ in 0..4 {
+            let input = any_input();
+            kani::assume(input != Input::SetTransmit(true));
+            let later: u64 = kani::any();
+            kani::assume(later >= now_ms);
+            now_ms = later;
+            let action = machine.step(input, now_ms);
+            assert!(!matches!(
+                action,
+                Action::Send | Action::StartCw | Action::ExtendCw
+            ));
+        }
     }
 }
 
@@ -479,6 +586,48 @@ mod tests {
     fn after_a_send(machine: &mut Machine, now_ms: u64) {
         assert_eq!(machine.step(Input::Uplink, now_ms), Action::Send);
         assert_eq!(machine.step(Input::TxDone, now_ms), Action::SentOk);
+    }
+
+    #[test]
+    fn a_cw_extension_counts_from_now_not_from_the_old_deadline() {
+        let mut machine = Machine::new();
+        machine.step(
+            Input::StartCw {
+                duration_ms: 30_000,
+            },
+            0,
+        );
+        assert_eq!(
+            machine.step(
+                Input::StartCw {
+                    duration_ms: 30_000
+                },
+                10_000
+            ),
+            Action::ExtendCw
+        );
+        assert_eq!(machine.deadline_ms(), Some(40_000));
+    }
+
+    #[test]
+    fn a_tick_at_the_deadline_stops_cw_whatever_the_counters() {
+        let mut machine = Machine::new();
+        machine.step(Input::RxLost, 0);
+        machine.step(Input::StartCw { duration_ms: 1_000 }, 0);
+        assert_eq!(machine.step(Input::Tick, 1_000), Action::StopCw);
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn transmit_stays_off_until_set_transmit_true() {
+        let mut machine = Machine::new();
+        machine.step(Input::SetTransmit(false), 0);
+        for input in [Input::RetuneFailed, Input::Tick, Input::RxStarted] {
+            machine.step(input, 10);
+        }
+        assert_eq!(machine.step(Input::Uplink, 10), Action::DropTxDisabled);
+        machine.step(Input::SetTransmit(true), 10);
+        assert_eq!(machine.step(Input::Uplink, 10), Action::Send);
     }
 
     #[test]

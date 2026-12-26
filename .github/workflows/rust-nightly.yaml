@@ -1,23 +1,127 @@
 name: rust-nightly
 
 # Slow checks for the Rust spike: advisories, mutation testing, coverage,
-# and the long fuzz run. Kani and a short fuzz run are in ci.yaml.
+# the slow Kani proofs and the long fuzz run. The other Kani proofs and a
+# short fuzz run are in ci.yaml.
+# Trigger manually via workflow_dispatch (optional `job` filter) or by
+# commenting `/nightly [all|deny|mutants|coverage|kani|fuzz]` on a same-repo PR.
 on:
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      job:
+        description: Which nightly job to run
+        type: choice
+        default: all
+        options:
+          - all
+          - deny
+          - mutants
+          - coverage
+          - kani
+          - fuzz
+  # Gated in `resolve` to OWNER/MEMBER/COLLABORATOR on same-repo PRs with
+  # read-only permissions and no secrets.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
+    types: [created]
 
 permissions:
   contents: read
 
 jobs:
+  resolve:
+    name: resolve
+    if: >-
+      github.event_name != 'issue_comment' ||
+      (github.event.issue.pull_request != null &&
+       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association) &&
+       startsWith(github.event.comment.body, '/nightly'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.parse.outputs.run }}
+      job: ${{ steps.parse.outputs.job }}
+      ref: ${{ steps.parse.outputs.ref }}
+    steps:
+      - name: Resolve target ref and job
+        id: parse
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_JOB: ${{ inputs.job }}
+          COMMENT_BODY: ${{ github.event.comment.body }}
+          PR_NUMBER: ${{ github.event.issue.number }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = "schedule" ]; then
+            {
+              echo "run=true"
+              echo "job=all"
+              echo "ref="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "$EVENT" = "workflow_dispatch" ]; then
+            job="${INPUT_JOB:-all}"
+            {
+              echo "run=true"
+              echo "job=$job"
+              echo "ref="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # issue_comment: parse first line `/nightly` or `/nightly <job>`.
+          first_line="$(printf '%s\n' "$COMMENT_BODY" | head -n 1 | tr -d '\r')"
+          read -r cmd arg extra <<< "$first_line" || true
+          if [ "$cmd" != "/nightly" ] || [ -n "${extra:-}" ]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          job="${arg:-all}"
+          case "$job" in
+            all | deny | mutants | coverage | kani | fuzz) ;;
+            *)
+              echo "Unknown /nightly job '$job'. Expected one of: all, deny, mutants, coverage, kani, fuzz." >> "$GITHUB_STEP_SUMMARY"
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+              ;;
+          esac
+
+          pr_info="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '[.head.sha, .head.repo.full_name] | @tsv')"
+          IFS=$'\t' read -r head_sha head_repo <<< "$pr_info"
+          if [ "$head_repo" != "$REPO" ]; then
+            echo "Refusing /nightly for fork PR ($head_repo != $REPO)." >> "$GITHUB_STEP_SUMMARY"
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ ! "$head_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Unexpected PR head SHA: $head_sha" >&2
+            exit 1
+          fi
+          {
+            echo "run=true"
+            echo "job=$job"
+            echo "ref=$head_sha"
+          } >> "$GITHUB_OUTPUT"
+
   deny:
     name: deny (new advisories)
+    needs: resolve
+    if: >-
+      needs.resolve.outputs.run == 'true' &&
+      (needs.resolve.outputs.job == 'all' || needs.resolve.outputs.job == 'deny')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
         with:
@@ -28,11 +132,16 @@ jobs:
 
   mutants:
     name: mutants
+    needs: resolve
+    if: >-
+      needs.resolve.outputs.run == 'true' &&
+      (needs.resolve.outputs.job == 'all' || needs.resolve.outputs.job == 'mutants')
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
         with:
@@ -51,11 +160,16 @@ jobs:
 
   coverage:
     name: coverage
+    needs: resolve
+    if: >-
+      needs.resolve.outputs.run == 'true' &&
+      (needs.resolve.outputs.job == 'all' || needs.resolve.outputs.job == 'coverage')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
         with:
@@ -73,13 +187,44 @@ jobs:
       - run: nix develop .#ci -c nix shell --inputs-from . nixpkgs#cargo-llvm-cov -c cargo llvm-cov nextest --no-report -p grc-board
       - run: nix develop .#ci -c nix shell --inputs-from . nixpkgs#cargo-llvm-cov -c cargo llvm-cov report --summary-only
 
-  fuzz:
-    name: fuzz
+  kani:
+    name: kani (slow proofs)
+    needs: resolve
+    if: >-
+      needs.resolve.outputs.run == 'true' &&
+      (needs.resolve.outputs.job == 'all' || needs.resolve.outputs.job == 'kani')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.resolve.outputs.ref }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: target
+          key: cargo-kani-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock') }}
+          restore-keys: |
+            cargo-kani-${{ runner.os }}-
+      - run: nix develop .#kani -c make rust-kani-slow
+
+  fuzz:
+    name: fuzz
+    needs: resolve
+    if: >-
+      needs.resolve.outputs.run == 'true' &&
+      (needs.resolve.outputs.job == 'all' || needs.resolve.outputs.job == 'fuzz')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.resolve.outputs.ref }}
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32
         with:
