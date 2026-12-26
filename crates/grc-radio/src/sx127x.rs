@@ -195,7 +195,7 @@ pub fn frequency_word(hz: u32) -> u32 {
 /// default 100 mA over-current limit.
 fn power_registers(dbm: i8) -> (u8, u8, u8) {
     let power = u8::try_from(dbm.clamp(2, MAX_DBM).saturating_sub(2)).unwrap_or(0);
-    (0x80 | power, 0x84, 0x2B)
+    (0x80 + power, 0x84, 0x2B)
 }
 
 /// How the board wires the chip and what PHY it uses.
