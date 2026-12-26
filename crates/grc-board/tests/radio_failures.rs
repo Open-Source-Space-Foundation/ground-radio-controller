@@ -218,6 +218,25 @@ fn a_hung_send_reports_tx_timeout_and_recovers_on_next_frame() {
 }
 
 #[test]
+fn a_hung_send_stands_the_radio_by_as_soon_as_it_times_out() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    assert!(poll_once(task.as_mut()).is_pending());
+
+    radio.borrow_mut().hang_send = true;
+    queue_frame(&bus);
+    assert!(poll_once(task.as_mut()).is_pending());
+
+    MockDriver::get().advance(Duration::from_secs(5));
+    assert!(poll_once(task.as_mut()).is_pending());
+    // The hung send never reaches the fake, so it logs no `Send`.
+    let calls: Vec<Call> = radio.borrow().calls.iter().flatten().copied().collect();
+    assert_eq!(calls, [Call::Init, Call::StartRx, Call::StopCw]);
+}
+
+#[test]
 fn a_frame_dropped_on_unsettled_carrier_reports_carrier_unsettled() {
     let _clock = serial();
     let bus = Bus::new();
