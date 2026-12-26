@@ -22,6 +22,8 @@ struct Chip {
     fsk_only: Rc<std::cell::Cell<bool>>,
     /// A read of this register fails.
     failing_read: Rc<std::cell::Cell<Option<u8>>>,
+    /// Transmitting never sets TX done.
+    no_tx_done: Rc<std::cell::Cell<bool>>,
 }
 
 impl Default for Chip {
@@ -34,6 +36,7 @@ impl Default for Chip {
             rx: Rc::default(),
             fsk_only: Rc::default(),
             failing_read: Rc::default(),
+            no_tx_done: Rc::default(),
         }
     }
 }
@@ -67,7 +70,7 @@ impl Chip {
             self.set(address, flags);
         } else {
             // Transmitting finishes at once.
-            if address == reg::OP_MODE && bytes[1] & 7 == MODE_TX {
+            if address == reg::OP_MODE && bytes[1] & 7 == MODE_TX && !self.no_tx_done.get() {
                 self.set(reg::IRQ_FLAGS, IRQ_TX_DONE);
             }
             for (offset, byte) in bytes[1..].iter().enumerate() {
@@ -439,6 +442,15 @@ fn a_send_the_chip_never_finishes_fails_instead_of_waiting_forever() {
     block_on(radio.init()).unwrap();
     assert_eq!(block_on(radio.send(&[1])), Err(Error::Chip));
     assert_eq!(chip.get(reg::OP_MODE), 0x89, "back in standby");
+}
+
+#[test]
+fn a_send_dio0_signals_without_tx_done_fails() {
+    let chip = Chip::default();
+    let mut radio = radio(&chip, true, config(7));
+    block_on(radio.init()).unwrap();
+    chip.no_tx_done.set(true);
+    assert_eq!(block_on(radio.send(&[1])), Err(Error::Chip));
 }
 
 #[test]
