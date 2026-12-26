@@ -157,6 +157,9 @@ pub struct Sx126x<SPI, RESET, BUSY, DIO1, TXEN, RXEN, DELAY> {
     rx_enable: RXEN,
     delay: DELAY,
     config: Config,
+    /// NRESET wiped the chip's settings since `init` last wrote them, so
+    /// nothing keys RF until `init` runs again.
+    lost_config: bool,
 }
 
 /// The registers of the frequency word for `hz`.
@@ -209,6 +212,7 @@ where
             rx_enable,
             delay,
             config,
+            lost_config: false,
         }
     }
 
@@ -220,11 +224,10 @@ where
     /// [`Error::Busy`] if the chip does not answer, [`Error::Spi`] or
     /// [`Error::Pin`] on a bus fault.
     async fn reset_and_configure(&mut self) -> Result<(), Error> {
+        // NRESET first, so TXEN drops only once the PA is off, even when a
+        // stuck chip was keyed.
+        self.pulse_reset().await?;
         self.rf_switch(false, false)?;
-        self.delay.delay_ms(10).await;
-        self.reset.set_low().map_err(|_| Error::Pin)?;
-        self.delay.delay_ms(10).await;
-        self.reset.set_high().map_err(|_| Error::Pin)?;
         self.delay.delay_ms(10).await;
         self.wait_busy().await?;
         self.command(&[op::SET_STANDBY, STDBY_RC]).await?;
@@ -247,7 +250,30 @@ where
         self.write_register(reg::LORA_SYNC_WORD, &[hi, lo]).await?;
         self.command(&[op::SET_BUFFER_BASE, 0, 0]).await?;
         self.configure().await?;
-        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await
+        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
+        self.lost_config = false;
+        Ok(())
+    }
+
+    /// Holds NRESET low: a factory reset that stops the PA whatever the chip
+    /// was doing and loses every setting (DS_SX1268 §8.1, p.52); the chip
+    /// restarts in STDBY_RC (§13.1.2, p.72).
+    async fn pulse_reset(&mut self) -> Result<(), Error> {
+        self.lost_config = true;
+        self.reset.set_low().map_err(|_| Error::Pin)?;
+        self.delay.delay_ms(10).await;
+        self.reset.set_high().map_err(|_| Error::Pin)
+    }
+
+    /// Refuses a call that would key RF or listen on a chip whose settings a
+    /// reset wiped (DS_SX1268 §8.1: "any previous context is lost"): it would
+    /// run on the power-on defaults. The caller runs `init` again.
+    const fn configured(&self) -> Result<(), Error> {
+        if self.lost_config {
+            Err(Error::Chip)
+        } else {
+            Ok(())
+        }
     }
 
     /// Sets the spreading factor, bandwidth, coding rate and low data rate
@@ -358,11 +384,29 @@ where
     /// Keys the loaded frame and waits for the chip to end it; returns the
     /// IRQ status.
     async fn transmit(&mut self) -> Result<u16, Error> {
-        self.command(&[op::SET_TX, 0, 0, 0]).await?;
+        let [_, a, b, c] = tx_timeout(self.config.phy).to_be_bytes();
+        self.command(&[op::SET_TX, a, b, c]).await?;
         self.dio1.wait_for_high().await.map_err(|_| Error::Pin)?;
         let status = self.irq_status().await?;
         self.clear_irq(IRQ_ALL).await?;
         Ok(status)
+    }
+
+    /// Ends any transmission, then switches the PA path off: the one failure
+    /// policy of `send` and `stop_cw`. A standby that fails, or whose BUSY
+    /// never falls, may leave the chip keyed, so NRESET stops it, and
+    /// `configured` refuses to key RF until `init` runs again. TXEN drops only
+    /// after the standby or the reset, as DIO2 would (DS_SX1268 §13.3.5,
+    /// p.85). Returns the standby's error.
+    async fn stand_by(&mut self) -> Result<(), Error> {
+        let standby = self.command(&[op::SET_STANDBY, STDBY_XOSC]).await;
+        if standby.is_err() {
+            // The standby's error is the one to report; the task treats either
+            // as a failed call.
+            let _reset = self.pulse_reset().await;
+        }
+        self.rf_switch(false, false)?;
+        standby
     }
 
     async fn irq_status(&mut self) -> Result<u16, Error> {
@@ -395,6 +439,26 @@ where
     }
 }
 
+/// The `SetTx` timeout, in 15.625 µs steps (DS_SX1268 §13.1.4, Table 13-7,
+/// p.73): the longest packet the chip takes (255 bytes) on `phy`, plus a
+/// quarter. Nonzero, so the chip ends the carrier and returns to STDBY_RC by
+/// itself even if the MCU never stands it by.
+///
+/// 1.25 x 64 steps/ms / 1000 µs/ms is 2/25 of a step per µs. On the boards'
+/// slowest PHY (SF8, 125 kHz, 4/5, 8 preamble symbols; SF7 is the other one
+/// `SPREADING_FACTORS` allows) the packet is 333 payload symbols of 2048 µs:
+/// (8 + 4.25 + 333) x 2048 µs = 707 072 µs, so the timeout is
+/// ceil(707 072 x 2 / 25) = 56 566 steps = 883.8 ms (0x00DCF6). That is still
+/// under the radio task's 4 s `TX_TIMEOUT`, so the chip ends a stuck send
+/// first.
+fn tx_timeout(phy: LoraPhy) -> u32 {
+    const MAX: u32 = 0xFF_FFFF;
+    // 32-bit maths: past u32 the timeout is past MAX anyway.
+    u32::try_from(phy.time_on_air_us(u8::MAX))
+        .map_or(MAX, |us| us.saturating_mul(2).div_ceil(25))
+        .clamp(1, MAX)
+}
+
 fn set_pin<P: OutputPin>(pin: &mut P, high: bool) -> Result<(), Error> {
     if high { pin.set_high() } else { pin.set_low() }.map_err(|_| Error::Pin)
 }
@@ -417,6 +481,7 @@ where
     }
 
     async fn send(&mut self, payload: &[u8]) -> Result<(), Error> {
+        self.configured()?;
         let length = u8::try_from(payload.len()).map_err(|_| Error::Spi)?;
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
         self.packet_params(length).await?;
@@ -431,13 +496,13 @@ where
         self.irq_params(IRQ_TX_DONE | IRQ_TIMEOUT).await?;
         self.rf_switch(true, false)?;
         let transmitted = self.transmit().await;
-        // A send that failed after SET_TX may have left the chip keyed, so
-        // every path stands it by and only then switches the PA path off.
-        let standby = self.command(&[op::SET_STANDBY, STDBY_XOSC]).await;
-        self.rf_switch(false, false)?;
+        // A send that failed after SET_TX may have left the chip keyed.
+        let stood_by = self.stand_by().await;
         let status = transmitted?;
-        standby?;
-        if status & IRQ_TX_DONE != 0 {
+        stood_by?;
+        // A TIMEOUT IRQ means the chip's own TX timeout cut the packet short
+        // (DS_SX1268 §13.1.4), whatever else the status says.
+        if status & IRQ_TX_DONE != 0 && status & IRQ_TIMEOUT == 0 {
             Ok(())
         } else {
             Err(Error::Chip)
@@ -462,6 +527,7 @@ where
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {
+        self.configured()?;
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
         self.packet_params(255).await?;
         self.irq_params(IRQ_RX_DONE | IRQ_CRC_ERR | IRQ_TIMEOUT)
@@ -527,15 +593,16 @@ where
     }
 
     async fn start_cw(&mut self) -> Result<(), Error> {
+        self.configured()?;
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
         self.rf_switch(true, false)?;
         self.command(&[op::SET_TX_CONTINUOUS_WAVE]).await
     }
 
     async fn stop_cw(&mut self) -> Result<(), Error> {
-        // De-energize the PA before switching the RF switch off.
-        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
-        self.rf_switch(false, false)
+        // The chip has no timeout for a continuous wave (DS_SX1268 §13.1.9):
+        // only a standby or a reset ends it.
+        self.stand_by().await
     }
 }
 

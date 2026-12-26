@@ -12,6 +12,7 @@ enum Step {
     Spi(Vec<u8>),
     TxEn(bool),
     RxEn(bool),
+    Reset(bool),
 }
 
 type Trace = Rc<RefCell<Vec<Step>>>;
@@ -26,8 +27,19 @@ struct Bus {
     irq_status: Rc<RefCell<u16>>,
     /// The payload a received packet holds, and its raw RSSI and SNR bytes.
     rx: Rc<RefCell<(Vec<u8>, u8, u8)>>,
-    /// A read whose opcode is this one fails.
+    /// A write or read whose opcode is this one fails.
     fail_op: Option<u8>,
+    /// Only the first such write or read fails.
+    fail_once: bool,
+}
+
+impl Bus {
+    fn fail(&mut self) -> Result<(), embedded_hal::spi::ErrorKind> {
+        if self.fail_once {
+            self.fail_op = None;
+        }
+        Err(embedded_hal::spi::ErrorKind::Other)
+    }
 }
 
 impl ErrorType for Bus {
@@ -46,11 +58,14 @@ impl SpiDevice<u8> for Bus {
                     if let Some(trace) = &self.trace {
                         trace.borrow_mut().push(Step::Spi(bytes.to_vec()));
                     }
+                    if self.fail_op == bytes.first().copied() {
+                        return self.fail();
+                    }
                 }
                 Operation::TransferInPlace(frame) => {
                     self.writes.borrow_mut().push(frame.to_vec());
                     if self.fail_op == Some(frame[0]) {
-                        return Err(embedded_hal::spi::ErrorKind::Other);
+                        return self.fail();
                     }
                     match frame[0] {
                         op::READ_REGISTER => {
@@ -259,9 +274,58 @@ fn a_send_loads_the_frame_and_starts_tx_from_xosc_standby() {
         "write buffer"
     );
     assert!(
-        writes.iter().any(|w| w == &[0x83, 0, 0, 0]),
-        "no TX timeout in the chip"
+        writes.iter().any(|w| w == &[0x83, 0x00, 0x7C, 0xE2]),
+        "SET_TX with the SF7 timeout"
     );
+}
+
+#[test]
+fn the_tx_timeout_is_a_quarter_over_a_255_byte_packet_at_the_slowest_board_phy() {
+    let phy = LoraPhy {
+        spreading_factor: 8,
+        ..config().phy
+    };
+    // (8 + 4.25 + 333) symbols x 2048 us; 56 566 steps of 15.625 us.
+    assert_eq!(phy.time_on_air_us(255), 707_072);
+    assert_eq!(tx_timeout(phy), 0x00_DCF6);
+}
+
+#[test]
+fn the_time_on_air_counts_low_data_rate_optimization_at_sf12() {
+    let phy = LoraPhy {
+        spreading_factor: 12,
+        ..config().phy
+    };
+    // 8 + 51 x 5 = 263 payload symbols in 40-bit blocks, of 32 768 us each.
+    assert_eq!(phy.time_on_air_us(255), 9_019_392);
+}
+
+#[test]
+fn the_tx_timeout_stops_at_the_chips_24_bit_maximum() {
+    let phy = LoraPhy {
+        spreading_factor: 12,
+        preamble: u16::MAX,
+        ..config().phy
+    };
+    assert_eq!(tx_timeout(phy), 0xFF_FFFF);
+}
+
+#[test]
+fn the_tx_timeout_is_never_zero() {
+    let phy = LoraPhy {
+        spreading_factor: 0,
+        bandwidth: Bandwidth::Khz500,
+        preamble: 0,
+        ..config().phy
+    };
+    assert!(tx_timeout(phy) >= 1);
+}
+
+#[test]
+fn a_send_the_chip_timed_out_is_an_error_even_with_tx_done_set() {
+    let bus = Bus::default();
+    *bus.irq_status.borrow_mut() = IRQ_TX_DONE | IRQ_TIMEOUT;
+    assert_eq!(block_on(radio(&bus).send(&[1])), Err(Error::Chip));
 }
 
 #[test]
@@ -444,7 +508,7 @@ fn traced_radio() -> (Trace, TestRadio) {
     let radio = Sx126x::new(
         bus,
         Pins {
-            reset: Pin::default(),
+            reset: Pin::traced(&trace, Step::Reset),
             busy: Wait0,
             dio1: Wait0,
             tx_enable: Pin::traced(&trace, Step::TxEn),
@@ -506,7 +570,7 @@ fn a_send_keys_rf_right_after_txen_goes_high_and_rxen_low() {
     let trace = trace.borrow();
     let key_up = trace
         .iter()
-        .position(|s| s == &Step::Spi(vec![op::SET_TX, 0, 0, 0]))
+        .position(|s| s == &Step::Spi(vec![op::SET_TX, 0x00, 0x7C, 0xE2]))
         .unwrap();
     assert_eq!(
         trace[key_up - 2..key_up],
@@ -578,4 +642,36 @@ fn a_send_whose_irq_read_fails_stands_by_then_lowers_txen() {
             Step::RxEn(false)
         ]
     );
+}
+
+#[test]
+fn stop_cw_whose_standby_fails_resets_the_chip_before_lowering_txen() {
+    let (trace, mut radio) = traced_radio();
+    radio.spi.fail_op = Some(op::SET_STANDBY);
+    assert_eq!(block_on(radio.stop_cw()), Err(Error::Spi));
+    assert_eq!(
+        trace.borrow()[..5],
+        [
+            Step::Spi(vec![op::SET_STANDBY, STDBY_XOSC]),
+            Step::Reset(false),
+            Step::Reset(true),
+            Step::TxEn(false),
+            Step::RxEn(false),
+        ]
+    );
+}
+
+#[test]
+fn after_a_recovery_reset_nothing_keys_rf_until_init() {
+    let (trace, mut radio) = traced_radio();
+    radio.spi.fail_op = Some(op::SET_STANDBY);
+    radio.spi.fail_once = true;
+    block_on(radio.stop_cw()).unwrap_err();
+    trace.borrow_mut().clear();
+    assert_eq!(block_on(radio.send(&[1])), Err(Error::Chip));
+    assert_eq!(block_on(radio.start_cw()), Err(Error::Chip));
+    assert_eq!(block_on(radio.start_rx()), Err(Error::Chip));
+    assert!(trace.borrow().is_empty());
+    block_on(radio.init()).unwrap();
+    block_on(radio.start_rx()).unwrap();
 }

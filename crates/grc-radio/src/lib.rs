@@ -95,9 +95,18 @@ impl LoraPhy {
     /// How long one symbol lasts, in microseconds.
     #[must_use]
     pub fn symbol_us(&self) -> u32 {
-        let symbols = 1_u64 << self.spreading_factor.min(16);
-        let us = symbols.saturating_mul(1_000_000) / u64::from(self.bandwidth.hz());
-        u32::try_from(us).unwrap_or(u32::MAX)
+        1 << self.symbol_us_log2()
+    }
+
+    /// The symbol time is 2^SF chips of 8, 4 or 2 us: a power of two, so the
+    /// arithmetic stays shifts (cheap for Kani too).
+    fn symbol_us_log2(&self) -> u32 {
+        let chip_us_log2 = match self.bandwidth {
+            Bandwidth::Khz125 => 3,
+            Bandwidth::Khz250 => 2,
+            Bandwidth::Khz500 => 1,
+        };
+        u32::from(self.spreading_factor.min(16)) + chip_us_log2
     }
 
     /// Whether the chip must use low data rate optimization: both drivers
@@ -105,6 +114,37 @@ impl LoraPhy {
     #[must_use]
     pub fn low_data_rate_optimize(&self) -> bool {
         self.symbol_us() > LDRO_SYMBOL_US
+    }
+
+    /// How long a packet of `len` payload bytes lasts on air, in
+    /// microseconds, with an explicit header and the payload CRC on, as both
+    /// drivers send it. The formula is DS_SX1276 Rev 7 §4.1.1.7, p.31; the
+    /// SX1268 datasheet (Rev 1.2 §6.1.4, p.40) defers to Semtech's driver.
+    ///
+    /// ```text
+    /// Tsym     = 2^SF / BW
+    /// npayload = 8 + max(ceil((8 PL - 4 SF + 28 + 16 CRC - 20 IH) / (4 (SF - 2 DE))) (CR + 4), 0)
+    /// Tpacket  = (npreamble + 4.25 + npayload) Tsym
+    /// ```
+    ///
+    /// A spreading factor outside the chips' 5 to 12 counts as the nearest end.
+    #[must_use]
+    pub fn time_on_air_us(&self, len: u8) -> u64 {
+        let phy = Self {
+            spreading_factor: self.spreading_factor.clamp(5, 12),
+            ..*self
+        };
+        let sf = u32::from(phy.spreading_factor);
+        let de = u32::from(phy.low_data_rate_optimize());
+        // Explicit header (IH = 0) and CRC on (16); never below zero, as
+        // 8 PL + 44 > 4 SF for SF <= 12.
+        let bits = 8 * u32::from(len) + 28 + 16 - 4 * sf;
+        let per_block = 4 * (sf - 2 * de);
+        let blocks = bits.div_ceil(per_block);
+        let payload = 8 + blocks * (u32::from(phy.coding_rate.code()) + 4);
+        // In quarter symbols, so the preamble's 4.25 stays whole.
+        let quarters = 4 * u32::from(phy.preamble) + 17 + 4 * payload;
+        (u64::from(quarters) << phy.symbol_us_log2()) >> 2
     }
 }
 

@@ -5,9 +5,11 @@
 //! covers the error paths too. BUSY never stays high: a deadline that expires
 //! fails the wait as a failed pin does, so the driver takes the same path. A
 //! command whose transfer fails may still have reached the chip, so a key-up
-//! counts either way, while a standby counts only when its transfer worked. A pin write that fails
-//! leaves the line at either level. Payloads are at most 4 bytes: the driver
-//! copies them whole, so a longer one takes no other path.
+//! counts either way, while a standby counts only when its transfer worked and
+//! BUSY then fell. NRESET held low ends any transmission. DIO1 may never rise,
+//! for a proof that drops a send mid-wait as the radio task's timeout does. A
+//! pin write that fails leaves the line at either level. Payloads are at most
+//! 4 bytes: the driver copies them whole, so a longer one takes no other path.
 
 use super::*;
 use core::cell::Cell;
@@ -22,16 +24,23 @@ struct Rf {
     rxen: bool,
     /// The chip was told to transmit and not yet to stand by.
     keyed: bool,
+    /// The last key-up was a `SET_TX` with a nonzero timeout, so the chip ends
+    /// it and returns to STDBY_RC by itself (DS_SX1268 Table 13-7).
+    ends_by_itself: bool,
+    /// A `SET_STANDBY` transfer worked; it counts once BUSY falls.
+    standby_pending: bool,
+    /// The status the last `GET_IRQ_STATUS` read.
+    irq_status: Option<u16>,
     /// RF was keyed at some point.
     ever_keyed: bool,
+    /// The driver drove TXEN high at some point.
+    txen_driven_high: bool,
     /// RF was keyed while TXEN was low or RXEN high.
     keyed_off_tx_path: bool,
     /// RXEN may have gone high while the chip was keyed.
     lna_on_while_keyed: bool,
     /// TXEN may have gone low while the chip was keyed.
     tx_off_while_keyed: bool,
-    /// A standby failed while the chip was keyed.
-    standby_failed_while_keyed: bool,
     /// Receive was started with TXEN high or RXEN low.
     rx_off_rx_path: bool,
     /// A pin write failed.
@@ -54,11 +63,14 @@ impl Rf {
             txen,
             rxen,
             keyed,
+            ends_by_itself: false,
+            standby_pending: false,
+            irq_status: None,
             ever_keyed: false,
+            txen_driven_high: false,
             keyed_off_tx_path: false,
             lna_on_while_keyed: false,
             tx_off_while_keyed: false,
-            standby_failed_while_keyed: false,
             rx_off_rx_path: false,
             pin_failed: false,
             power: None,
@@ -84,13 +96,14 @@ impl Bus<'_> {
     fn sent(&self, bytes: &[u8], ok: bool) {
         let mut rf = self.0.get();
         match bytes.first().copied() {
-            Some(op::SET_TX | op::SET_TX_CONTINUOUS_WAVE) => {
+            Some(op @ (op::SET_TX | op::SET_TX_CONTINUOUS_WAVE)) => {
                 rf.keyed_off_tx_path |= !rf.txen || rf.rxen;
                 rf.keyed = true;
                 rf.ever_keyed = true;
+                rf.ends_by_itself =
+                    op == op::SET_TX && bytes.get(1..4).is_some_and(|t| t != [0, 0, 0]);
             }
-            Some(op::SET_STANDBY) if ok => rf.keyed = false,
-            Some(op::SET_STANDBY) => rf.standby_failed_while_keyed |= rf.keyed,
+            Some(op::SET_STANDBY) => rf.standby_pending = ok,
             Some(op::SET_RX) => rf.rx_off_rx_path |= rf.txen || !rf.rxen,
             Some(op::SET_TX_PARAMS) => {
                 rf.power = bytes.get(1).map(|b| i8::from_be_bytes([*b]));
@@ -141,6 +154,11 @@ impl SpiDevice<u8> for Bus<'_> {
         if let Some(b) = frame.get_mut(3) {
             *b = kani::any();
         }
+        if let [op::GET_IRQ_STATUS, _, hi, lo, ..] = *frame {
+            let mut rf = self.0.get();
+            rf.irq_status = Some(u16::from_be_bytes([hi, lo]));
+            self.0.set(rf);
+        }
         if let Some(b) = frame.get_mut(4) {
             *b = kani::any();
         }
@@ -176,6 +194,7 @@ impl Pin<'_> {
         rf.pin_failed |= !ok;
         match self.line {
             Line::Tx => {
+                rf.txen_driven_high |= high;
                 rf.tx_off_while_keyed |= !level && rf.keyed;
                 rf.txen = level;
             }
@@ -183,7 +202,7 @@ impl Pin<'_> {
                 rf.lna_on_while_keyed |= level && rf.keyed;
                 rf.rxen = level;
             }
-            Line::Reset => {}
+            Line::Reset => rf.keyed &= level,
         }
         self.rf.set(rf);
         if ok {
@@ -215,13 +234,15 @@ fn any_wait() -> Result<(), embedded_hal::digital::ErrorKind> {
     }
 }
 
-/// BUSY: low or failed.
-struct Busy;
+/// BUSY: low or failed. A standby takes effect only once it falls.
+struct Busy<'a>(&'a Cell<Rf>);
 
-/// DIO1: high or failed.
-struct Dio1;
+/// DIO1: high or failed, or, if it may hang, never.
+struct Dio1 {
+    may_hang: bool,
+}
 
-impl embedded_hal::digital::ErrorType for Busy {
+impl embedded_hal::digital::ErrorType for Busy<'_> {
     type Error = embedded_hal::digital::ErrorKind;
 }
 
@@ -229,12 +250,17 @@ impl embedded_hal::digital::ErrorType for Dio1 {
     type Error = embedded_hal::digital::ErrorKind;
 }
 
-impl Wait for Busy {
+impl Wait for Busy<'_> {
     async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
         any_wait()
     }
     async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
-        any_wait()
+        let fell = any_wait();
+        let mut rf = self.0.get();
+        rf.keyed &= !(rf.standby_pending && fell.is_ok());
+        rf.standby_pending = false;
+        self.0.set(rf);
+        fell
     }
     async fn wait_for_rising_edge(&mut self) -> Result<(), Self::Error> {
         any_wait()
@@ -249,6 +275,9 @@ impl Wait for Busy {
 
 impl Wait for Dio1 {
     async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
+        if self.may_hang && kani::any() {
+            core::future::pending::<()>().await;
+        }
         any_wait()
     }
     async fn wait_for_low(&mut self) -> Result<(), Self::Error> {
@@ -273,7 +302,7 @@ impl DelayNs for NoDelay {
     async fn delay_ms(&mut self, _ms: u32) {}
 }
 
-type Fake<'a> = Sx126x<Bus<'a>, Pin<'a>, Busy, Dio1, Pin<'a>, Pin<'a>, NoDelay>;
+type Fake<'a> = Sx126x<Bus<'a>, Pin<'a>, Busy<'a>, Dio1, Pin<'a>, Pin<'a>, NoDelay>;
 
 fn any_config() -> Config {
     Config {
@@ -306,6 +335,10 @@ fn any_config() -> Config {
 }
 
 fn radio(rf: &Cell<Rf>) -> Fake<'_> {
+    radio_whose_dio1(rf, false)
+}
+
+fn radio_whose_dio1(rf: &Cell<Rf>, may_hang: bool) -> Fake<'_> {
     Sx126x::new(
         Bus(rf),
         Pins {
@@ -313,8 +346,8 @@ fn radio(rf: &Cell<Rf>) -> Fake<'_> {
                 rf,
                 line: Line::Reset,
             },
-            busy: Busy,
-            dio1: Dio1,
+            busy: Busy(rf),
+            dio1: Dio1 { may_hang },
             tx_enable: Pin { rf, line: Line::Tx },
             rx_enable: Pin { rf, line: Line::Rx },
         },
@@ -455,19 +488,89 @@ fn a_send_that_keyed_ends_with_the_pa_path_off() {
     }
 }
 
-/// A send lowers TXEN only once the chip stands by, unless that standby
-/// failed.
+/// A send lowers TXEN only once the chip stands by or, if the standby
+/// failed, once NRESET has stopped it, unless a pin write failed.
 ///
-/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; §13.1.2 SetStandby, p.72; Ebyte
-/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7;
-/// standby before TXEN low: project policy (no datasheet rule on order).
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.2 SetStandby, p.72; §8.1 Reset, p.52 (NRESET, any
+/// previous context lost); §13.3.5 SetDIO2AsRfSwitchCtrl, p.85 (the chip's own switch line drops
+/// "after the ramp-down of the PA"; the MCU-driven TXEN copies that order as project policy);
+/// Ebyte E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN, p.7.
 #[kani::proof]
 fn a_send_stands_by_before_it_switches_the_pa_path_off() {
     let rf = Rf::new(kani::any(), kani::any(), false);
     let bytes: [u8; 4] = kani::any();
     let _ = block_on(radio(&rf).send(any_payload(&bytes)));
     let rf = rf.get();
-    assert!(!rf.tx_off_while_keyed || rf.standby_failed_while_keyed);
+    assert!(!rf.tx_off_while_keyed || rf.pin_failed);
+}
+
+/// A send, finished or dropped while it waits for DIO1, leaves the chip
+/// either standing by or keyed by a `SET_TX` with a timeout, which ends the
+/// packet and returns the chip to STDBY_RC without the MCU.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, Table 13-7 SetTx Timeout Duration, p.73.
+#[kani::proof]
+fn a_send_keys_the_chip_only_with_a_tx_timeout() {
+    let rf = Rf::new(kani::any(), kani::any(), false);
+    let bytes: [u8; 4] = kani::any();
+    let mut radio = radio_whose_dio1(&rf, true);
+    let polled = poll_once(radio.send(any_payload(&bytes)));
+    kani::cover!(polled.is_pending() && rf.get().keyed);
+    let rf = rf.get();
+    assert!(!rf.keyed || rf.ends_by_itself);
+}
+
+/// A send whose IRQ status shows the chip's TX timeout fails, even with
+/// TxDone set too.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73 (a TIMEOUT IRQ when TX_DONE is not
+/// generated within the timeout); §8.5 IRQ Handling, Table 8-4, bit 9 Timeout, p.57.
+#[kani::proof]
+fn a_send_the_chip_timed_out_fails() {
+    let rf = Rf::new(kani::any(), kani::any(), false);
+    let bytes: [u8; 4] = kani::any();
+    let result = block_on(radio(&rf).send(any_payload(&bytes)));
+    let timed_out = rf.get().irq_status.is_some_and(|s| s & IRQ_TIMEOUT != 0);
+    kani::cover!(timed_out);
+    assert!(!timed_out || result.is_err());
+}
+
+/// Stopping a continuous wave ends it whatever fails: the chip stands by or,
+/// if the standby fails, NRESET stops it, and only then do TXEN and RXEN drop,
+/// unless a pin write failed. The chip has no timeout of its own for a
+/// continuous wave.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.9 SetTxContinuousWave, p.78 (TX until a mode
+/// command); §8.1 Reset, p.52; §13.1.2 SetStandby, p.72 (STDBY_RC after NRESET); TXEN after the
+/// PA: §13.3.5 SetDIO2AsRfSwitchCtrl, p.85, copied as project policy.
+#[kani::proof]
+fn stop_cw_ends_the_carrier_before_the_pa_path_goes_off_whatever_fails() {
+    let rf = Rf::new(true, false, true);
+    let _ = block_on(radio(&rf).stop_cw());
+    let rf = rf.get();
+    kani::cover!(!rf.keyed && !rf.pin_failed);
+    assert!(!rf.keyed || rf.pin_failed);
+    assert!(!rf.tx_off_while_keyed || rf.pin_failed);
+    assert!(rf.pin_failed || (!rf.txen && !rf.rxen));
+}
+
+/// A send that the radio task's timeout drops while it waits for DIO1,
+/// followed by the task's `stop_cw`, ends the carrier with TXEN and RXEN low,
+/// unless a pin write failed.
+///
+/// Source: project policy, crates/grc-board/src/radio_task.rs (`TX_TIMEOUT`, then `stop_cw`);
+/// Semtech DS_SX1268 Rev 1.2, §8.1 Reset, p.52 and §13.1.2 SetStandby, p.72 for the recovery.
+#[kani::proof]
+fn a_send_dropped_mid_wait_then_stop_cw_ends_the_carrier() {
+    let rf = Rf::new(kani::any(), kani::any(), false);
+    let bytes: [u8; 4] = kani::any();
+    let mut radio = radio_whose_dio1(&rf, true);
+    let polled = poll_once(radio.send(any_payload(&bytes)));
+    kani::cover!(polled.is_pending() && rf.get().keyed);
+    let _ = block_on(radio.stop_cw());
+    let rf = rf.get();
+    assert!(!rf.keyed || rf.pin_failed);
+    assert!(rf.pin_failed || (!rf.txen && !rf.rxen));
 }
 
 /// Stopping a continuous wave that returns `Ok` leaves the chip in standby
@@ -504,4 +607,28 @@ fn the_pa_config_and_power_stay_in_the_sx1268_envelope() {
     kani::cover!(rf.pa_config.is_some() && rf.power.is_some());
     assert!(!rf.pa_config_out_of_envelope);
     assert!(!rf.power_out_of_range);
+}
+
+/// A chip whose settings a recovery reset wiped is never keyed, and TXEN is
+/// never driven high, whatever call comes before `init`: it would run on the
+/// power-on defaults.
+///
+/// Source: project policy (refuse until `init`); Semtech DS_SX1268 Rev 1.2, §8.1 Reset, p.52 (after
+/// NRESET "any previous context is lost").
+#[kani::proof]
+fn after_a_recovery_reset_nothing_keys_rf_until_init() {
+    let rf = Rf::new(false, kani::any(), false);
+    let mut radio = radio(&rf);
+    radio.lost_config = true;
+    let bytes: [u8; 4] = kani::any();
+    let _ = match kani::any::<u8>() % 6 {
+        0 => block_on(radio.send(any_payload(&bytes))),
+        1 => block_on(radio.start_cw()),
+        2 => block_on(radio.start_rx()),
+        3 => block_on(radio.set_frequency(kani::any())),
+        4 => block_on(radio.set_spreading_factor(kani::any())),
+        _ => block_on(radio.stop_cw()),
+    };
+    let rf = rf.get();
+    assert!(!rf.ever_keyed && !rf.txen_driven_high);
 }
