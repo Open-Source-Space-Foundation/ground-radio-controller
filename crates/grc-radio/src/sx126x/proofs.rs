@@ -421,6 +421,9 @@ fn a_send_that_works_ends_with_the_pa_path_off() {
 
 /// A send that keyed RF ends with TXEN and RXEN low whatever failed after
 /// key-up (a failed IRQ read, say), once the pin writes work.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; §13.1.2 SetStandby, p.72; Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7.
 #[kani::proof]
 fn a_send_that_keyed_ends_with_the_pa_path_off() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -435,6 +438,10 @@ fn a_send_that_keyed_ends_with_the_pa_path_off() {
 
 /// A send lowers TXEN only once the chip stands by, unless that standby
 /// failed.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; §13.1.2 SetStandby, p.72; Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7;
+/// standby before TXEN low: project policy (no datasheet rule on order).
 #[kani::proof]
 fn a_send_stands_by_before_it_switches_the_pa_path_off() {
     let rf = Rf::new(kani::any(), kani::any(), false);
