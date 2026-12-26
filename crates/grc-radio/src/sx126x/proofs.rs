@@ -535,41 +535,26 @@ fn a_send_the_chip_timed_out_fails() {
     assert!(!timed_out || result.is_err());
 }
 
-/// Stopping a continuous wave ends it whatever fails: the chip stands by or,
-/// if the standby fails, NRESET stops it, and only then do TXEN and RXEN drop,
-/// unless a pin write failed. The chip has no timeout of its own for a
-/// continuous wave.
+/// `stop_cw` ends the carrier whatever fails: the chip stands by or, if the
+/// standby fails, NRESET stops it, and only then do TXEN and RXEN drop,
+/// unless a pin write failed. It starts from any switch and key state: a
+/// continuous wave, or a send the radio task's timeout dropped mid-wait
+/// (`stop_cw` reads no other driver state, and the drop itself is
+/// `a_send_keys_the_chip_only_with_a_tx_timeout`). The chip has no timeout of
+/// its own for a continuous wave.
 ///
 /// Source: Semtech DS_SX1268 Rev 1.2, §13.1.9 SetTxContinuousWave, p.78 (TX until a mode
 /// command); §8.1 Reset, p.52; §13.1.2 SetStandby, p.72 (STDBY_RC after NRESET); TXEN after the
-/// PA: §13.3.5 SetDIO2AsRfSwitchCtrl, p.85, copied as project policy.
+/// PA: §13.3.5 SetDIO2AsRfSwitchCtrl, p.85, copied as project policy; the dropped send: project
+/// policy, crates/grc-board/src/radio_task.rs (`TX_TIMEOUT`, then `stop_cw`).
 #[kani::proof]
 fn stop_cw_ends_the_carrier_before_the_pa_path_goes_off_whatever_fails() {
-    let rf = Rf::new(true, false, true);
+    let rf = Rf::new(kani::any(), kani::any(), kani::any());
     let _ = block_on(radio(&rf).stop_cw());
     let rf = rf.get();
     kani::cover!(!rf.keyed && !rf.pin_failed);
     assert!(!rf.keyed || rf.pin_failed);
     assert!(!rf.tx_off_while_keyed || rf.pin_failed);
-    assert!(rf.pin_failed || (!rf.txen && !rf.rxen));
-}
-
-/// A send that the radio task's timeout drops while it waits for DIO1,
-/// followed by the task's `stop_cw`, ends the carrier with TXEN and RXEN low,
-/// unless a pin write failed.
-///
-/// Source: project policy, crates/grc-board/src/radio_task.rs (`TX_TIMEOUT`, then `stop_cw`);
-/// Semtech DS_SX1268 Rev 1.2, §8.1 Reset, p.52 and §13.1.2 SetStandby, p.72 for the recovery.
-#[kani::proof]
-fn a_send_dropped_mid_wait_then_stop_cw_ends_the_carrier() {
-    let rf = Rf::new(kani::any(), kani::any(), false);
-    let mut radio = radio_whose_dio1(&rf, true);
-    // The payload takes no other path, so one byte stands for all.
-    let polled = poll_once(radio.send(&[0]));
-    kani::cover!(polled.is_pending() && rf.get().keyed);
-    let _ = block_on(radio.stop_cw());
-    let rf = rf.get();
-    assert!(!rf.keyed || rf.pin_failed);
     assert!(rf.pin_failed || (!rf.txen && !rf.rxen));
 }
 
