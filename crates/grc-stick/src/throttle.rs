@@ -37,6 +37,9 @@ mod proofs {
     use super::*;
 
     /// Between clears, no more than `limit` emits are allowed.
+    ///
+    /// Source: project policy (no datasheet basis): F Prime style event throttle used by
+    /// crates/grc-board/src/data_port.rs.
     #[kani::proof]
     #[kani::unwind(6)]
     fn never_more_than_the_limit_between_clears() {
