@@ -355,6 +355,16 @@ where
         self.write_register(address, &[change(value)]).await
     }
 
+    /// Keys the loaded frame and waits for the chip to end it; returns the
+    /// IRQ status.
+    async fn transmit(&mut self) -> Result<u16, Error> {
+        self.command(&[op::SET_TX, 0, 0, 0]).await?;
+        self.dio1.wait_for_high().await.map_err(|_| Error::Pin)?;
+        let status = self.irq_status().await?;
+        self.clear_irq(IRQ_ALL).await?;
+        Ok(status)
+    }
+
     async fn irq_status(&mut self) -> Result<u16, Error> {
         let mut frame = [op::GET_IRQ_STATUS, 0, 0, 0];
         self.spi
@@ -420,12 +430,13 @@ where
         self.command(frame.get(..end).ok_or(Error::Spi)?).await?;
         self.irq_params(IRQ_TX_DONE | IRQ_TIMEOUT).await?;
         self.rf_switch(true, false)?;
-        self.command(&[op::SET_TX, 0, 0, 0]).await?;
-        self.dio1.wait_for_high().await.map_err(|_| Error::Pin)?;
-        let status = self.irq_status().await?;
-        self.clear_irq(IRQ_ALL).await?;
+        let transmitted = self.transmit().await;
+        // A send that failed after SET_TX may have left the chip keyed, so
+        // every path stands it by and only then switches the PA path off.
+        let standby = self.command(&[op::SET_STANDBY, STDBY_XOSC]).await;
         self.rf_switch(false, false)?;
-        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
+        let status = transmitted?;
+        standby?;
         if status & IRQ_TX_DONE != 0 {
             Ok(())
         } else {

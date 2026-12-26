@@ -28,6 +28,10 @@ struct Rf {
     keyed_off_tx_path: bool,
     /// RXEN may have gone high while the chip was keyed.
     lna_on_while_keyed: bool,
+    /// TXEN may have gone low while the chip was keyed.
+    tx_off_while_keyed: bool,
+    /// A standby failed while the chip was keyed.
+    standby_failed_while_keyed: bool,
     /// Receive was started with TXEN high or RXEN low.
     rx_off_rx_path: bool,
     /// A pin write failed.
@@ -45,6 +49,8 @@ impl Rf {
             ever_keyed: false,
             keyed_off_tx_path: false,
             lna_on_while_keyed: false,
+            tx_off_while_keyed: false,
+            standby_failed_while_keyed: false,
             rx_off_rx_path: false,
             pin_failed: false,
             power: None,
@@ -73,6 +79,7 @@ impl Bus<'_> {
                 rf.ever_keyed = true;
             }
             Some(op::SET_STANDBY) if ok => rf.keyed = false,
+            Some(op::SET_STANDBY) => rf.standby_failed_while_keyed |= rf.keyed,
             Some(op::SET_RX) => rf.rx_off_rx_path |= rf.txen || !rf.rxen,
             Some(op::SET_TX_PARAMS) => {
                 rf.power = bytes.get(1).map(|b| i8::from_be_bytes([*b]));
@@ -149,7 +156,10 @@ impl Pin<'_> {
         let mut rf = self.rf.get();
         rf.pin_failed |= !ok;
         match self.line {
-            Line::Tx => rf.txen = level,
+            Line::Tx => {
+                rf.tx_off_while_keyed |= !level && rf.keyed;
+                rf.txen = level;
+            }
             Line::Rx => {
                 rf.lna_on_while_keyed |= level && rf.keyed;
                 rf.rxen = level;
@@ -409,22 +419,36 @@ fn a_send_that_works_ends_with_the_pa_path_off() {
     }
 }
 
-/// Gap: a send that fails after `SET_TX` (a failed IRQ read, say) returns with
-/// TXEN still high, though every pin write worked; the next `start_rx` is
-/// what lowers it.
+/// A send that keyed RF ends with TXEN and RXEN low whatever failed after
+/// key-up (a failed IRQ read, say), once the pin writes work.
 ///
-/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; Ebyte E22-400M30S User Manual V1.3, §3
-/// pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7.
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; §13.1.2 SetStandby, p.72; Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7.
 #[kani::proof]
-#[kani::should_panic]
-fn a_send_that_fails_after_key_up_can_leave_txen_high() {
+fn a_send_that_keyed_ends_with_the_pa_path_off() {
     let rf = Rf::new(kani::any(), kani::any(), false);
     let bytes: [u8; 4] = kani::any();
     let result = block_on(radio(&rf).send(any_payload(&bytes)));
+    kani::cover!(result.is_err() && rf.get().ever_keyed && !rf.get().pin_failed);
     let rf = rf.get();
-    if result.is_err() && rf.ever_keyed && !rf.pin_failed {
-        assert!(!rf.txen, "a failed send left TXEN high");
+    if rf.ever_keyed && !rf.pin_failed {
+        assert!(!rf.txen && !rf.rxen);
     }
+}
+
+/// A send lowers TXEN only once the chip stands by, unless that standby
+/// failed.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; §13.1.2 SetStandby, p.72; Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7;
+/// standby before TXEN low: project policy (no datasheet rule on order).
+#[kani::proof]
+fn a_send_stands_by_before_it_switches_the_pa_path_off() {
+    let rf = Rf::new(kani::any(), kani::any(), false);
+    let bytes: [u8; 4] = kani::any();
+    let _ = block_on(radio(&rf).send(any_payload(&bytes)));
+    let rf = rf.get();
+    assert!(!rf.tx_off_while_keyed || rf.standby_failed_while_keyed);
 }
 
 /// Stopping a continuous wave that returns `Ok` leaves the chip in standby
