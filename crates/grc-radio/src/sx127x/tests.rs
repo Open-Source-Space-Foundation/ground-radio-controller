@@ -20,6 +20,8 @@ struct Chip {
     rx: Rc<RefCell<Vec<u8>>>,
     /// The chip ignores the LoRa bit and stays in FSK.
     fsk_only: Rc<std::cell::Cell<bool>>,
+    /// A read of this register fails.
+    failing_read: Rc<std::cell::Cell<Option<u8>>>,
 }
 
 impl Default for Chip {
@@ -31,6 +33,7 @@ impl Default for Chip {
             log: Rc::default(),
             rx: Rc::default(),
             fsk_only: Rc::default(),
+            failing_read: Rc::default(),
         }
     }
 }
@@ -82,14 +85,14 @@ impl Chip {
 }
 
 impl ErrorType for Chip {
-    type Error = Infallible;
+    type Error = embedded_hal::spi::ErrorKind;
 }
 
 impl SpiDevice<u8> for Chip {
     async fn transaction(
         &mut self,
         operations: &mut [Operation<'_, u8>],
-    ) -> Result<(), Infallible> {
+    ) -> Result<(), Self::Error> {
         // A write is the address byte and the data as two operations.
         if let [Operation::Write(address), Operation::Write(data)] = operations {
             let bytes = [*address, *data].concat();
@@ -110,6 +113,9 @@ impl SpiDevice<u8> for Chip {
                 Operation::TransferInPlace(frame) => {
                     let address = frame[0];
                     assert_eq!(address & 0x80, 0, "a read clears the top bit");
+                    if self.failing_read.get() == Some(address) {
+                        return Err(embedded_hal::spi::ErrorKind::Other);
+                    }
                     if address == reg::FIFO {
                         let rx = self.rx.borrow();
                         let n = frame.len() - 1;
@@ -435,6 +441,16 @@ fn a_send_the_chip_never_finishes_fails_instead_of_waiting_forever() {
     assert_eq!(chip.get(reg::OP_MODE), 0x89, "back in standby");
 }
 
+#[test]
+fn a_send_whose_irq_read_fails_still_stands_the_chip_by() {
+    let chip = Chip::default();
+    let mut radio = radio(&chip, true, config(7));
+    block_on(radio.init()).unwrap();
+    chip.failing_read.set(Some(reg::IRQ_FLAGS));
+    assert_eq!(block_on(radio.send(&[1])), Err(Error::Spi));
+    assert_eq!(chip.get(reg::OP_MODE), 0x89, "back in standby");
+}
+
 /// A chip that has started receiving.
 fn receiving() -> Chip {
     let chip = Chip::default();
@@ -584,6 +600,36 @@ fn start_cw_above_low_band_leaves_low_band_bit_clear() {
     block_on(radio.init()).unwrap();
     block_on(radio.start_cw()).unwrap();
     assert_eq!(chip.get(reg::OP_MODE), MODE_TX);
+}
+
+/// The PA registers after a continuous wave on the v1 module (20 dBm).
+fn after_a_v1_cw() -> (Chip, Sx127x<Chip, Pin, Dio0, NoDelay>) {
+    let chip = Chip::default();
+    let mut radio = radio(&chip, true, crate::hope_rf::config(phy(8), 437_400_000));
+    block_on(radio.init()).unwrap();
+    block_on(radio.start_cw()).unwrap();
+    (chip, radio)
+}
+
+fn pa_registers(chip: &Chip) -> (u8, u8, u8) {
+    (
+        chip.get(reg::PA_CONFIG),
+        chip.get(reg::PA_DAC),
+        chip.get(reg::OCP),
+    )
+}
+
+#[test]
+fn a_continuous_wave_on_the_v1_runs_at_17_dbm() {
+    let (chip, _radio) = after_a_v1_cw();
+    assert_eq!(pa_registers(&chip), power_registers(17));
+}
+
+#[test]
+fn stop_cw_restores_the_configured_20_dbm() {
+    let (chip, mut radio) = after_a_v1_cw();
+    block_on(radio.stop_cw()).unwrap();
+    assert_eq!(pa_registers(&chip), power_registers(20));
 }
 
 #[test]

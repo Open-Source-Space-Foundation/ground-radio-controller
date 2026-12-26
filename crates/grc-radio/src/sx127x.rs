@@ -33,6 +33,10 @@ const IF_FREQ: [u8; 2] = [0x40, 0x00];
 /// Up to this frequency (Semtech's mid-band threshold, itself included) the
 /// chip uses its low-frequency port.
 const LOW_BAND_LIMIT_HZ: u32 = 525_000_000;
+/// The most a continuous wave may use on PA_BOOST: PA_HP runs continuously
+/// up to +17 dBm, while +20 dBm is limited to 1 % duty (DS_SX1276 Rev 7
+/// §5.4.2 p.83, §5.4.3 Table 35 p.84), and a carrier is 100 %.
+const CW_MAX_DBM: i8 = 17;
 
 mod reg {
     pub(super) const FIFO: u8 = 0x00;
@@ -286,6 +290,32 @@ where
         self.write(reg::FRF_MSB, &[a, b, c]).await
     }
 
+    /// Writes the PA registers for `dbm`. They are common to the LoRa and FSK
+    /// modes (Table 41, p.90-91), so they hold across a switch between them.
+    async fn set_power(&mut self, dbm: i8) -> Result<(), Error> {
+        let (pa_config, pa_dac, ocp) = power_registers(dbm);
+        self.write_byte(reg::PA_CONFIG, pa_config).await?;
+        self.write_byte(reg::PA_DAC, pa_dac).await?;
+        self.write_byte(reg::OCP, ocp).await
+    }
+
+    /// Keys the loaded frame and waits for TX done or the deadline.
+    async fn transmit(&mut self) -> Result<(), Error> {
+        self.set_mode(MODE_TX).await?;
+        let done = select(
+            self.dio0.wait_for_high(),
+            self.delay.delay_ms(TX_TIMEOUT_MS),
+        )
+        .await;
+        let flags = self.read_byte(reg::IRQ_FLAGS).await?;
+        self.write_byte(reg::IRQ_FLAGS, 0xFF).await?;
+        match done {
+            Either::First(Ok(())) if flags & IRQ_TX_DONE != 0 => Ok(()),
+            Either::First(Err(_)) => Err(Error::Pin),
+            Either::First(Ok(())) | Either::Second(()) => Err(Error::Chip),
+        }
+    }
+
     /// Clears the flags (writing a one clears it) and unmasks only `wanted`.
     async fn arm_irq(&mut self, wanted: u8, dio0: u8) -> Result<(), Error> {
         self.write_byte(reg::IRQ_MASK, !wanted).await?;
@@ -338,10 +368,7 @@ where
         self.set_mode(MODE_STANDBY).await?;
         let hz = self.config.frequency_hz;
         self.set_carrier(hz).await?;
-        let (pa_config, pa_dac, ocp) = power_registers(self.config.tx_power_dbm);
-        self.write_byte(reg::PA_CONFIG, pa_config).await?;
-        self.write_byte(reg::PA_DAC, pa_dac).await?;
-        self.write_byte(reg::OCP, ocp).await?;
+        self.set_power(self.config.tx_power_dbm).await?;
         // Explicit header.
         let modem1 = (bandwidth << 4) | (phy.coding_rate.code() << 1);
         self.write_byte(reg::MODEM_CONFIG1, modem1).await?;
@@ -405,20 +432,11 @@ where
         self.write(reg::FIFO, payload).await?;
         self.write_byte(reg::PAYLOAD_LENGTH, length).await?;
         self.arm_irq(IRQ_TX_DONE, DIO0_TX_DONE).await?;
-        self.set_mode(MODE_TX).await?;
-        let done = select(
-            self.dio0.wait_for_high(),
-            self.delay.delay_ms(TX_TIMEOUT_MS),
-        )
-        .await;
-        let flags = self.read_byte(reg::IRQ_FLAGS).await?;
-        self.write_byte(reg::IRQ_FLAGS, 0xFF).await?;
-        self.set_mode(MODE_STANDBY).await?;
-        match done {
-            Either::First(Ok(())) if flags & IRQ_TX_DONE != 0 => Ok(()),
-            Either::First(Err(_)) => Err(Error::Pin),
-            Either::First(Ok(())) | Either::Second(()) => Err(Error::Chip),
-        }
+        let transmitted = self.transmit().await;
+        // The chip stands itself by only after TX done (p.38), so every path
+        // after key-up stands it by: a failed IRQ read must not leave it keyed.
+        let standby = self.set_mode(MODE_STANDBY).await;
+        transmitted.and(standby)
     }
 
     async fn set_frequency(&mut self, hz: u32) -> Result<(), Error> {
@@ -509,6 +527,10 @@ where
         let packet_config2 = self.read_byte(reg::PACKET_CONFIG2).await?;
         self.write_byte(reg::PACKET_CONFIG2, packet_config2 & !0x40)
             .await?;
+        // A carrier is 100 % duty: never above the continuous limit.
+        // `configure_lora` restores the configured power.
+        self.set_power(self.config.tx_power_dbm.min(CW_MAX_DBM))
+            .await?;
         self.write_byte(reg::OP_MODE, fsk_op_mode_for(hz, MODE_TX))
             .await
     }
@@ -517,6 +539,9 @@ where
         self.configure_lora().await
     }
 }
+
+#[cfg(kani)]
+mod proofs;
 
 #[cfg(test)]
 mod tests;
