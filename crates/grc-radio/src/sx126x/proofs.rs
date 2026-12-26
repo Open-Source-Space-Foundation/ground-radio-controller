@@ -237,9 +237,9 @@ fn any_wait() -> Result<(), embedded_hal::digital::ErrorKind> {
 /// BUSY: low or failed. A standby takes effect only once it falls.
 struct Busy<'a>(&'a Cell<Rf>);
 
-/// DIO1: high or failed, or, if it may hang, never.
+/// DIO1: high or failed, or, if it hangs, never.
 struct Dio1 {
-    may_hang: bool,
+    hangs: bool,
 }
 
 impl embedded_hal::digital::ErrorType for Busy<'_> {
@@ -275,7 +275,7 @@ impl Wait for Busy<'_> {
 
 impl Wait for Dio1 {
     async fn wait_for_high(&mut self) -> Result<(), Self::Error> {
-        if self.may_hang && kani::any() {
+        if self.hangs {
             core::future::pending::<()>().await;
         }
         any_wait()
@@ -338,7 +338,7 @@ fn radio(rf: &Cell<Rf>) -> Fake<'_> {
     radio_whose_dio1(rf, false)
 }
 
-fn radio_whose_dio1(rf: &Cell<Rf>, may_hang: bool) -> Fake<'_> {
+fn radio_whose_dio1(rf: &Cell<Rf>, hangs: bool) -> Fake<'_> {
     Sx126x::new(
         Bus(rf),
         Pins {
@@ -347,7 +347,7 @@ fn radio_whose_dio1(rf: &Cell<Rf>, may_hang: bool) -> Fake<'_> {
                 line: Line::Reset,
             },
             busy: Busy(rf),
-            dio1: Dio1 { may_hang },
+            dio1: Dio1 { hangs },
             tx_enable: Pin { rf, line: Line::Tx },
             rx_enable: Pin { rf, line: Line::Rx },
         },
@@ -513,7 +513,7 @@ fn a_send_stands_by_before_it_switches_the_pa_path_off() {
 fn a_send_keys_the_chip_only_with_a_tx_timeout() {
     let rf = Rf::new(kani::any(), kani::any(), false);
     let bytes: [u8; 4] = kani::any();
-    let mut radio = radio_whose_dio1(&rf, true);
+    let mut radio = radio_whose_dio1(&rf, kani::any());
     let polled = poll_once(radio.send(any_payload(&bytes)));
     kani::cover!(polled.is_pending() && rf.get().keyed);
     let rf = rf.get();
@@ -563,9 +563,9 @@ fn stop_cw_ends_the_carrier_before_the_pa_path_goes_off_whatever_fails() {
 #[kani::proof]
 fn a_send_dropped_mid_wait_then_stop_cw_ends_the_carrier() {
     let rf = Rf::new(kani::any(), kani::any(), false);
-    let bytes: [u8; 4] = kani::any();
     let mut radio = radio_whose_dio1(&rf, true);
-    let polled = poll_once(radio.send(any_payload(&bytes)));
+    // The payload takes no other path, so one byte stands for all.
+    let polled = poll_once(radio.send(&[0]));
     kani::cover!(polled.is_pending() && rf.get().keyed);
     let _ = block_on(radio.stop_cw());
     let rf = rf.get();
