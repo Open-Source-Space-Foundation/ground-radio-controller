@@ -61,10 +61,10 @@ rust-miri: ## Run the Rust tests under Miri (pinned nightly from the flake)
 rust-fuzz: ## Fuzz the TC detector and the command decoder
 	scripts/fuzz.sh "$${FUZZ_SECONDS:-60}"
 
-# The driver proofs over init and a packet read take 7 to 13 minutes each, so
-# they run nightly.
-KANI_SLOW := init_never_keys_rf a_packet_read_never_keys_rf
-KANI_RADIO = $(shell grep -A2 'kani::proof' crates/grc-radio/src/sx126x/proofs.rs | sed -n 's/^fn \([a-z0-9_]*\).*/\1/p')
+# The driver proofs over init and a packet read take 7 to 13 minutes each, and
+# the SX1276 send proof about 16, so they run nightly.
+KANI_SLOW := init_never_keys_rf a_packet_read_never_keys_rf an_sx1276_send_that_keyed_ends_in_standby
+KANI_RADIO = $(shell grep -h -A2 'kani::proof' crates/grc-radio/src/sx12*/proofs.rs | sed -n 's/^fn \([a-z0-9_]*\).*/\1/p')
 
 rust-kani: ## Run the Kani proofs but the slow ones (Kani from the flake)
 	cargo-kani -p grc-stick

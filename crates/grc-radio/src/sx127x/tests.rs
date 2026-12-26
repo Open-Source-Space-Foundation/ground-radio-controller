@@ -20,6 +20,10 @@ struct Chip {
     rx: Rc<RefCell<Vec<u8>>>,
     /// The chip ignores the LoRa bit and stays in FSK.
     fsk_only: Rc<std::cell::Cell<bool>>,
+    /// A read of this register fails.
+    failing_read: Rc<std::cell::Cell<Option<u8>>>,
+    /// Transmitting never sets TX done.
+    no_tx_done: Rc<std::cell::Cell<bool>>,
 }
 
 impl Default for Chip {
@@ -31,6 +35,8 @@ impl Default for Chip {
             log: Rc::default(),
             rx: Rc::default(),
             fsk_only: Rc::default(),
+            failing_read: Rc::default(),
+            no_tx_done: Rc::default(),
         }
     }
 }
@@ -64,7 +70,7 @@ impl Chip {
             self.set(address, flags);
         } else {
             // Transmitting finishes at once.
-            if address == reg::OP_MODE && bytes[1] & 7 == MODE_TX {
+            if address == reg::OP_MODE && bytes[1] & 7 == MODE_TX && !self.no_tx_done.get() {
                 self.set(reg::IRQ_FLAGS, IRQ_TX_DONE);
             }
             for (offset, byte) in bytes[1..].iter().enumerate() {
@@ -82,14 +88,14 @@ impl Chip {
 }
 
 impl ErrorType for Chip {
-    type Error = Infallible;
+    type Error = embedded_hal::spi::ErrorKind;
 }
 
 impl SpiDevice<u8> for Chip {
     async fn transaction(
         &mut self,
         operations: &mut [Operation<'_, u8>],
-    ) -> Result<(), Infallible> {
+    ) -> Result<(), Self::Error> {
         // A write is the address byte and the data as two operations.
         if let [Operation::Write(address), Operation::Write(data)] = operations {
             let bytes = [*address, *data].concat();
@@ -110,6 +116,9 @@ impl SpiDevice<u8> for Chip {
                 Operation::TransferInPlace(frame) => {
                     let address = frame[0];
                     assert_eq!(address & 0x80, 0, "a read clears the top bit");
+                    if self.failing_read.get() == Some(address) {
+                        return Err(embedded_hal::spi::ErrorKind::Other);
+                    }
                     if address == reg::FIFO {
                         let rx = self.rx.borrow();
                         let n = frame.len() - 1;
@@ -321,13 +330,8 @@ fn the_lowest_power_is_2_dbm() {
 }
 
 #[test]
-fn above_17_dbm_the_dac_and_a_higher_over_current_limit_are_on() {
-    assert_eq!(power_registers(20), (0x8F, 0x87, 0x32));
-}
-
-#[test]
-fn a_power_above_20_dbm_is_clamped_to_20() {
-    assert_eq!(power_registers(30), power_registers(20));
+fn a_power_above_17_dbm_is_clamped_to_17() {
+    assert_eq!(power_registers(20), power_registers(17));
 }
 
 #[test]
@@ -432,6 +436,25 @@ fn a_send_the_chip_never_finishes_fails_instead_of_waiting_forever() {
     let mut radio = radio(&chip, false, config(7));
     block_on(radio.init()).unwrap();
     assert_eq!(block_on(radio.send(&[1])), Err(Error::Chip));
+    assert_eq!(chip.get(reg::OP_MODE), 0x89, "back in standby");
+}
+
+#[test]
+fn a_send_dio0_signals_without_tx_done_fails() {
+    let chip = Chip::default();
+    let mut radio = radio(&chip, true, config(7));
+    block_on(radio.init()).unwrap();
+    chip.no_tx_done.set(true);
+    assert_eq!(block_on(radio.send(&[1])), Err(Error::Chip));
+}
+
+#[test]
+fn a_send_whose_irq_read_fails_still_stands_the_chip_by() {
+    let chip = Chip::default();
+    let mut radio = radio(&chip, true, config(7));
+    block_on(radio.init()).unwrap();
+    chip.failing_read.set(Some(reg::IRQ_FLAGS));
+    assert_eq!(block_on(radio.send(&[1])), Err(Error::Spi));
     assert_eq!(chip.get(reg::OP_MODE), 0x89, "back in standby");
 }
 
@@ -584,6 +607,38 @@ fn start_cw_above_low_band_leaves_low_band_bit_clear() {
     block_on(radio.init()).unwrap();
     block_on(radio.start_cw()).unwrap();
     assert_eq!(chip.get(reg::OP_MODE), MODE_TX);
+}
+
+/// A v1 module after `init`.
+fn v1(chip: &Chip) -> Sx127x<Chip, Pin, Dio0, NoDelay> {
+    let mut radio = radio(chip, true, crate::hope_rf::config(phy(8), 437_400_000));
+    block_on(radio.init()).unwrap();
+    radio
+}
+
+/// `RegPaConfig`, `RegPaDac` and `RegOcp`.
+fn pa_registers(chip: &Chip) -> (u8, u8, u8) {
+    (
+        chip.get(reg::PA_CONFIG),
+        chip.get(reg::PA_DAC),
+        chip.get(reg::OCP),
+    )
+}
+
+#[test]
+fn the_v1_sends_packets_at_17_dbm() {
+    let chip = Chip::default();
+    v1(&chip);
+    assert_eq!(pa_registers(&chip), (0x8F, 0x84, 0x2B));
+}
+
+#[test]
+fn a_v1_carrier_keys_up_at_17_dbm_whatever_the_chip_held() {
+    let chip = Chip::default();
+    let mut radio = v1(&chip);
+    chip.set(reg::PA_DAC, 0x87);
+    block_on(radio.start_cw()).unwrap();
+    assert_eq!(pa_registers(&chip), (0x8F, 0x84, 0x2B));
 }
 
 #[test]
