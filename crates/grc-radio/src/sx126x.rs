@@ -125,7 +125,7 @@ pub struct Config {
     pub dcdc: bool,
     /// Receive with boosted gain.
     pub rx_boosted: bool,
-    /// Transmit power in dBm (the SX126x PA, up to 22).
+    /// Transmit power in dBm; the high-power PA takes -9 to 22.
     pub tx_power_dbm: i8,
     /// The link's LoRa settings; the driver turns them into register codes.
     pub phy: LoraPhy,
@@ -286,7 +286,7 @@ where
         self.update_register(reg::TX_CLAMP, |v| v | 0x1E).await?;
         self.command(&[op::SET_PA_CONFIG, 0x04, 0x07, 0x00, 0x01])
             .await?;
-        let power = u8::from_be_bytes(c.tx_power_dbm.min(22).to_be_bytes());
+        let power = u8::from_be_bytes(c.tx_power_dbm.clamp(-9, 22).to_be_bytes());
         self.command(&[op::SET_TX_PARAMS, power, 0x04]).await?;
         if c.rx_boosted {
             self.write_register(reg::RX_GAIN, &[0x96]).await?;
