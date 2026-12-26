@@ -535,6 +535,22 @@ fn a_send_that_works_ends_with_both_switch_lines_low() {
 }
 
 #[test]
+fn a_tx_power_below_minus_9_dbm_is_written_as_minus_9() {
+    let bus = Bus::default();
+    let mut cfg = config();
+    cfg.tx_power_dbm = -20;
+    block_on(Sx126x::new(bus.clone(), pins(), NoDelay, cfg).init()).unwrap();
+    let powers: Vec<_> = written(&bus)
+        .into_iter()
+        .filter(|w| w[0] == op::SET_TX_PARAMS)
+        .collect();
+    assert_eq!(
+        powers,
+        [vec![op::SET_TX_PARAMS, (-9_i8).to_be_bytes()[0], 0x04]]
+    );
+}
+
+#[test]
 fn a_tx_power_above_22_dbm_is_written_as_22() {
     let bus = Bus::default();
     let mut cfg = config();

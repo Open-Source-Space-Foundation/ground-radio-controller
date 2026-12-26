@@ -38,6 +38,14 @@ struct Rf {
     pin_failed: bool,
     /// The power byte the last `SET_TX_PARAMS` wrote.
     power: Option<i8>,
+    /// A `SET_TX_PARAMS` wrote a power outside -9 to 22 dBm.
+    power_out_of_range: bool,
+    /// The bytes the last `SET_PA_CONFIG` wrote: paDutyCycle, hpMax,
+    /// deviceSel, paLut.
+    pa_config: Option<[u8; 4]>,
+    /// A `SET_PA_CONFIG` wrote paDutyCycle above 0x04, hpMax above 0x07,
+    /// deviceSel other than 0x00 (SX1262/8 PA) or paLut other than 0x01.
+    pa_config_out_of_envelope: bool,
 }
 
 impl Rf {
@@ -54,6 +62,9 @@ impl Rf {
             rx_off_rx_path: false,
             pin_failed: false,
             power: None,
+            power_out_of_range: false,
+            pa_config: None,
+            pa_config_out_of_envelope: false,
         })
     }
 }
@@ -83,6 +94,14 @@ impl Bus<'_> {
             Some(op::SET_RX) => rf.rx_off_rx_path |= rf.txen || !rf.rxen,
             Some(op::SET_TX_PARAMS) => {
                 rf.power = bytes.get(1).map(|b| i8::from_be_bytes([*b]));
+                rf.power_out_of_range |= rf.power.is_none_or(|p| !(-9..=22).contains(&p));
+            }
+            Some(op::SET_PA_CONFIG) => {
+                rf.pa_config = bytes.get(1..5).and_then(|b| b.try_into().ok());
+                rf.pa_config_out_of_envelope |=
+                    rf.pa_config.is_none_or(|[duty, hp_max, device, lut]| {
+                        duty > 0x04 || hp_max > 0x07 || device != 0x00 || lut != 0x01
+                    });
             }
             _ => {}
         }
@@ -468,15 +487,21 @@ fn stop_cw_that_works_ends_with_the_pa_path_off() {
     }
 }
 
-/// The TX power written is at most 22 dBm, whatever the configured power.
-/// `configure` is the only writer of `SET_TX_PARAMS`; `init` runs it.
+/// Every PA config and TX power written stays in the SX1268 envelope:
+/// paDutyCycle at most 0x04 (above it the PA can be damaged), hpMax at most
+/// 0x07 (above it the chip can age early), deviceSel 0x00, paLut 0x01, and a
+/// power of -9 to 22 dBm, whatever the configured power. `configure` is the
+/// only writer of both; `init` runs it.
 ///
-/// Source: Semtech DS_SX1268 Rev 1.2, §13.4.4 SetTxParams, Table 13-40, p.88 (high-power PA: -9 to
-/// +22 dBm).
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.14 SetPaConfig, Table 13-20, p.80 (hpMax, deviceSel,
+/// paLut); §13.1.14.1 Caution, p.81 (paDutyCycle at most 0x04); §13.4.4 SetTxParams, Table 13-40,
+/// p.88.
 #[kani::proof]
-fn the_tx_power_never_exceeds_22_dbm() {
+fn the_pa_config_and_power_stay_in_the_sx1268_envelope() {
     let rf = Rf::new(kani::any(), kani::any(), false);
     let _ = block_on(radio(&rf).configure());
-    kani::cover!(rf.get().power.is_some());
-    assert!(rf.get().power.is_none_or(|p| p <= 22));
+    let rf = rf.get();
+    kani::cover!(rf.pa_config.is_some() && rf.power.is_some());
+    assert!(!rf.pa_config_out_of_envelope);
+    assert!(!rf.power_out_of_range);
 }
