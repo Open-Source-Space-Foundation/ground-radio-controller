@@ -201,6 +201,9 @@ async fn uplink<R: Radio>(
                     }
                     Err(_timed_out) => {
                         defmt::warn!("radio send: timed out");
+                        // The dropped send may have left the chip keyed: stand it
+                        // by and switch the PA path off now, not at the next RX.
+                        let _stopped = worked("stop_cw", radio.stop_cw().await);
                         Err(SendFailureCause::TxTimeout)
                     }
                 },
