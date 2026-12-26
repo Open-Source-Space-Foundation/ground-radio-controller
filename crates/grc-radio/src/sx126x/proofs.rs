@@ -487,11 +487,15 @@ fn stop_cw_that_works_ends_with_the_pa_path_off() {
     }
 }
 
-/// Every PA config and TX power written stays in the SX1268 envelope
-/// (DS_SX1268 13.1.14 and 13.4.4): paDutyCycle at most 0x04 and hpMax at most
-/// 0x07, beyond which the PA is damaged, deviceSel 0x00, paLut 0x01, and a
+/// Every PA config and TX power written stays in the SX1268 envelope:
+/// paDutyCycle at most 0x04 (above it the PA can be damaged), hpMax at most
+/// 0x07 (above it the chip can age early), deviceSel 0x00, paLut 0x01, and a
 /// power of -9 to 22 dBm, whatever the configured power. `configure` is the
 /// only writer of both; `init` runs it.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.14 SetPaConfig, Table 13-20, p.80 (hpMax, deviceSel,
+/// paLut); §13.1.14.1 Caution, p.81 (paDutyCycle at most 0x04); §13.4.4 SetTxParams, Table 13-40,
+/// p.88.
 #[kani::proof]
 fn the_pa_config_and_power_stay_in_the_sx1268_envelope() {
     let rf = Rf::new(kani::any(), kani::any(), false);
