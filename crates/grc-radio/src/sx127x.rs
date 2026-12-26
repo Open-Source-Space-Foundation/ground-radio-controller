@@ -33,10 +33,11 @@ const IF_FREQ: [u8; 2] = [0x40, 0x00];
 /// Up to this frequency (Semtech's mid-band threshold, itself included) the
 /// chip uses its low-frequency port.
 const LOW_BAND_LIMIT_HZ: u32 = 525_000_000;
-/// The most a continuous wave may use on PA_BOOST: PA_HP runs continuously
-/// up to +17 dBm, while +20 dBm is limited to 1 % duty (DS_SX1276 Rev 7
-/// §5.4.2 p.83, §5.4.3 Table 35 p.84), and a carrier is 100 %.
-const CW_MAX_DBM: i8 = 17;
+/// The most the driver transmits on PA_BOOST: PA_HP runs continuously up to
+/// +17 dBm, while +20 dBm is limited to 1 % duty (DS_SX1276 Rev 7 §5.4.2
+/// p.83, §5.4.3 Table 35 p.84). A carrier is 100 % duty, and nothing bounds
+/// the stick's packet duty.
+const MAX_DBM: i8 = 17;
 
 mod reg {
     pub(super) const FIFO: u8 = 0x00;
@@ -189,25 +190,18 @@ pub fn frequency_word(hz: u32) -> u32 {
     u32::try_from(word).unwrap_or(u32::MAX).min(0x00FF_FFFF)
 }
 
-/// `RegPaConfig`, `RegPaDac` and `RegOcp` for `dbm` on the PA_BOOST pin: 2 to
-/// 17 dBm on the normal PA, 18 to 20 dBm with the high-power DAC.
+/// `RegPaConfig`, `RegPaDac` and `RegOcp` for `dbm` on the PA_BOOST pin, 2 to
+/// 17 dBm: OutputPower is dbm - 2, with the high-power DAC off (0x84) and the
+/// default 100 mA over-current limit.
 fn power_registers(dbm: i8) -> (u8, u8, u8) {
-    let dbm = dbm.clamp(2, 20);
-    if dbm > 17 {
-        // OutputPower is dbm - 5 (13 to 15); the DAC and a 150 mA
-        // over-current limit go with the high power.
-        let power = u8::try_from(dbm.saturating_sub(5)).unwrap_or(0);
-        (0x80 | power, 0x87, 0x32)
-    } else {
-        let power = u8::try_from(dbm.saturating_sub(2)).unwrap_or(0);
-        (0x80 | power, 0x84, 0x2B)
-    }
+    let power = u8::try_from(dbm.clamp(2, MAX_DBM).saturating_sub(2)).unwrap_or(0);
+    (0x80 | power, 0x84, 0x2B)
 }
 
 /// How the board wires the chip and what PHY it uses.
 #[derive(Clone, Copy, Debug)]
 pub struct Config {
-    /// Transmit power in dBm on PA_BOOST, 2 to 20.
+    /// Transmit power in dBm on PA_BOOST, 2 to 17.
     pub tx_power_dbm: i8,
     /// The link's LoRa settings; the driver turns them into register codes.
     pub phy: LoraPhy,
@@ -291,7 +285,7 @@ where
     }
 
     /// Writes the PA registers for `dbm`. They are common to the LoRa and FSK
-    /// modes (Table 41, p.90-91), so they hold across a switch between them.
+    /// modes (Table 41, p.90-92), so they hold across a switch between them.
     async fn set_power(&mut self, dbm: i8) -> Result<(), Error> {
         let (pa_config, pa_dac, ocp) = power_registers(dbm);
         self.write_byte(reg::PA_CONFIG, pa_config).await?;
@@ -527,10 +521,9 @@ where
         let packet_config2 = self.read_byte(reg::PACKET_CONFIG2).await?;
         self.write_byte(reg::PACKET_CONFIG2, packet_config2 & !0x40)
             .await?;
-        // A carrier is 100 % duty: never above the continuous limit.
-        // `configure_lora` restores the configured power.
-        self.set_power(self.config.tx_power_dbm.min(CW_MAX_DBM))
-            .await?;
+        // The carrier keys up with the PA registers the driver wrote, whatever
+        // the chip held before.
+        self.set_power(self.config.tx_power_dbm).await?;
         self.write_byte(reg::OP_MODE, fsk_op_mode_for(hz, MODE_TX))
             .await
     }

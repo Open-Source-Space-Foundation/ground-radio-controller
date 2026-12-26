@@ -20,8 +20,8 @@ struct Chip {
     pa_dac: u8,
     /// The chip entered TX at some point.
     ever_keyed: bool,
-    /// It entered FSK TX, a continuous wave, with `RegPaDac` at 0x87.
-    cw_keyed_at_20_dbm: bool,
+    /// It entered TX with `RegPaDac` at 0x87, the +20 dBm setting.
+    keyed_above_17_dbm: bool,
     /// A standby write failed while the chip was in TX.
     standby_failed_while_keyed: bool,
 }
@@ -32,7 +32,7 @@ impl Chip {
             op_mode,
             pa_dac: kani::any(),
             ever_keyed: false,
-            cw_keyed_at_20_dbm: false,
+            keyed_above_17_dbm: false,
             standby_failed_while_keyed: false,
         })
     }
@@ -65,7 +65,7 @@ impl Bus<'_> {
                     chip.op_mode = value;
                     if chip.keyed() {
                         chip.ever_keyed = true;
-                        chip.cw_keyed_at_20_dbm |= value & OP_LORA == 0 && chip.pa_dac == 0x87;
+                        chip.keyed_above_17_dbm |= chip.pa_dac == 0x87;
                     }
                 }
             }
@@ -200,17 +200,30 @@ fn radio(chip: &Cell<Chip>, in_fsk_cw: bool) -> Fake<'_> {
     radio
 }
 
-/// A continuous wave never keys up with the +20 dBm DAC on, whatever the
-/// configured power and whatever the PA registers held before: PA_BOOST runs
-/// continuously only up to +17 dBm, and +20 dBm (`RegPaDac` 0x87) is limited
-/// to 1 % duty. `start_cw` holds the driver's only FSK TX write.
+/// The PA registers the driver writes never select +20 dBm, whatever the
+/// configured power: `RegPaDac` stays at 0x84, so PA_BOOST gives at most
+/// +17 dBm, the most it may run continuously; +20 dBm (`RegPaDac` 0x87) is
+/// limited to 1 % duty. `set_power` is the only writer of `RegPaDac`, whose
+/// reset value is 0x84 (Table 41, p.92), so no packet or carrier keys up
+/// above +17 dBm.
 /// Source: Semtech DS_SX1276 Rev 7, §5.4.2 RF Power Amplifiers, Table 33, p.83; §5.4.3 High Power +20 dBm Operation, Tables 34-35, p.84 (3.4.2 and 3.4.3 in the page headings)
 #[kani::proof]
-fn an_sx1276_carrier_never_keys_up_at_20_dbm() {
+fn the_sx1276_pa_never_selects_20_dbm() {
+    let (pa_config, pa_dac, _ocp) = power_registers(kani::any());
+    assert_eq!(pa_dac, 0x84);
+    assert_ne!(pa_config & 0x80, 0, "PA_BOOST");
+}
+
+/// A continuous wave keys up at no more than +17 dBm whatever the PA
+/// registers held before: a carrier is 100 % duty, and PA_BOOST runs
+/// continuously only up to +17 dBm.
+/// Source: Semtech DS_SX1276 Rev 7, §5.4.2 RF Power Amplifiers, Table 33, p.83; §5.4.3 High Power +20 dBm Operation, Tables 34-35, p.84 (3.4.2 and 3.4.3 in the page headings)
+#[kani::proof]
+fn an_sx1276_carrier_never_keys_up_above_17_dbm() {
     let chip = Chip::new(kani::any());
     let _ = block_on(radio(&chip, kani::any()).start_cw());
     kani::cover!(chip.get().ever_keyed);
-    assert!(!chip.get().cw_keyed_at_20_dbm);
+    assert!(!chip.get().keyed_above_17_dbm);
 }
 
 /// A send that keyed the chip ends in standby whatever failed after key-up (a

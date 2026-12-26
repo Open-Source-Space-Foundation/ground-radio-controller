@@ -12,7 +12,7 @@ pub const FREQUENCY_RANGE_HZ: (u32, u32) = (410_000_000, 525_000_000);
 #[must_use]
 pub const fn config(phy: LoraPhy, frequency_hz: u32) -> Config {
     Config {
-        tx_power_dbm: 20,
+        tx_power_dbm: 17,
         phy,
         frequency_hz,
     }

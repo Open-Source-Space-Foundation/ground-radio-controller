@@ -330,13 +330,8 @@ fn the_lowest_power_is_2_dbm() {
 }
 
 #[test]
-fn above_17_dbm_the_dac_and_a_higher_over_current_limit_are_on() {
-    assert_eq!(power_registers(20), (0x8F, 0x87, 0x32));
-}
-
-#[test]
-fn a_power_above_20_dbm_is_clamped_to_20() {
-    assert_eq!(power_registers(30), power_registers(20));
+fn a_power_above_17_dbm_is_clamped_to_17() {
+    assert_eq!(power_registers(20), power_registers(17));
 }
 
 #[test]
@@ -614,15 +609,14 @@ fn start_cw_above_low_band_leaves_low_band_bit_clear() {
     assert_eq!(chip.get(reg::OP_MODE), MODE_TX);
 }
 
-/// The PA registers after a continuous wave on the v1 module (20 dBm).
-fn after_a_v1_cw() -> (Chip, Sx127x<Chip, Pin, Dio0, NoDelay>) {
-    let chip = Chip::default();
-    let mut radio = radio(&chip, true, crate::hope_rf::config(phy(8), 437_400_000));
+/// A v1 module after `init`.
+fn v1(chip: &Chip) -> Sx127x<Chip, Pin, Dio0, NoDelay> {
+    let mut radio = radio(chip, true, crate::hope_rf::config(phy(8), 437_400_000));
     block_on(radio.init()).unwrap();
-    block_on(radio.start_cw()).unwrap();
-    (chip, radio)
+    radio
 }
 
+/// `RegPaConfig`, `RegPaDac` and `RegOcp`.
 fn pa_registers(chip: &Chip) -> (u8, u8, u8) {
     (
         chip.get(reg::PA_CONFIG),
@@ -632,16 +626,19 @@ fn pa_registers(chip: &Chip) -> (u8, u8, u8) {
 }
 
 #[test]
-fn a_continuous_wave_on_the_v1_runs_at_17_dbm() {
-    let (chip, _radio) = after_a_v1_cw();
-    assert_eq!(pa_registers(&chip), power_registers(17));
+fn the_v1_sends_packets_at_17_dbm() {
+    let chip = Chip::default();
+    v1(&chip);
+    assert_eq!(pa_registers(&chip), (0x8F, 0x84, 0x2B));
 }
 
 #[test]
-fn stop_cw_restores_the_configured_20_dbm() {
-    let (chip, mut radio) = after_a_v1_cw();
-    block_on(radio.stop_cw()).unwrap();
-    assert_eq!(pa_registers(&chip), power_registers(20));
+fn a_v1_carrier_keys_up_at_17_dbm_whatever_the_chip_held() {
+    let chip = Chip::default();
+    let mut radio = v1(&chip);
+    chip.set(reg::PA_DAC, 0x87);
+    block_on(radio.start_cw()).unwrap();
+    assert_eq!(pa_registers(&chip), (0x8F, 0x84, 0x2B));
 }
 
 #[test]
