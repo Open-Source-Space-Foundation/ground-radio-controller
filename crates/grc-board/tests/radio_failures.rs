@@ -260,3 +260,23 @@ fn a_frame_dropped_on_unsettled_carrier_reports_carrier_unsettled() {
         status: SendFailureCause::CarrierUnsettled,
     })));
 }
+
+#[test]
+fn a_radio_reset_by_a_failed_standby_is_initialised_again_and_listens() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let radio = RefCell::new(FakeRadio::new());
+    let mut task = pin!(run(Shared(&radio), &bus, BOOT_FREQUENCY_HZ));
+    assert!(poll_once(task.as_mut()).is_pending());
+    radio.borrow_mut().lost_config = true;
+    queue_frame(&bus);
+    for _ in 0..3 {
+        assert!(poll_once(task.as_mut()).is_pending());
+        MockDriver::get().advance(Duration::from_millis(RX_REARM_DELAY_MS));
+    }
+    assert!(!radio.borrow().lost_config);
+    assert_eq!(
+        calls(&radio)[2..],
+        [Call::Send(4 + 3), Call::StartRx, Call::Init, Call::StartRx]
+    );
+}

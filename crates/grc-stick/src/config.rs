@@ -60,5 +60,7 @@ pub const TM_FLUSH_MS: u64 = 10;
 /// Events of one kind raised before the next delivery clears them.
 pub const EVENT_THROTTLE: u8 = 2;
 
-/// Hard firmware cap on continuous wave duration, in seconds.
+/// Hard firmware cap on continuous wave duration, in seconds. The SX1268 has
+/// no timeout of its own for a continuous wave (DS_SX1268 Rev 1.2 §13.1.9,
+/// p.78), so this cap is the only limit.
 pub const MAX_CW_DURATION_S: u32 = 30;

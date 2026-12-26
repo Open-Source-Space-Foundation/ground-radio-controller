@@ -67,6 +67,9 @@ struct Stats {
     confirmed_sf: u8,
     /// The chip may use another spreading factor than `confirmed_sf`.
     sf_dirty: bool,
+    /// The last RX restart failed. The driver may have reset the chip (a
+    /// standby that never took), which refuses to key RF until `init` runs.
+    rx_start_failed: bool,
     bytes_sent: u64,
     bytes_received: u64,
     send_failures: u32,
@@ -84,6 +87,7 @@ impl Stats {
             carrier_dirty: false,
             confirmed_sf: BOOT_SPREADING_FACTOR,
             sf_dirty: false,
+            rx_start_failed: false,
             bytes_sent: 0,
             bytes_received: 0,
             send_failures: 0,
@@ -610,8 +614,11 @@ async fn on_timer<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut St
 async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
     // A carrier or spreading factor left uncertain by a change is put right
     // before RX starts.
-    let ready = settle(radio, stats).await;
-    let input = if ready && worked("start_rx", radio.start_rx().await) {
+    let configured = !stats.rx_start_failed || worked("init", radio.init().await);
+    let ready = configured && settle(radio, stats).await;
+    let started = ready && worked("start_rx", radio.start_rx().await);
+    stats.rx_start_failed = !started;
+    let input = if started {
         Input::RxStarted
     } else {
         Input::RxStartFailed

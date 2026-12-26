@@ -66,6 +66,9 @@ pub struct FakeRadio {
     pub fail_start_cw: bool,
     /// Fail the next `stop_cw`.
     pub fail_stop_cw: bool,
+    /// A reset wiped the chip's settings: `send`, `start_cw` and `start_rx`
+    /// fail until `init` works, as the SX126x driver's do.
+    pub lost_config: bool,
 }
 
 impl Default for FakeRadio {
@@ -95,6 +98,7 @@ impl FakeRadio {
             fail_set_spreading_factor_to: None,
             fail_start_cw: false,
             fail_stop_cw: false,
+            lost_config: false,
         }
     }
 
@@ -148,6 +152,7 @@ impl Radio for FakeRadio {
             self.fail_init = self.fail_init.saturating_sub(1);
             return Err(Failure(RadioErrorKind::Chip));
         }
+        self.lost_config = false;
         Ok(())
     }
 
@@ -158,6 +163,9 @@ impl Radio for FakeRadio {
         }
         if let Some(kind) = self.fail_send_kind.take() {
             return Err(Failure(kind));
+        }
+        if self.lost_config {
+            return Err(Failure(RadioErrorKind::Chip));
         }
         if let (Some(dst), Some(len)) = (
             self.sent.get_mut(self.sent_count),
@@ -191,6 +199,9 @@ impl Radio for FakeRadio {
 
     async fn start_rx(&mut self) -> Result<(), Failure> {
         self.note(Call::StartRx);
+        if self.lost_config {
+            return Err(Failure(RadioErrorKind::Chip));
+        }
         if self.fail_start_rx > 0 {
             self.fail_start_rx = self.fail_start_rx.saturating_sub(1);
             return Err(Failure(RadioErrorKind::Chip));
@@ -239,7 +250,7 @@ impl Radio for FakeRadio {
 
     async fn start_cw(&mut self) -> Result<(), Failure> {
         self.note(Call::StartCw);
-        if core::mem::take(&mut self.fail_start_cw) {
+        if self.lost_config || core::mem::take(&mut self.fail_start_cw) {
             return Err(Failure(RadioErrorKind::Chip));
         }
         Ok(())
@@ -270,5 +281,17 @@ mod tests {
         assert_eq!(meta.map(|m| m.len), Some(2));
         assert_eq!(buf.get(..2), Some(&[9, 8][..]));
         assert_eq!(block_on(radio.read_packet(&mut buf)), Ok(None));
+    }
+
+    #[test]
+    fn a_radio_that_lost_its_config_refuses_rf_until_init() {
+        let mut radio = FakeRadio::new();
+        radio.lost_config = true;
+        assert!(block_on(radio.send(&[1])).is_err());
+        assert!(block_on(radio.start_cw()).is_err());
+        assert!(block_on(radio.start_rx()).is_err());
+        assert_eq!(block_on(radio.init()), Ok(()));
+        assert_eq!(block_on(radio.start_cw()), Ok(()));
+        assert_eq!(block_on(radio.start_rx()), Ok(()));
     }
 }
