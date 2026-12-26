@@ -330,6 +330,10 @@ fn any_payload(bytes: &[u8; 4]) -> &[u8] {
 }
 
 /// A send keys RF only while TXEN is high and RXEN is low.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73 (SetTx switches the PA on); Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7;
+/// RXEN low while keyed: project policy (the E22 manual gives no rule).
 #[kani::proof]
 fn a_send_keys_rf_only_on_the_tx_path() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -340,6 +344,10 @@ fn a_send_keys_rf_only_on_the_tx_path() {
 }
 
 /// A continuous wave keys RF only while TXEN is high and RXEN is low.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.9 SetTxContinuousWave, p.78; Ebyte E22-400M30S User
+/// Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7; RXEN low while
+/// keyed: project policy (the E22 manual gives no rule).
 #[kani::proof]
 fn start_cw_keys_rf_only_on_the_tx_path() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -350,6 +358,10 @@ fn start_cw_keys_rf_only_on_the_tx_path() {
 
 /// Starting receive never keys RF, raises RXEN only once the chip stands by,
 /// and starts receive only with TXEN low and RXEN high.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.5 SetRx, p.74; §13.1.2 SetStandby, p.72; Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7;
+/// RXEN only after standby: project policy.
 #[kani::proof]
 fn start_rx_opens_only_the_rx_path() {
     let rf = Rf::new(kani::any(), kani::any(), kani::any());
@@ -362,6 +374,9 @@ fn start_rx_opens_only_the_rx_path() {
 }
 
 /// Init never keys RF.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §11.1 Table 11-1, p.65 (only SetTx, SetTxContinuousWave and
+/// SetTxInfinitePreamble put the chip in TX).
 #[kani::proof]
 fn init_never_keys_rf() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -370,6 +385,10 @@ fn init_never_keys_rf() {
 }
 
 /// A retune never keys RF.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.4.1 SetRfFrequency, p.87; Semtech DS_SX1268 Rev 1.2,
+/// §11.1 Table 11-1, p.65 (only SetTx, SetTxContinuousWave and SetTxInfinitePreamble put the chip
+/// in TX).
 #[kani::proof]
 fn a_retune_never_keys_rf() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -378,6 +397,10 @@ fn a_retune_never_keys_rf() {
 }
 
 /// A new spreading factor never keys RF.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.4.5 SetModulationParams, p.89; Semtech DS_SX1268 Rev 1.2,
+/// §11.1 Table 11-1, p.65 (only SetTx, SetTxContinuousWave and SetTxInfinitePreamble put the chip
+/// in TX).
 #[kani::proof]
 fn a_spreading_factor_change_never_keys_rf() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -386,6 +409,10 @@ fn a_spreading_factor_change_never_keys_rf() {
 }
 
 /// A packet read never keys RF.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.2.4 ReadBuffer, p.83; §13.5.2 GetRxBufferStatus, p.100;
+/// Semtech DS_SX1268 Rev 1.2, §11.1 Table 11-1, p.65 (only SetTx, SetTxContinuousWave and
+/// SetTxInfinitePreamble put the chip in TX).
 #[kani::proof]
 fn a_packet_read_never_keys_rf() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -395,6 +422,10 @@ fn a_packet_read_never_keys_rf() {
 }
 
 /// A send that returns `Ok` leaves the chip in standby with TXEN and RXEN low.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73 (back to STDBY_RC after TX_DONE); §13.1.2
+/// SetStandby, p.72; Ebyte E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF
+/// switch, active high), p.7.
 #[kani::proof]
 fn a_send_that_works_ends_with_the_pa_path_off() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -409,6 +440,9 @@ fn a_send_that_works_ends_with_the_pa_path_off() {
 
 /// A send that keyed RF ends with TXEN and RXEN low whatever failed after
 /// key-up (a failed IRQ read, say), once the pin writes work.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; §13.1.2 SetStandby, p.72; Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7.
 #[kani::proof]
 fn a_send_that_keyed_ends_with_the_pa_path_off() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -423,6 +457,10 @@ fn a_send_that_keyed_ends_with_the_pa_path_off() {
 
 /// A send lowers TXEN only once the chip stands by, unless that standby
 /// failed.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.4 SetTx, p.73; §13.1.2 SetStandby, p.72; Ebyte
+/// E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN (RF switch, active high), p.7;
+/// standby before TXEN low: project policy (no datasheet rule on order).
 #[kani::proof]
 fn a_send_stands_by_before_it_switches_the_pa_path_off() {
     let rf = Rf::new(kani::any(), kani::any(), false);
@@ -434,6 +472,10 @@ fn a_send_stands_by_before_it_switches_the_pa_path_off() {
 
 /// Stopping a continuous wave that returns `Ok` leaves the chip in standby
 /// with TXEN and RXEN low.
+///
+/// Source: Semtech DS_SX1268 Rev 1.2, §13.1.9 SetTxContinuousWave, p.78 (TX until a mode command);
+/// §13.1.2 SetStandby, p.72; Ebyte E22-400M30S User Manual V1.3, §3 pin table, pins 6-7 RXEN/TXEN
+/// (RF switch, active high), p.7.
 #[kani::proof]
 fn stop_cw_that_works_ends_with_the_pa_path_off() {
     let rf = Rf::new(true, false, true);
