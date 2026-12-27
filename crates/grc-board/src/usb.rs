@@ -33,9 +33,9 @@ fn packets(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     })
 }
 
-/// Writes `bytes` to the host as [`packets`]. False if a packet could not be
-/// queued, which leaves part of `bytes` sent. A host that is not reading
-/// blocks the write; it does not fail it.
+/// Writes `bytes` to the host, ending each transfer as `packets` does. False
+/// if a packet could not be queued, which leaves part of `bytes` sent. A host
+/// that is not reading blocks the write; it does not fail it.
 pub async fn write<D: Driver<'static>>(port: &mut Sender<'static, D>, bytes: &[u8]) -> bool {
     for packet in packets(bytes) {
         if port.write_packet(packet).await.is_err() {
