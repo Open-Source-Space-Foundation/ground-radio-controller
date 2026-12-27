@@ -3,6 +3,9 @@
 
 use crate::{ErrorKind, Radio, RadioErrorKind, RxMeta};
 
+/// The power the fake boots with: the E22's.
+pub const BOOT_TX_POWER_DBM: i8 = crate::e22_400m30s::BOOT_TX_POWER_DBM;
+
 /// Sent packets and queued received ones kept at most.
 const SLOTS: usize = 32;
 const PACKET: usize = 256;
@@ -18,6 +21,8 @@ pub enum Call {
     SetFrequency(u32),
     /// `set_spreading_factor`.
     SetSpreadingFactor(u8),
+    /// `set_tx_power`.
+    SetTxPower(i8),
     /// `start_rx`.
     StartRx,
     /// `start_cw`.
@@ -62,6 +67,10 @@ pub struct FakeRadio {
     pub fail_set_frequency_to: Option<u32>,
     /// Fail the next `set_spreading_factor` to this one, once.
     pub fail_set_spreading_factor_to: Option<u8>,
+    /// Fail the next `set_tx_power` to this one, once.
+    pub fail_set_tx_power_to: Option<i8>,
+    /// The power `set_tx_power` last recorded, the boot one at first.
+    pub tx_power_dbm: i8,
     /// Fail the next `start_cw`.
     pub fail_start_cw: bool,
     /// Fail the next `stop_cw`.
@@ -93,6 +102,8 @@ impl FakeRadio {
             fail_read: false,
             fail_set_frequency_to: None,
             fail_set_spreading_factor_to: None,
+            fail_set_tx_power_to: None,
+            tx_power_dbm: BOOT_TX_POWER_DBM,
             fail_start_cw: false,
             fail_stop_cw: false,
         }
@@ -184,6 +195,20 @@ impl Radio for FakeRadio {
         self.note(Call::SetSpreadingFactor(sf));
         if self.fail_set_spreading_factor_to == Some(sf) {
             self.fail_set_spreading_factor_to = None;
+            return Err(Failure(RadioErrorKind::Chip));
+        }
+        Ok(())
+    }
+
+    fn tx_power_dbm(&self) -> i8 {
+        self.tx_power_dbm
+    }
+
+    async fn set_tx_power(&mut self, dbm: i8) -> Result<(), Failure> {
+        self.note(Call::SetTxPower(dbm));
+        self.tx_power_dbm = dbm;
+        if self.fail_set_tx_power_to == Some(dbm) {
+            self.fail_set_tx_power_to = None;
             return Err(Failure(RadioErrorKind::Chip));
         }
         Ok(())

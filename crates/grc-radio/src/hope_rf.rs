@@ -7,6 +7,11 @@ use crate::sx127x::Config;
 /// about 410 to 525 MHz. To confirm against the module's datasheet.
 pub const FREQUENCY_RANGE_HZ: (u32, u32) = (410_000_000, 525_000_000);
 
+/// The `SET_TX_POWER` range of the module, ends included: 2 to 17 dBm on
+/// PA_BOOST. The boot +20 dBm needs the high-power DAC, which the SX1276
+/// allows only at 1 % duty (DS_SX1276 5.4.3), so a command cannot ask for it.
+pub const TX_POWER_RANGE_DBM: (i8, i8) = (2, 17);
+
 /// The SX1276 settings for this module and the link's PHY, tuned to
 /// `frequency_hz`.
 #[must_use]

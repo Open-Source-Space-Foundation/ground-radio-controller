@@ -72,6 +72,7 @@ async fn main(spawner: Spawner) {
     let board = Board {
         chip_id,
         frequency_range_hz: e22_400m30s::FREQUENCY_RANGE_HZ,
+        tx_power_range_dbm: e22_400m30s::TX_POWER_RANGE_DBM,
         bootloader: Some(grc_rp2350::reboot_into_dfu),
         confirm_boot: grc_rp2350::confirm_boot,
         reset: grc_rp2350::reset,

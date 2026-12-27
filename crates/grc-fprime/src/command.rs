@@ -67,6 +67,13 @@ pub enum Command {
         /// The new spreading factor.
         sf: u8,
     },
+    /// `SET_TX_POWER`: change the radio chip's transmit power.
+    SetTxPower {
+        /// The new power in dBm.
+        dbm: i8,
+    },
+    /// `GET_TX_POWER`: report the transmit power in use.
+    GetTxPower,
     /// `TRANSMIT`: enable or disable uplink transmission.
     Transmit {
         /// The desired transmit state.
@@ -108,6 +115,8 @@ impl Command {
             Self::Version => opcode::VERSION,
             Self::SetFreq { .. } => opcode::SET_FREQ,
             Self::SetSpreadingFactor { .. } => opcode::SET_SPREADING_FACTOR,
+            Self::SetTxPower { .. } => opcode::SET_TX_POWER,
+            Self::GetTxPower => opcode::GET_TX_POWER,
             Self::Transmit { .. } => opcode::TRANSMIT,
             Self::ContinuousWave { .. } => opcode::CONTINUOUS_WAVE,
             Self::ArmBootloader { .. } => opcode::ARM_BOOTLOADER,
@@ -152,6 +161,10 @@ pub fn decode_command(data: &[u8]) -> Result<Command, Rejection> {
         opcode::VERSION => Some(Command::Version),
         opcode::SET_FREQ => reader.u32().map(|freq_hz| Command::SetFreq { freq_hz }),
         opcode::SET_SPREADING_FACTOR => reader.u8().map(|sf| Command::SetSpreadingFactor { sf }),
+        opcode::SET_TX_POWER => reader.u8().map(|b| Command::SetTxPower {
+            dbm: i8::from_be_bytes([b]),
+        }),
+        opcode::GET_TX_POWER => Some(Command::GetTxPower),
         opcode::TRANSMIT => reader.u8().and_then(|v| match v {
             0 => Some(Command::Transmit {
                 state: TransmitState::Disabled,
@@ -294,6 +307,22 @@ mod tests {
         assert_eq!(
             decode_command(&packet_data(opcode::SET_SPREADING_FACTOR, &[7])),
             Ok(Command::SetSpreadingFactor { sf: 7 })
+        );
+    }
+
+    #[test]
+    fn set_tx_power_decodes_a_negative_power() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::SET_TX_POWER, &[0xF7])),
+            Ok(Command::SetTxPower { dbm: -9 })
+        );
+    }
+
+    #[test]
+    fn get_tx_power_takes_no_argument() {
+        assert_eq!(
+            decode_command(&packet_data(opcode::GET_TX_POWER, &[])),
+            Ok(Command::GetTxPower)
         );
     }
 

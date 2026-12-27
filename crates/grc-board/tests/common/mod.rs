@@ -158,6 +158,14 @@ impl Radio for Shared<'_> {
         self.0.borrow_mut().set_spreading_factor(sf).await
     }
 
+    fn tx_power_dbm(&self) -> i8 {
+        self.0.borrow().tx_power_dbm()
+    }
+
+    async fn set_tx_power(&mut self, dbm: i8) -> Result<(), Failure> {
+        self.0.borrow_mut().set_tx_power(dbm).await
+    }
+
     async fn start_rx(&mut self) -> Result<(), Failure> {
         self.0.borrow_mut().start_rx().await
     }

@@ -541,6 +541,22 @@ fn a_spreading_factor_the_chip_cannot_do_is_refused_and_writes_nothing() {
 }
 
 #[test]
+fn a_new_tx_power_is_written_to_the_pa_registers() {
+    let chip = initialised();
+    let mut radio = radio(&chip, true, config(8));
+    block_on(radio.set_tx_power(5)).unwrap();
+    assert_eq!(
+        (
+            chip.get(reg::PA_CONFIG),
+            chip.get(reg::PA_DAC),
+            chip.get(reg::OCP)
+        ),
+        power_registers(5)
+    );
+    assert_eq!(radio.tx_power_dbm(), 5);
+}
+
+#[test]
 fn a_retune_writes_the_new_carrier() {
     let chip = Chip::default();
     let mut radio = radio(&chip, true, config(7));

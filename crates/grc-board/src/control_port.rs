@@ -31,8 +31,12 @@ pub async fn receive<D: Driver<'static>>(
     board: Board,
 ) -> ! {
     let mut detector = TcFrameDetector::new();
-    let control = Control::new(board.chip_id.key(), board.frequency_range_hz)
-        .with_identity(board.board_name, board.version);
+    let control = Control::new(
+        board.chip_id.key(),
+        board.frequency_range_hz,
+        board.tx_power_range_dbm,
+    )
+    .with_identity(board.board_name, board.version);
     let mut seq = 0u32;
     let mut control = if board.bootloader.is_some() {
         control
@@ -343,7 +347,7 @@ mod tests {
     fn restart_dispatch_stops_cw_then_signals_warm_restart_and_reports_rebooting() {
         let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
         let bus = Bus::new();
-        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut control = Control::new(1, (410_000_000, 493_000_000), (-9, 22));
         let mut seq = 0;
         let radio = async {
             let req = bus.radio_command.receive().await;
@@ -371,7 +375,7 @@ mod tests {
     fn bootsel_dispatch_stops_cw_before_signaling_reset() {
         let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
         let bus = Bus::new();
-        let mut control = Control::new(0x1234_5678, (410_000_000, 493_000_000));
+        let mut control = Control::new(0x1234_5678, (410_000_000, 493_000_000), (-9, 22));
         let mut seq = 0;
         block_on(dispatch(
             &mut control,
@@ -403,7 +407,7 @@ mod tests {
     fn confirm_boot_dispatch_signals_bus_and_reports_boot_confirmed() {
         let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
         let bus = Bus::new();
-        let mut control = Control::new(0x1234_5678, (410_000_000, 493_000_000));
+        let mut control = Control::new(0x1234_5678, (410_000_000, 493_000_000), (-9, 22));
         let mut seq = 0;
         block_on(dispatch(
             &mut control,
@@ -424,7 +428,7 @@ mod tests {
     fn a_late_reply_to_an_earlier_set_freq_is_not_taken_for_the_new_one() {
         let _clock = crate::MOCK_CLOCK_LOCK.lock().unwrap();
         let bus = Bus::new();
-        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut control = Control::new(1, (410_000_000, 493_000_000), (-9, 22));
         let mut seq = 1;
         let command = Ok(Command::SetFreq {
             freq_hz: 437_000_000,
@@ -455,7 +459,7 @@ mod tests {
     #[test]
     fn flush_uplink_drains_queue_releases_pool_and_keeps_in_flight_frame() {
         let bus = Bus::new();
-        let mut control = Control::new(1, (410_000_000, 493_000_000));
+        let mut control = Control::new(1, (410_000_000, 493_000_000), (-9, 22));
         let mut seq = 0;
 
         let in_flight = bus

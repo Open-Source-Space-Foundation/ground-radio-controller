@@ -632,6 +632,32 @@
       "annotation" : "Turn unmodulated continuous wave carrier on (bounded by duration_s) or off"
     },
     {
+      "name" : "ReferenceDeployment.uhf.SET_TX_POWER",
+      "commandKind" : "sync",
+      "opcode" : 268529677,
+      "formalParams" : [
+        {
+          "name" : "dbm",
+          "type" : {
+            "name" : "I8",
+            "kind" : "integer",
+            "size" : 8,
+            "signed" : true
+          },
+          "ref" : false
+        }
+      ],
+      "annotation" : "Set the radio chip's transmit power in dBm, within the board's range\n(-9 to 22 on the E22 sticks, 2 to 17 on the v1). Boots at full power; not\npersisted. It is the chip's drive level: the E22's PA adds about 8 dB."
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.GET_TX_POWER",
+      "commandKind" : "sync",
+      "opcode" : 268529678,
+      "formalParams" : [
+      ],
+      "annotation" : "Report the transmit power in use as a TxPower event and channel"
+    },
+    {
       "name" : "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER",
       "commandKind" : "sync",
       "opcode" : 268558336,
@@ -1100,6 +1126,25 @@
       "annotation" : "Continuous wave command was rejected"
     },
     {
+      "name" : "ReferenceDeployment.uhf.TxPower",
+      "severity" : "ACTIVITY_HI",
+      "formalParams" : [
+        {
+          "name" : "dbm",
+          "type" : {
+            "name" : "I8",
+            "kind" : "integer",
+            "size" : 8,
+            "signed" : true
+          },
+          "ref" : false
+        }
+      ],
+      "id" : 268529674,
+      "format" : "Radio chip transmit power {} dBm",
+      "annotation" : "The transmit power the radio chip took without error, before the module's\nPA. The driver wrote it: the chip cannot report its own output."
+    },
+    {
       "name" : "ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable",
       "severity" : "WARNING_HI",
       "formalParams" : [
@@ -1343,6 +1388,18 @@
       "id" : 268529671,
       "telemetryUpdate" : "on change",
       "annotation" : "Carrier offset of the last received packet in Hz, as the radio estimated it"
+    },
+    {
+      "name" : "ReferenceDeployment.uhf.TxPower",
+      "type" : {
+        "name" : "I8",
+        "kind" : "integer",
+        "size" : 8,
+        "signed" : true
+      },
+      "id" : 268529672,
+      "telemetryUpdate" : "on change",
+      "annotation" : "The transmit power in dBm the radio chip last took without error"
     }
   ],
   "records" : [

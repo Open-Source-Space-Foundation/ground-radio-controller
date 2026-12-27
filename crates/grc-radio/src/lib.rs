@@ -179,6 +179,19 @@ pub trait Radio {
     /// one it knows.
     async fn set_spreading_factor(&mut self, sf: u8) -> Result<(), Self::Error>;
 
+    /// The transmit power the chip is configured for, in dBm: the boot one
+    /// until `set_tx_power` records another. It is the chip's own output
+    /// setting, before any amplifier on the module, and a value the driver
+    /// wrote: neither chip family can report the power it puts out.
+    fn tx_power_dbm(&self) -> i8;
+
+    /// Changes the chip's transmit power and keeps the PHY and the carrier.
+    /// Every packet and carrier after it uses the new power. The caller
+    /// range-checks `dbm` against the module's range; the driver clamps it to
+    /// the chip's own as a last guard. `start_rx` runs after it. After a
+    /// failure the chip may use either power: the caller sets one it knows.
+    async fn set_tx_power(&mut self, dbm: i8) -> Result<(), Self::Error>;
+
     /// Starts continuous reception. Pending events are cleared first, so one
     /// the task could not handle does not wake it again at once.
     async fn start_rx(&mut self) -> Result<(), Self::Error>;

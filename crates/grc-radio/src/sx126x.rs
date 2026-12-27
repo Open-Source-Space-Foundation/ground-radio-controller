@@ -286,12 +286,23 @@ where
         self.update_register(reg::TX_CLAMP, |v| v | 0x1E).await?;
         self.command(&[op::SET_PA_CONFIG, 0x04, 0x07, 0x00, 0x01])
             .await?;
-        let power = u8::from_be_bytes(c.tx_power_dbm.min(22).to_be_bytes());
-        self.command(&[op::SET_TX_PARAMS, power, 0x04]).await?;
+        self.tx_params().await?;
         if c.rx_boosted {
             self.write_register(reg::RX_GAIN, &[0x96]).await?;
         }
         self.set_carrier(c.frequency_hz).await
+    }
+
+    /// Writes the configured power, clamped to the SX1268's -9 to +22 dBm,
+    /// with a 200 us ramp.
+    async fn tx_params(&mut self) -> Result<(), Error> {
+        let dbm = self.config.tx_power_dbm.clamp(-9, 22);
+        self.command(&[
+            op::SET_TX_PARAMS,
+            u8::from_be_bytes(dbm.to_be_bytes()),
+            0x04,
+        ])
+        .await
     }
 
     async fn set_carrier(&mut self, hz: u32) -> Result<(), Error> {
@@ -448,6 +459,18 @@ where
         self.config.phy.spreading_factor = sf;
         self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
         self.modulation_params().await
+    }
+
+    fn tx_power_dbm(&self) -> i8 {
+        self.config.tx_power_dbm
+    }
+
+    async fn set_tx_power(&mut self, dbm: i8) -> Result<(), Error> {
+        // Recorded first: if a step below fails the chip may or may not use
+        // it, and the caller sets one it knows.
+        self.config.tx_power_dbm = dbm;
+        self.command(&[op::SET_STANDBY, STDBY_XOSC]).await?;
+        self.tx_params().await
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {

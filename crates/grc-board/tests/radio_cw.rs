@@ -352,6 +352,12 @@ fn continuous_wave_requested_mid_send_starts_after_the_send() {
         async fn set_spreading_factor(&mut self, _sf: u8) -> Result<(), Failure> {
             Ok(())
         }
+        fn tx_power_dbm(&self) -> i8 {
+            22
+        }
+        async fn set_tx_power(&mut self, _dbm: i8) -> Result<(), Failure> {
+            Ok(())
+        }
         async fn start_rx(&mut self) -> Result<(), Failure> {
             Ok(())
         }

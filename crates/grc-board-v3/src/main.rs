@@ -160,6 +160,7 @@ async fn main(spawner: Spawner) {
     let board = Board {
         chip_id,
         frequency_range_hz: e22_400m30s::FREQUENCY_RANGE_HZ,
+        tx_power_range_dbm: e22_400m30s::TX_POWER_RANGE_DBM,
         bootloader: Some(reboot_into_dfu),
         confirm_boot,
         reset: fault::reset,

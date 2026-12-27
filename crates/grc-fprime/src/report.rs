@@ -183,6 +183,11 @@ pub enum Event {
         /// Why it was rejected.
         reason: ContinuousWaveRejectReason,
     },
+    /// The transmit power the radio chip took without error, in dBm.
+    TxPower {
+        /// The power in dBm.
+        dbm: i8,
+    },
     /// The firmware commit hash, reported by `VERSION`.
     FirmwareVersion {
         /// The commit hash (`<hash>-dirty` when built from an unclean tree).
@@ -233,6 +238,7 @@ impl Event {
             Self::BootConfirmed => event::BOOT_CONFIRMED,
             Self::ContinuousWaveChanged { .. } => event::CONTINUOUS_WAVE_CHANGED,
             Self::ContinuousWaveRejected { .. } => event::CONTINUOUS_WAVE_REJECTED,
+            Self::TxPower { .. } => event::TX_POWER,
             Self::FirmwareVersion { .. } => event::FIRMWARE_VERSION,
             Self::BoardName { .. } => event::BOARD_NAME,
             Self::BootVersion { .. } => event::BOOT_VERSION,
@@ -265,6 +271,8 @@ pub enum Telemetry {
     TransmitState(TransmitState),
     /// Whether continuous wave transmission is currently active.
     ContinuousWaveActive(ContinuousWaveState),
+    /// The transmit power in dBm the radio chip last took without error.
+    TxPower(i8),
     /// Firmware commit hash.
     FirmwareVersion(&'static str),
 }
@@ -314,6 +322,7 @@ pub fn encode_event(event: &Event, time: Time, out: &mut [u8]) -> Option<usize> 
             w.u32(duration_s);
         }
         Event::ContinuousWaveRejected { reason } => w.u8(reason as u8),
+        Event::TxPower { dbm } => w.i8(dbm),
         Event::FirmwareVersion { version } => w.string(version, VERSION_STRING_MAX),
         Event::BoardName { board } => w.string(board, VERSION_STRING_MAX),
         Event::BootVersion { board, version } => {
@@ -349,6 +358,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         Telemetry::LastFreqError(_) => channel::LAST_FREQ_ERROR,
         Telemetry::TransmitState(_) => channel::TRANSMIT_STATE,
         Telemetry::ContinuousWaveActive(_) => channel::CONTINUOUS_WAVE_ACTIVE,
+        Telemetry::TxPower(_) => channel::TX_POWER,
         Telemetry::FirmwareVersion(_) => channel::FIRMWARE_VERSION,
     };
     tag(&mut w, APID_TELEMETRY, info.id, time);
@@ -361,7 +371,7 @@ pub fn encode_telemetry(value: &Telemetry, time: Time, out: &mut [u8]) -> Option
         }
         Telemetry::BytesReceived(v) | Telemetry::BytesSent(v) => w.u64(v),
         Telemetry::LastRssi(v) => w.i16(v),
-        Telemetry::LastSnr(v) => w.i8(v),
+        Telemetry::LastSnr(v) | Telemetry::TxPower(v) => w.i8(v),
         Telemetry::LastFreqError(v) => w.i32(v),
         Telemetry::TransmitState(v) => w.u8(v as u8),
         Telemetry::ContinuousWaveActive(state) => w.u8(state as u8),
@@ -598,6 +608,17 @@ mod tests {
     }
 
     #[test]
+    fn a_negative_tx_power_is_one_twos_complement_byte() {
+        let bytes = encoded(&Event::TxPower { dbm: -9 });
+        assert_eq!(&bytes[2..6], &event::TX_POWER.id.to_be_bytes());
+        assert_eq!(&bytes[17..], &[0xF7]);
+        let mut out = [0_u8; 32];
+        let len = encode_telemetry(&Telemetry::TxPower(-9), Time::default(), &mut out).unwrap();
+        assert_eq!(&out[2..6], &channel::TX_POWER.id.to_be_bytes());
+        assert_eq!(&out[17..len], &[0xF7]);
+    }
+
+    #[test]
     fn string_telemetry_writes_length_prefix_and_raw_utf8_bytes() {
         let hash = "0123456789abcdef0123456789abcdef01234567-dirty";
         let mut out = [0_u8; 96];
@@ -694,6 +715,18 @@ mod tests {
         assert_eq!(event::CONTINUOUS_WAVE_CHANGED.id, 0x1001_7008);
         assert_eq!(event::CONTINUOUS_WAVE_REJECTED.id, 0x1001_7009);
         assert_eq!(channel::CONTINUOUS_WAVE_ACTIVE.id, 0x1001_7006);
+        // 0x1001700D and 0x1001700E are free in the v1 F Prime dictionary too,
+        // so a v1-dictionary GDS cannot reach them by another name.
+        assert_eq!(
+            opcode_of("ReferenceDeployment.uhf.SET_TX_POWER"),
+            0x1001_700D
+        );
+        assert_eq!(
+            opcode_of("ReferenceDeployment.uhf.GET_TX_POWER"),
+            0x1001_700E
+        );
+        assert_eq!(event::TX_POWER.id, 0x1001_700A);
+        assert_eq!(channel::TX_POWER.id, 0x1001_7008);
         assert_eq!(
             channel::FIRMWARE_VERSION.name,
             "CdhCore.version.FirmwareVersion"

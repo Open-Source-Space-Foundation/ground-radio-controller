@@ -67,6 +67,11 @@ struct Stats {
     confirmed_sf: u8,
     /// The chip may use another spreading factor than `confirmed_sf`.
     sf_dirty: bool,
+    /// The transmit power the operator was last told is set: the driver's
+    /// boot one, then each `SET_TX_POWER` that was reported as done.
+    confirmed_dbm: i8,
+    /// The chip may use another power than `confirmed_dbm`.
+    power_dirty: bool,
     bytes_sent: u64,
     bytes_received: u64,
     send_failures: u32,
@@ -78,12 +83,14 @@ struct Stats {
 }
 
 impl Stats {
-    const fn new(boot_hz: u32) -> Self {
+    const fn new(boot_hz: u32, boot_dbm: i8) -> Self {
         Self {
             confirmed_hz: boot_hz,
             carrier_dirty: false,
             confirmed_sf: BOOT_SPREADING_FACTOR,
             sf_dirty: false,
+            confirmed_dbm: boot_dbm,
+            power_dirty: false,
             bytes_sent: 0,
             bytes_received: 0,
             send_failures: 0,
@@ -99,13 +106,15 @@ impl Stats {
 /// Starts the radio, retrying, then runs the policy forever. `boot_hz` is the
 /// frequency the board configured the radio for: the carrier a failed
 /// `SET_FREQ` goes back to. A failed `SET_SPREADING_FACTOR` goes back to the
-/// boot spreading factor, which every board's PHY takes from the same place.
+/// boot spreading factor, which every board's PHY takes from the same place,
+/// and a failed `SET_TX_POWER` to the power the driver booted with.
 pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
     let mut machine = Machine::new();
-    let mut stats = Stats::new(boot_hz);
+    let mut stats = Stats::new(boot_hz, radio.tx_power_dbm());
     bus.report(Report::Telemetry(Telemetry::TransmitState(
         TransmitState::Enabled,
     )));
+    bus.report(Report::Telemetry(Telemetry::TxPower(stats.confirmed_dbm)));
     let mut started = false;
     for attempt in 0..RADIO_INIT_ATTEMPTS {
         if worked("init", radio.init().await) && worked("start_rx", radio.start_rx().await) {
@@ -178,9 +187,9 @@ async fn uplink<R: Radio>(
     )));
     match machine.step(Input::Uplink, now_ms()) {
         Action::Send => {
-            // A carrier or spreading factor left uncertain by a failed change
-            // is put right first: a frame must never go out on a setting the
-            // operator was told was refused.
+            // A carrier, spreading factor or power left uncertain by a failed
+            // change is put right first: a frame must never go out on a
+            // setting the operator was told was refused.
             let on_carrier = settle(radio, stats).await;
             let mut packet = [0_u8; MAX_LORA_PAYLOAD];
             let len = bus
@@ -270,9 +279,16 @@ async fn set_sf<R: Radio>(radio: &mut R, stats: &mut Stats, sf: u8) -> bool {
     set
 }
 
-/// Puts the carrier and the spreading factor back to the confirmed ones, where
-/// a failed or undone change left them uncertain. Both are tried, and it says
-/// whether the chip is on the confirmed link.
+/// Sets the transmit power and notes whether the chip uses the confirmed one.
+async fn set_power<R: Radio>(radio: &mut R, stats: &mut Stats, dbm: i8) -> bool {
+    let set = worked("set_tx_power", radio.set_tx_power(dbm).await);
+    stats.power_dirty = !(set && dbm == stats.confirmed_dbm);
+    set
+}
+
+/// Puts the carrier, the spreading factor and the power back to the confirmed
+/// ones, where a failed or undone change left them uncertain. Each is tried,
+/// and it says whether the chip is on the confirmed link.
 async fn settle<R: Radio>(radio: &mut R, stats: &mut Stats) -> bool {
     let mut settled = true;
     if stats.carrier_dirty {
@@ -282,6 +298,10 @@ async fn settle<R: Radio>(radio: &mut R, stats: &mut Stats) -> bool {
     if stats.sf_dirty {
         let sf = stats.confirmed_sf;
         settled &= set_sf(radio, stats, sf).await;
+    }
+    if stats.power_dirty {
+        let dbm = stats.confirmed_dbm;
+        settled &= set_power(radio, stats, dbm).await;
     }
     settled
 }
@@ -313,6 +333,13 @@ async fn handle_command<R: Radio>(
                 Input::SetSpreadingFactor(sf),
             )
             .await
+        }
+        RadioOp::SetTxPower(dbm) => {
+            change_link(radio, machine, stats, bus, req, Input::SetTxPower(dbm)).await
+        }
+        RadioOp::GetTxPower => {
+            report_tx_power(bus, stats.confirmed_dbm);
+            bus.radio_reply.signal((req.seq, true));
         }
         RadioOp::SetTransmit(enabled) => {
             set_transmit(radio, machine, stats, bus, req.seq, enabled).await
@@ -365,8 +392,26 @@ async fn change_link<R: Radio>(
             }
             conclude(radio, machine, stats, bus, (req.seq, kept)).await;
         }
+        Action::SetTxPower(dbm) => {
+            let applied =
+                set_power(radio, stats, dbm).await && worked("start_rx", radio.start_rx().await);
+            let kept = applied && now_ms() < req.deadline_ms;
+            if kept {
+                stats.confirmed_dbm = dbm;
+                stats.power_dirty = false;
+                report_tx_power(bus, dbm);
+            }
+            conclude(radio, machine, stats, bus, (req.seq, kept)).await;
+        }
         _ => bus.radio_reply.signal((req.seq, false)),
     }
+}
+
+/// Reports the confirmed power: the value the driver wrote and the chip took
+/// without error, since neither chip family reads its output power back.
+fn report_tx_power(bus: &Bus, dbm: i8) {
+    bus.report(Report::Event(Event::TxPower { dbm }));
+    bus.report(Report::Telemetry(Telemetry::TxPower(dbm)));
 }
 
 /// Ends a change: one that was not kept goes back to the confirmed link, and
@@ -605,8 +650,8 @@ async fn on_timer<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut St
 }
 
 async fn rearm<R: Radio>(radio: &mut R, machine: &mut Machine, stats: &mut Stats, bus: &Bus) {
-    // A carrier or spreading factor left uncertain by a change is put right
-    // before RX starts.
+    // A carrier, spreading factor or power left uncertain by a change is put
+    // right before RX starts.
     let ready = settle(radio, stats).await;
     let input = if ready && worked("start_rx", radio.start_rx().await) {
         Input::RxStarted

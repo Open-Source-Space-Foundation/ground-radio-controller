@@ -128,6 +128,49 @@ def test_set_spreading_factor_outside_7_and_8_is_rejected(
     )
 
 
+# 10 dBm is inside every board's SET_TX_POWER range: -9 to 22 on the E22
+# sticks, 2 to 17 on the v1. The stick resets to its boot power between tests.
+def test_set_tx_power_reports_the_new_power(fprime_test_api, data_port_one):
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.SET_TX_POWER", [10], timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TxPower", args=[10], start=0, timeout=2
+    )
+    assert fprime_test_api.await_telemetry(
+        "ReferenceDeployment.uhf.TxPower", value=10, start=0, timeout=2
+    )
+
+
+def test_get_tx_power_reads_back_the_power_set(fprime_test_api, data_port_one):
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.SET_TX_POWER", [10], timeout=2
+    )
+    fprime_test_api.clear_histories()
+    fprime_test_api.send_and_assert_command(
+        "ReferenceDeployment.uhf.GET_TX_POWER", timeout=2
+    )
+    assert fprime_test_api.await_event(
+        "ReferenceDeployment.uhf.TxPower", args=[10], start=0, timeout=2
+    )
+
+
+def test_set_tx_power_above_every_range_is_rejected(fprime_test_api, data_port_one):
+    fprime_test_api.send_command("ReferenceDeployment.uhf.SET_TX_POWER", [23])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.cmdDisp.OpCodeError",
+        args=[
+            fprime_test_api.translate_command_name(
+                "ReferenceDeployment.uhf.SET_TX_POWER"
+            ),
+            "VALIDATION_ERROR",
+        ],
+        timeout=2,
+    )
+
+
 def test_transmit_toggles_and_reports_state(fprime_test_api, data_port_one):
     fprime_test_api.clear_histories()
     fprime_test_api.send_and_assert_command(
