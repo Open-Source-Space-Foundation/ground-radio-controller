@@ -18,6 +18,7 @@ from common import (
     assert_version_matches,
     max_size_tc_frame,
     tc_frame,
+    tx_power_range_dbm,
     warm_restart,
 )
 
@@ -121,6 +122,62 @@ def test_set_spreading_factor_outside_7_and_8_is_rejected(
         args=[
             fprime_test_api.translate_command_name(
                 "ReferenceDeployment.uhf.SET_SPREADING_FACTOR"
+            ),
+            "VALIDATION_ERROR",
+        ],
+        timeout=2,
+    )
+
+
+# Each test ends at the top of the stick's range, the E22's boot power: a
+# stick without a probe is not reset between tests, and the TxPower channel
+# only goes out when the power changes.
+def test_set_tx_power_reports_the_new_power(fprime_test_api, data_port_one, sticks):
+    low, high = tx_power_range_dbm(sticks["one"])
+    fprime_test_api.clear_histories()
+    try:
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.SET_TX_POWER", [low], timeout=2
+        )
+        assert fprime_test_api.await_event(
+            "ReferenceDeployment.uhf.TxPower", args=[low], start=0, timeout=2
+        )
+        assert fprime_test_api.await_telemetry(
+            "ReferenceDeployment.uhf.TxPower", value=low, start=0, timeout=2
+        )
+    finally:
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.SET_TX_POWER", [high], timeout=2
+        )
+
+
+def test_get_tx_power_reads_back_the_power_set(fprime_test_api, data_port_one, sticks):
+    low, high = tx_power_range_dbm(sticks["one"])
+    try:
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.SET_TX_POWER", [low], timeout=2
+        )
+        fprime_test_api.clear_histories()
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.GET_TX_POWER", timeout=2
+        )
+        assert fprime_test_api.await_event(
+            "ReferenceDeployment.uhf.TxPower", args=[low], start=0, timeout=2
+        )
+    finally:
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.SET_TX_POWER", [high], timeout=2
+        )
+
+
+def test_set_tx_power_above_every_range_is_rejected(fprime_test_api, data_port_one):
+    fprime_test_api.send_command("ReferenceDeployment.uhf.SET_TX_POWER", [23])
+
+    assert fprime_test_api.await_event(
+        "CdhCore.cmdDisp.OpCodeError",
+        args=[
+            fprime_test_api.translate_command_name(
+                "ReferenceDeployment.uhf.SET_TX_POWER"
             ),
             "VALIDATION_ERROR",
         ],

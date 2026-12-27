@@ -165,6 +165,14 @@ passive component Radio {
   @ Turn unmodulated continuous wave carrier on (bounded by duration_s) or off
   sync command CONTINUOUS_WAVE($state: ContinuousWaveState, duration_s: U32) opcode 0xC
 
+  @ Set the radio chip's transmit power in dBm, within the board's range
+  @ (-9 to 22 on the E22 sticks, 2 to 17 on the v1). Boots at full power; not
+  @ persisted. It is the chip's drive level: the E22's PA adds about 8 dB.
+  sync command SET_TX_POWER(dbm: I8) opcode 0xD
+
+  @ Report the transmit power in use as a TxPower event
+  sync command GET_TX_POWER opcode 0xE
+
   @ Event to indicate configuration failure
   event ConfigurationFailed(mode: Zephyr.LoRaMode) \
     severity warning high id 0x0 format "Failed to configure LoRa into mode: {}" throttle 2
@@ -195,6 +203,11 @@ passive component Radio {
   event ContinuousWaveRejected(reason: ContinuousWaveRejectReason) \
     severity warning low id 0x9 format "Continuous wave rejected: {}"
 
+  @ The transmit power the radio chip took without error, before the module's
+  @ PA. The driver wrote it: the chip cannot report its own output.
+  event TxPower(dbm: I8) \
+    severity activity high id 0xA format "Radio chip transmit power {} dBm"
+
   @ Bytes received
   telemetry BytesReceived: FwSizeType id 0x0 update on change
 
@@ -218,6 +231,9 @@ passive component Radio {
 
   @ Carrier offset of the last received packet in Hz, as the radio estimated it
   telemetry LastFreqError: I32 id 0x7 update on change
+
+  @ The transmit power in dBm the radio chip last took without error
+  telemetry TxPower: I8 id 0x8 update on change
 }
 
 passive component FrameAccumulator {

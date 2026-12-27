@@ -104,6 +104,12 @@ def warm_restart(fprime_test_api, stick: bench.Stick) -> bench.Ports:
     return ports
 
 
+def tx_power_range_dbm(stick: bench.Stick) -> tuple[int, int]:
+    """The stick's SET_TX_POWER range, ends included (TX_POWER_RANGE_DBM in
+    crates/grc-radio): the v1's SX1276, or the E22's SX1268."""
+    return (2, 17) if stick.build == "proves_radio_stick_v1" else (-9, 22)
+
+
 _OPCODE_COMPLETED_EVENT_ID = 0x01000002
 _TM_FRAME_LEN = 1024
 
@@ -117,7 +123,13 @@ def fprime_command_frame(opcode: int, args: bytes = b"") -> bytes:
 
 def set_peer_spreading_factor(stick: bench.Stick, opcode: int, sf: int) -> None:
     """Command a stick directly over its USB control port to switch spreading factor."""
-    frame = fprime_command_frame(opcode, struct.pack(">B", sf))
+    command_peer(stick, opcode, struct.pack(">B", sf), f"SET_SPREADING_FACTOR({sf})")
+
+
+def command_peer(stick: bench.Stick, opcode: int, args: bytes, name: str) -> None:
+    """Run a command on a stick the GDS is not attached to, over its USB
+    control port, and wait for it to complete."""
+    frame = fprime_command_frame(opcode, args)
     completed = re.compile(
         re.escape(struct.pack(">HI", 2, _OPCODE_COMPLETED_EVENT_ID))
         + rb".{11}"
@@ -142,9 +154,30 @@ def set_peer_spreading_factor(stick: bench.Stick, opcode: int, sf: int) -> None:
                     if rem:
                         ctrl.read(_TM_FRAME_LEN - rem)
                     return
-    raise AssertionError(
-        f"stick {stick.role} did not complete SET_SPREADING_FACTOR({sf}) within 5s"
+    raise AssertionError(f"stick {stick.role} did not complete {name} within 5s")
+
+
+_LAST_RSSI_CHANNEL_ID = 0x10017003
+
+
+def peer_last_rssi(stick: bench.Stick, send) -> list[int]:
+    """Every LastRssi value, in dBm, that a stick the GDS is not attached to
+    reports on its control port while `send()` runs and for a second after.
+    LastRssi goes out on change only, so a packet as loud as the last one
+    adds nothing."""
+    packet = re.compile(
+        re.escape(struct.pack(">HI", 1, _LAST_RSSI_CHANNEL_ID)) + rb".{11}(..)",
+        re.DOTALL,
     )
+    ports = bench.wait_for_ports(stick)
+    with serial.Serial(port=ports.control, timeout=0.2) as ctrl:
+        ctrl.reset_input_buffer()
+        buf = bytearray()
+        send()
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            buf.extend(ctrl.read(_TM_FRAME_LEN))
+    return [struct.unpack(">h", m.group(1))[0] for m in packet.finditer(buf)]
 
 
 def assert_version_matches(fprime_test_api, stick: bench.Stick) -> None:

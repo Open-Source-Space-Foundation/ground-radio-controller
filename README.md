@@ -84,6 +84,13 @@ matching `dictionary.json`. The commands you use most:
   frequency outside the radio's band.
 - `SET_SPREADING_FACTOR` picks SF7 or SF8. The stick boots at SF8 and does not
   remember the choice. Both ends of a link must use the same one.
+- `SET_TX_POWER` sets the radio chip's transmit power in dBm: -9 to 22 on
+  the E22 sticks (v2, v3, v5e), 2 to 17 on the v1. The stick boots at full
+  power and does not remember the choice. This is the chip's drive level: the
+  E22's own amplifier adds about 8 dB, so 22 is about 30 dBm at the antenna.
+  The v1 boots at 20 dBm, above its command range: 20 dBm on PA_BOOST is a
+  1 % duty mode the SX1276 cannot hold for CW, so only a restart returns to it.
+  `GET_TX_POWER` reads it back as a `TxPower` event and channel.
 - `CdhCore.fatalHandler.RESTART` warm-restarts the stick back to its boot
   defaults. It returns no command response because the stick resets.
 
@@ -116,6 +123,8 @@ the same release into the GDS; v1.x dictionaries are not compatible.
 | `0x1001700A` | `ReferenceDeployment.uhf.SET_SPREADING_FACTOR(sf)` | Sets LoRa spreading factor (`7` or `8`). Boots at `8`; not persisted. |
 | `0x1001700B` | `ReferenceDeployment.uhf.TRANSMIT(state)` | Enables or disables uplink TX (`ENABLED` / `DISABLED`). Boots `ENABLED`. Stops active CW when disabled. |
 | `0x1001700C` | `ReferenceDeployment.uhf.CONTINUOUS_WAVE(state, duration_s)` | Starts an unmodulated carrier bounded by firmware max (`30 s`) or stops it. Refused while TX is disabled; a request during an uplink send starts once the send ends. |
+| `0x1001700D` | `ReferenceDeployment.uhf.SET_TX_POWER(dbm)` | Sets the radio chip's TX power (dBm) inside the board's range (E22 `-9`..`22`, v1 `2`..`17`). Boots at full power; not persisted. Refused during CW. Emits `TxPower`. |
+| `0x1001700E` | `ReferenceDeployment.uhf.GET_TX_POWER` | Emits `TxPower` with the power in use. |
 | `0x1001E000` | `ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER(key)` | Opens the 30 s bootloader-entry window for the board matching `key`. |
 | `0x1001E001` | `ReferenceDeployment.bootloaderTrigger.TRIGGER_BOOTLOADER(key)` | Reboots into the USB DFU bootloader if armed (all boards). |
 | `0x1001E002` | `ReferenceDeployment.bootloaderTrigger.CONFIRM_BOOT(key)` | Confirms a trial-booted firmware image so the bootloader stops automatic rollback. |
@@ -145,6 +154,7 @@ the same release into the GDS; v1.x dictionaries are not compatible.
 | `0x10017007` | `ReferenceDeployment.uhf.TransmitDropped(dropped)` | `WARNING_LO` |
 | `0x10017008` | `ReferenceDeployment.uhf.ContinuousWaveChanged(state, duration_s)` | `ACTIVITY_HI` |
 | `0x10017009` | `ReferenceDeployment.uhf.ContinuousWaveRejected(reason)` | `WARNING_LO` |
+| `0x1001700A` | `ReferenceDeployment.uhf.TxPower(dbm)` | `ACTIVITY_HI` |
 | `0x1001A000` | `ReferenceDeployment.dataFrameAccumulator.NoBufferAvailable` | `WARNING_HI` |
 | `0x1001A001` | `ReferenceDeployment.dataFrameAccumulator.FrameDetectionSizeError(size_out)` | `WARNING_HI` |
 | `0x1001E000` | `ReferenceDeployment.bootloaderTrigger.BootloaderArmed(window_s)` | `ACTIVITY_HI` |
@@ -170,6 +180,7 @@ the same release into the GDS; v1.x dictionaries are not compatible.
 | `0x10017005` | `ReferenceDeployment.uhf.TransmitState` | `ENABLED` or `DISABLED`. |
 | `0x10017006` | `ReferenceDeployment.uhf.ContinuousWaveActive` | `ON` or `OFF`. |
 | `0x10017007` | `ReferenceDeployment.uhf.LastFreqError` | Last packet carrier offset (Hz), as the radio estimated it. v2.x only. |
+| `0x10017008` | `ReferenceDeployment.uhf.TxPower` | Radio chip TX power (dBm), at boot and on change. The value the chip took without error, not a measurement: neither chip reports its output. v2.x only. |
 
 <!-- markdownlint-enable MD013 -->
 
@@ -179,9 +190,9 @@ v2.x intentionally omits these F Prime v1.x components and services:
 
 - **Parameter database (`prmDb`) and radio parameters:** No `PRM_SET` or
   `PRM_SAVE`, and no runtime parameters for bandwidth, coding rate, preamble,
-  sync word, or TX power. Bandwidth (`125 kHz`), coding rate (`4/5`), preamble
-  (`8`), and private sync word stay fixed. Use `SET_SPREADING_FACTOR` for SF7
-  or SF8 at run time (ADR 0007).
+  or sync word. Bandwidth (`125 kHz`), coding rate (`4/5`), preamble (`8`),
+  and private sync word stay fixed. Use `SET_SPREADING_FACTOR` for SF7 or SF8
+  (ADR 0007) and `SET_TX_POWER` for the TX power at run time.
 - **Command dispatcher extras:** No `CMD_NO_OP_STRING`, `CMD_TEST_CMD_1`, or
   `CMD_CLEAR_EVENT_THROTTLE`.
 - **Event filters, periodic telemetry, and text logs:** No `CdhCore.events`

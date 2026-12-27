@@ -306,6 +306,34 @@ fn a_new_spreading_factor_is_sent_as_modulation_params() {
 }
 
 #[test]
+fn a_new_tx_power_is_sent_as_tx_params_from_standby() {
+    let bus = Bus::default();
+    let mut radio = radio(&bus);
+    block_on(radio.set_tx_power(-9)).unwrap();
+    // SET_STANDBY(XOSC), then SET_TX_PARAMS: -9 dBm (0xF7), 200 us ramp.
+    assert_eq!(written(&bus), [vec![0x80, 0x01], vec![0x8E, 0xF7, 0x04]]);
+    assert_eq!(radio.tx_power_dbm(), -9);
+}
+
+#[test]
+fn the_e22_lets_the_operator_use_the_sx1268s_whole_power_range() {
+    // DS_SX1268 13.4.4: -9 to +22 dBm with the high-power PA.
+    assert_eq!(crate::e22_400m30s::TX_POWER_RANGE_DBM, (-9, 22));
+}
+
+#[test]
+fn a_tx_power_outside_the_sx1268_range_is_clamped_to_it() {
+    let bus = Bus::default();
+    let mut radio = radio(&bus);
+    block_on(radio.set_tx_power(30)).unwrap();
+    assert_eq!(radio.tx_power_dbm(), 22);
+    block_on(radio.set_tx_power(-20)).unwrap();
+    assert_eq!(radio.tx_power_dbm(), -9);
+    let params: Vec<_> = written(&bus).into_iter().filter(|w| w[0] == 0x8E).collect();
+    assert_eq!(params, [vec![0x8E, 22, 0x04], vec![0x8E, 0xF7, 0x04]]);
+}
+
+#[test]
 fn a_good_packet_is_read_with_its_rssi_and_snr() {
     let bus = Bus::default();
     *bus.irq_status.borrow_mut() = IRQ_RX_DONE;

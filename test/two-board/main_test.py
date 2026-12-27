@@ -1,5 +1,6 @@
 """These tests require two flashed boards connected to the PC."""
 
+import statistics
 import time
 
 import pytest
@@ -12,9 +13,11 @@ from common import (
     assert_tx_timeout_recovers,
     assert_version_matches,
     max_size_tc_frame,
+    peer_last_rssi,
     restart_and_reopen,
     set_peer_spreading_factor,
     tc_frame,
+    tx_power_range_dbm,
 )
 
 PASS_FREQUENCY_HZ = 437425000
@@ -339,6 +342,50 @@ def test_send_failure_reports_timeout_and_recovers(
     assert_tx_timeout_recovers(
         fprime_test_api, data_port_one, data_port_two, sticks["one"]
     )
+
+
+def _rssi_two_hears(data_port_one, data_port_two, two, label):
+    """The median LastRssi stick two reports for three frames from stick one.
+    Stick two runs the latest release, so this reads its control port, not
+    the GDS."""
+    sent = [tc_frame(f"{label}-{i}".encode()) for i in range(3)]
+
+    def send():
+        for frame in sent:
+            data_port_one.write(frame)
+            assert data_port_two.read(len(frame)) == frame
+
+    heard = peer_last_rssi(two, send)
+    assert heard, f"stick two reported no LastRssi for the {label} frames"
+    return statistics.median(heard[-3:])
+
+
+def test_tx_power_changes_the_rssi_the_other_stick_hears(
+    fprime_test_api, data_port_one, data_port_two, sticks
+):
+    """SET_TX_POWER changes what goes on the air, not only what is reported:
+    stick two hears stick one at least 10 dB louder after a 15 dB step up
+    from the bottom of its range. The step stays low so a bench with little
+    attenuation does not saturate stick two's RSSI."""
+    low, high = tx_power_range_dbm(sticks["one"])
+    louder = low + 15
+    rssi = {}
+    try:
+        for dbm in (low, louder):
+            fprime_test_api.send_and_assert_command(
+                "ReferenceDeployment.uhf.SET_TX_POWER", [dbm], timeout=2
+            )
+            rssi[dbm] = _rssi_two_hears(
+                data_port_one, data_port_two, sticks["two"], f"power{dbm}"
+            )
+        assert rssi[louder] - rssi[low] >= 10, f"RSSI by power: {rssi}"
+    finally:
+        # A stick without a probe is not reset between tests: end it at the
+        # top of its range, the E22's boot power.
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.SET_TX_POWER", [high], timeout=2
+        )
+        assert_no_warnings(fprime_test_api)
 
 
 def test_continuous_wave_holds_uplink_and_resumes_link(

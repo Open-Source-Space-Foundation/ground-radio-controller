@@ -44,6 +44,8 @@ pub enum Input {
     SetFreq(u32),
     /// `SET_SPREADING_FACTOR` with a range-checked spreading factor.
     SetSpreadingFactor(u8),
+    /// `SET_TX_POWER` with a range-checked power in dBm.
+    SetTxPower(i8),
     /// `TRANSMIT`: enable or disable uplink transmission.
     SetTransmit(bool),
     /// `CONTINUOUS_WAVE` on, bounded by `duration_ms`.
@@ -88,6 +90,8 @@ pub enum Action {
     Retune(u32),
     /// Stop RX, set the spreading factor, start RX, reply to the command.
     SetSpreadingFactor(u8),
+    /// Stop RX, set the transmit power, start RX, report it, reply.
+    SetTxPower(i8),
     /// Update transmit state, emit event and telemetry, reply to the command.
     SetTransmit(bool),
     /// Drop the frame without transmitting because TX is disabled.
@@ -198,7 +202,10 @@ impl Machine {
             (State::Failed, Input::Uplink) => Action::DropFrame,
             (
                 State::Failed,
-                Input::SetFreq(_) | Input::SetSpreadingFactor(_) | Input::SetTransmit(_),
+                Input::SetFreq(_)
+                | Input::SetSpreadingFactor(_)
+                | Input::SetTxPower(_)
+                | Input::SetTransmit(_),
             ) => Action::RejectCommand,
             (State::Failed, Input::StartCw { .. }) => {
                 Action::RejectCw(ContinuousWaveRejectReason::RadioFailed)
@@ -219,6 +226,10 @@ impl Machine {
             (State::Listening | State::ReArmWait { .. }, Input::SetSpreadingFactor(sf)) => {
                 self.state = State::Listening;
                 Action::SetSpreadingFactor(sf)
+            }
+            (State::Listening | State::ReArmWait { .. }, Input::SetTxPower(dbm)) => {
+                self.state = State::Listening;
+                Action::SetTxPower(dbm)
             }
             (State::Listening | State::ReArmWait { .. }, Input::SetTransmit(enabled)) => {
                 self.tx_enabled = enabled;
@@ -260,9 +271,10 @@ impl Machine {
                 self.state = State::Listening;
                 Action::StopCw
             }
-            (State::ContinuousWave { .. }, Input::SetFreq(_) | Input::SetSpreadingFactor(_)) => {
-                Action::RejectCommand
-            }
+            (
+                State::ContinuousWave { .. },
+                Input::SetFreq(_) | Input::SetSpreadingFactor(_) | Input::SetTxPower(_),
+            ) => Action::RejectCommand,
             (State::Listening, Input::Packet) => {
                 self.rx_lost = 0;
                 Action::Deliver
@@ -348,7 +360,7 @@ mod proofs {
     }
 
     fn any_input() -> Input {
-        match kani::any::<u8>() % 16 {
+        match kani::any::<u8>() % 17 {
             0 => Input::Uplink,
             1 => Input::SetFreq(kani::any()),
             2 => Input::Packet,
@@ -366,6 +378,7 @@ mod proofs {
                 duration_ms: kani::any(),
             },
             14 => Input::StopCw,
+            15 => Input::SetTxPower(kani::any()),
             _ => Input::RxLost,
         }
     }
@@ -680,6 +693,37 @@ mod tests {
             let action = machine.step(Input::SetFreq(437_000_000), 0);
             assert!(matches!(action, Action::Retune(_) | Action::RejectCommand));
         }
+    }
+
+    #[test]
+    fn a_new_tx_power_while_listening_or_waiting_is_set_and_listens() {
+        let mut machine = Machine::new();
+        assert_eq!(
+            machine.step(Input::SetTxPower(-9), 0),
+            Action::SetTxPower(-9)
+        );
+        assert_eq!(machine.state(), State::Listening);
+        after_a_send(&mut machine, 0);
+        assert_eq!(
+            machine.step(Input::SetTxPower(22), 1),
+            Action::SetTxPower(22)
+        );
+        assert_eq!(machine.state(), State::Listening);
+    }
+
+    #[test]
+    fn a_failed_radio_or_a_carrier_rejects_a_tx_power_change() {
+        let mut machine = Machine::new();
+        machine.step(Input::StartCw { duration_ms: 2_000 }, 0);
+        assert_eq!(
+            machine.step(Input::SetTxPower(10), 1),
+            Action::RejectCommand
+        );
+        machine.step(Input::InitFailed, 2);
+        assert_eq!(
+            machine.step(Input::SetTxPower(10), 3),
+            Action::RejectCommand
+        );
     }
 
     #[test]

@@ -13,6 +13,8 @@ pub struct Board {
     pub chip_id: ChipId,
     /// The `SET_FREQ` range of the board's radio module, in hertz.
     pub frequency_range_hz: (u32, u32),
+    /// The `SET_TX_POWER` range of the board's radio module, in dBm.
+    pub tx_power_range_dbm: (i8, i8),
     /// Reboots into the chip's USB DFU bootloader, or `None` when the board has
     /// no remote way in: the control port then reports the request unsupported
     /// and never reboots.

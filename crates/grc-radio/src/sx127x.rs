@@ -293,6 +293,14 @@ where
         self.write_byte(reg::IRQ_FLAGS, 0xFF).await
     }
 
+    /// Writes the configured power's PA, DAC and over-current registers.
+    async fn write_power(&mut self) -> Result<(), Error> {
+        let (pa_config, pa_dac, ocp) = power_registers(self.config.tx_power_dbm);
+        self.write_byte(reg::PA_CONFIG, pa_config).await?;
+        self.write_byte(reg::PA_DAC, pa_dac).await?;
+        self.write_byte(reg::OCP, ocp).await
+    }
+
     fn validate_phy(phy: LoraPhy) -> Result<u8, Error> {
         let bandwidth = bandwidth_code(phy.bandwidth).ok_or(Error::Unsupported)?;
         if !(7..=12).contains(&phy.spreading_factor) {
@@ -338,10 +346,7 @@ where
         self.set_mode(MODE_STANDBY).await?;
         let hz = self.config.frequency_hz;
         self.set_carrier(hz).await?;
-        let (pa_config, pa_dac, ocp) = power_registers(self.config.tx_power_dbm);
-        self.write_byte(reg::PA_CONFIG, pa_config).await?;
-        self.write_byte(reg::PA_DAC, pa_dac).await?;
-        self.write_byte(reg::OCP, ocp).await?;
+        self.write_power().await?;
         // Explicit header.
         let modem1 = (bandwidth << 4) | (phy.coding_rate.code() << 1);
         self.write_byte(reg::MODEM_CONFIG1, modem1).await?;
@@ -445,6 +450,19 @@ where
             .await?;
         self.write_byte(reg::MODEM_CONFIG3, modem_config3(phy))
             .await
+    }
+
+    fn tx_power_dbm(&self) -> i8 {
+        self.config.tx_power_dbm
+    }
+
+    async fn set_tx_power(&mut self, dbm: i8) -> Result<(), Error> {
+        // Recorded first: if a write below fails the chip may or may not use
+        // it, and the caller sets one it knows.
+        self.config.tx_power_dbm = dbm;
+        self.ensure_lora().await?;
+        self.set_mode(MODE_STANDBY).await?;
+        self.write_power().await
     }
 
     async fn start_rx(&mut self) -> Result<(), Error> {
