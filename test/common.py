@@ -157,6 +157,29 @@ def command_peer(stick: bench.Stick, opcode: int, args: bytes, name: str) -> Non
     raise AssertionError(f"stick {stick.role} did not complete {name} within 5s")
 
 
+_LAST_RSSI_CHANNEL_ID = 0x10017003
+
+
+def peer_last_rssi(stick: bench.Stick, send) -> list[int]:
+    """Every LastRssi value, in dBm, that a stick the GDS is not attached to
+    reports on its control port while `send()` runs and for a second after.
+    LastRssi goes out on change only, so a packet as loud as the last one
+    adds nothing."""
+    packet = re.compile(
+        re.escape(struct.pack(">HI", 1, _LAST_RSSI_CHANNEL_ID)) + rb".{11}(..)",
+        re.DOTALL,
+    )
+    ports = bench.wait_for_ports(stick)
+    with serial.Serial(port=ports.control, timeout=0.2) as ctrl:
+        ctrl.reset_input_buffer()
+        buf = bytearray()
+        send()
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            buf.extend(ctrl.read(_TM_FRAME_LEN))
+    return [struct.unpack(">h", m.group(1))[0] for m in packet.finditer(buf)]
+
+
 def assert_version_matches(fprime_test_api, stick: bench.Stick) -> None:
     """Send VERSION and verify events and telemetry match the stick's ELF and board."""
     expected = bench.firmware_version(bench.elf(stick))

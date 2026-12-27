@@ -1,7 +1,6 @@
 """These tests require two flashed boards connected to the PC."""
 
 import statistics
-import struct
 import time
 
 import pytest
@@ -13,8 +12,8 @@ from common import (
     assert_no_warnings,
     assert_tx_timeout_recovers,
     assert_version_matches,
-    command_peer,
     max_size_tc_frame,
+    peer_last_rssi,
     restart_and_reopen,
     set_peer_spreading_factor,
     tc_frame,
@@ -345,55 +344,45 @@ def test_send_failure_reports_timeout_and_recovers(
     )
 
 
-def _rssi_heard_from_two(fprime_test_api, data_port_one, data_port_two, label):
-    """The median LastRssi stick one reports for three frames from stick two.
-    LastRssi goes out on change only, so the latest value in the history is
-    the one the last frame left; with none yet, it never changed."""
-    rssis = []
-    for i in range(3):
-        sent = tc_frame(f"{label}-{i}".encode())
-        data_port_two.write(sent)
-        assert data_port_one.read(len(sent)) == sent
-        time.sleep(0.5)
-        heard = [
-            ch.get_val()
-            for ch in fprime_test_api.get_telemetry_test_history().retrieve()
-            if ch.template.get_full_name() == "ReferenceDeployment.uhf.LastRssi"
-        ]
-        assert heard or rssis, "stick one reported no LastRssi"
-        rssis.append(heard[-1] if heard else rssis[-1])
-    return statistics.median(rssis)
+def _rssi_two_hears(data_port_one, data_port_two, two, label):
+    """The median LastRssi stick two reports for three frames from stick one.
+    Stick two runs the latest release, so this reads its control port, not
+    the GDS."""
+    sent = [tc_frame(f"{label}-{i}".encode()) for i in range(3)]
+
+    def send():
+        for frame in sent:
+            data_port_one.write(frame)
+            assert data_port_two.read(len(frame)) == frame
+
+    heard = peer_last_rssi(two, send)
+    assert heard, f"stick two reported no LastRssi for the {label} frames"
+    return statistics.median(heard[-3:])
 
 
 def test_tx_power_changes_the_rssi_the_other_stick_hears(
     fprime_test_api, data_port_one, data_port_two, sticks
 ):
     """SET_TX_POWER changes what goes on the air, not only what is reported:
-    stick one hears stick two at least 10 dB louder at the top of its range
+    stick two hears stick one at least 10 dB louder at the top of its range
     than at the bottom (a 31 dB step on the E22, 15 dB on the v1)."""
-    two = sticks["two"]
-    low, high = tx_power_range_dbm(two)
-    opcode = fprime_test_api.translate_command_name(
-        "ReferenceDeployment.uhf.SET_TX_POWER"
-    )
-
-    def set_power(dbm):
-        command_peer(two, opcode, struct.pack(">b", dbm), f"SET_TX_POWER({dbm})")
-
+    low, high = tx_power_range_dbm(sticks["one"])
+    rssi = {}
     try:
-        set_power(low)
-        quiet = _rssi_heard_from_two(
-            fprime_test_api, data_port_one, data_port_two, "low"
-        )
-        set_power(high)
-        loud = _rssi_heard_from_two(
-            fprime_test_api, data_port_one, data_port_two, "high"
-        )
-        assert loud - quiet >= 10, f"RSSI {quiet} dBm at {low} dBm, {loud} at {high}"
+        for dbm in (low, high):
+            fprime_test_api.send_and_assert_command(
+                "ReferenceDeployment.uhf.SET_TX_POWER", [dbm], timeout=2
+            )
+            rssi[dbm] = _rssi_two_hears(
+                data_port_one, data_port_two, sticks["two"], f"power{dbm}"
+            )
+        assert rssi[high] - rssi[low] >= 10, f"RSSI by power: {rssi}"
     finally:
         # A stick without a probe is not reset between tests: end it at the
         # top of its range, the E22's boot power.
-        set_power(high)
+        fprime_test_api.send_and_assert_command(
+            "ReferenceDeployment.uhf.SET_TX_POWER", [high], timeout=2
+        )
         assert_no_warnings(fprime_test_api)
 
 

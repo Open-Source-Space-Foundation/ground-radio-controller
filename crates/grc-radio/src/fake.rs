@@ -285,6 +285,17 @@ mod tests {
     use futures_executor::block_on;
 
     #[test]
+    fn it_keeps_the_power_it_was_set_to_and_fails_once_when_told() {
+        let mut radio = FakeRadio::new();
+        assert_eq!(radio.tx_power_dbm(), BOOT_TX_POWER_DBM);
+        radio.fail_set_tx_power_to = Some(-9);
+        assert!(block_on(radio.set_tx_power(-9)).is_err());
+        assert_eq!(block_on(radio.set_tx_power(-9)), Ok(()));
+        assert_eq!(block_on(radio.set_tx_power(5)), Ok(()));
+        assert_eq!(radio.tx_power_dbm(), 5);
+    }
+
+    #[test]
     fn it_records_sends_and_hands_back_queued_packets() {
         let mut radio = FakeRadio::new();
         block_on(radio.send(&[1, 2, 3])).ok();

@@ -316,6 +316,12 @@ fn a_new_tx_power_is_sent_as_tx_params_from_standby() {
 }
 
 #[test]
+fn the_e22_lets_the_operator_use_the_sx1268s_whole_power_range() {
+    // DS_SX1268 13.4.4: -9 to +22 dBm with the high-power PA.
+    assert_eq!(crate::e22_400m30s::TX_POWER_RANGE_DBM, (-9, 22));
+}
+
+#[test]
 fn a_tx_power_outside_the_sx1268_range_is_clamped_to_it() {
     let bus = Bus::default();
     let mut radio = radio(&bus);
