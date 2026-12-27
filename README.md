@@ -90,7 +90,7 @@ matching `dictionary.json`. The commands you use most:
   E22's own amplifier adds about 8 dB, so 22 is about 30 dBm at the antenna.
   The v1 boots at 20 dBm, above its command range: 20 dBm on PA_BOOST is a
   1 % duty mode the SX1276 cannot hold for CW, so only a restart returns to it.
-  `GET_TX_POWER` reads it back as a `TxPower` event.
+  `GET_TX_POWER` reads it back as a `TxPower` event and channel.
 - `CdhCore.fatalHandler.RESTART` warm-restarts the stick back to its boot
   defaults. It returns no command response because the stick resets.
 
@@ -192,7 +192,7 @@ v2.x intentionally omits these F Prime v1.x components and services:
   `PRM_SAVE`, and no runtime parameters for bandwidth, coding rate, preamble,
   or sync word. Bandwidth (`125 kHz`), coding rate (`4/5`), preamble (`8`),
   and private sync word stay fixed. Use `SET_SPREADING_FACTOR` for SF7 or SF8
-  and `SET_TX_POWER` for the TX power at run time (ADR 0007).
+  (ADR 0007) and `SET_TX_POWER` for the TX power at run time.
 - **Command dispatcher extras:** No `CMD_NO_OP_STRING`, `CMD_TEST_CMD_1`, or
   `CMD_CLEAR_EVENT_THROTTLE`.
 - **Event filters, periodic telemetry, and text logs:** No `CdhCore.events`

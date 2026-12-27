@@ -295,8 +295,13 @@ where
 
     /// Writes the configured power, clamped to the SX1268's -9 to +22 dBm,
     /// with a 200 us ramp.
+    /// The power the chip takes: the setting clamped to the SX1268's range.
+    fn chip_dbm(&self) -> i8 {
+        self.config.tx_power_dbm.clamp(-9, 22)
+    }
+
     async fn tx_params(&mut self) -> Result<(), Error> {
-        let dbm = self.config.tx_power_dbm.clamp(-9, 22);
+        let dbm = self.chip_dbm();
         self.command(&[
             op::SET_TX_PARAMS,
             u8::from_be_bytes(dbm.to_be_bytes()),
@@ -462,7 +467,7 @@ where
     }
 
     fn tx_power_dbm(&self) -> i8 {
-        self.config.tx_power_dbm
+        self.chip_dbm()
     }
 
     async fn set_tx_power(&mut self, dbm: i8) -> Result<(), Error> {

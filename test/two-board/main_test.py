@@ -364,19 +364,21 @@ def test_tx_power_changes_the_rssi_the_other_stick_hears(
     fprime_test_api, data_port_one, data_port_two, sticks
 ):
     """SET_TX_POWER changes what goes on the air, not only what is reported:
-    stick two hears stick one at least 10 dB louder at the top of its range
-    than at the bottom (a 31 dB step on the E22, 15 dB on the v1)."""
+    stick two hears stick one at least 10 dB louder after a 15 dB step up
+    from the bottom of its range. The step stays low so a bench with little
+    attenuation does not saturate stick two's RSSI."""
     low, high = tx_power_range_dbm(sticks["one"])
+    louder = low + 15
     rssi = {}
     try:
-        for dbm in (low, high):
+        for dbm in (low, louder):
             fprime_test_api.send_and_assert_command(
                 "ReferenceDeployment.uhf.SET_TX_POWER", [dbm], timeout=2
             )
             rssi[dbm] = _rssi_two_hears(
                 data_port_one, data_port_two, sticks["two"], f"power{dbm}"
             )
-        assert rssi[high] - rssi[low] >= 10, f"RSSI by power: {rssi}"
+        assert rssi[louder] - rssi[low] >= 10, f"RSSI by power: {rssi}"
     finally:
         # A stick without a probe is not reset between tests: end it at the
         # top of its range, the E22's boot power.

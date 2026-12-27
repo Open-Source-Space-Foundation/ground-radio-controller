@@ -551,7 +551,7 @@ fn a_new_tx_power_is_written_to_the_pa_registers() {
             chip.get(reg::PA_DAC),
             chip.get(reg::OCP)
         ),
-        power_registers(5)
+        (0x83, 0x84, 0x2B)
     );
     assert_eq!(radio.tx_power_dbm(), 5);
 }

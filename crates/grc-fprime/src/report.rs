@@ -715,8 +715,8 @@ mod tests {
         assert_eq!(event::CONTINUOUS_WAVE_CHANGED.id, 0x1001_7008);
         assert_eq!(event::CONTINUOUS_WAVE_REJECTED.id, 0x1001_7009);
         assert_eq!(channel::CONTINUOUS_WAVE_ACTIVE.id, 0x1001_7006);
-        // 0x1001700D and 0x1001700E are free in the v1 F Prime dictionary too,
-        // so a v1-dictionary GDS cannot reach them by another name.
+        // 0x1001700D and 0x1001700E are also free in the F Prime v1.1.7
+        // dictionary (checked by hand; this test covers only this one).
         assert_eq!(
             opcode_of("ReferenceDeployment.uhf.SET_TX_POWER"),
             0x1001_700D

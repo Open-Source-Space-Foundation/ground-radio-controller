@@ -326,7 +326,9 @@ fn a_tx_power_outside_the_sx1268_range_is_clamped_to_it() {
     let bus = Bus::default();
     let mut radio = radio(&bus);
     block_on(radio.set_tx_power(30)).unwrap();
+    assert_eq!(radio.tx_power_dbm(), 22);
     block_on(radio.set_tx_power(-20)).unwrap();
+    assert_eq!(radio.tx_power_dbm(), -9);
     let params: Vec<_> = written(&bus).into_iter().filter(|w| w[0] == 0x8E).collect();
     assert_eq!(params, [vec![0x8E, 22, 0x04], vec![0x8E, 0xF7, 0x04]]);
 }
