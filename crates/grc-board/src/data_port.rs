@@ -102,18 +102,7 @@ pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, bus: &Bu
     loop {
         let packet = bus.downlink.receive().await;
         let bytes = packet.bytes.get(..packet.len).unwrap_or(&[]);
-        let mut written = true;
-        for chunk in bytes.chunks(PACKET) {
-            if port.write_packet(chunk).await.is_err() {
-                written = false;
-                break;
-            }
-        }
-        // A packet that fills its last USB packet needs a zero-length packet
-        // to end the transfer (see `control_port::write_frame`).
-        if written && !bytes.is_empty() && bytes.len() % PACKET == 0 {
-            written = port.write_packet(&[]).await.is_ok();
-        }
+        let written = crate::usb::write(&mut port, bytes).await;
         if written {
             bus.delivered.signal(());
         }

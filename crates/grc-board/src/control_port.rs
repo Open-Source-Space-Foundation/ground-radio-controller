@@ -16,9 +16,6 @@ use grc_stick::control::{Control, Effect, RadioOp, Report};
 use grc_stick::downlink::Downlink;
 
 const PACKET: usize = 64;
-/// The most a USB transfer carries. macOS 27's CDC driver is reported to drop
-/// transfers over 1019 bytes, so a 1024-byte TM frame goes out as two.
-const TRANSFER: usize = 8 * PACKET;
 
 /// The SCID in a TC frame's first two header bytes.
 fn scid_of(frame: &[u8]) -> Option<u16> {
@@ -159,20 +156,7 @@ async fn write_frame<D: Driver<'static>>(
     port: &mut Sender<'static, D>,
     frame: &[u8; TM_FRAME_LEN],
 ) -> bool {
-    for transfer in frame.chunks(TRANSFER) {
-        for chunk in transfer.chunks(PACKET) {
-            if port.write_packet(chunk).await.is_err() {
-                return false;
-            }
-        }
-        // Each transfer is a whole number of packets, so a zero-length packet
-        // ends it. Without one the host sees a single endless transfer, and
-        // macOS 27's CDC driver delivers nothing (Borrego, 2026-12-27).
-        if port.write_packet(&[]).await.is_err() {
-            return false;
-        }
-    }
-    true
+    crate::usb::write(port, frame).await
 }
 
 /// Moves what is queued into the frame, so the frame carries
@@ -248,8 +232,9 @@ pub async fn transmit<D: Driver<'static>>(
             Either3::First(Report::Event(event)) => {
                 if downlink.record_event(&event, now()).is_err() {
                     if let Some(frame) = downlink.take_frame(now()) {
-                        // The host is gone or not reading: the frame is dropped, never half-sent twice.
-                        let _dropped = write_frame(&mut port, frame).await;
+                        // Waits for a host that is not reading. A failed write
+                        // leaves the frame part sent; it is never sent again.
+                        let _sent = write_frame(&mut port, frame).await;
                     }
                     // The frame is empty now, so this fits.
                     let _retry = downlink.record_event(&event, now());
@@ -258,8 +243,9 @@ pub async fn transmit<D: Driver<'static>>(
             Either3::First(Report::Telemetry(value)) => downlink.record_telemetry(value, now()),
             Either3::Second(()) => {
                 if let Some(frame) = downlink.take_frame(now()) {
-                    // The host is gone or not reading: the frame is dropped, never half-sent twice.
-                    let _dropped = write_frame(&mut port, frame).await;
+                    // Waits for a host that is not reading. A failed write
+                    // leaves the frame part sent; it is never sent again.
+                    let _sent = write_frame(&mut port, frame).await;
                 }
             }
             Either3::Third(kind) => {
@@ -274,7 +260,7 @@ pub async fn transmit<D: Driver<'static>>(
                 drain_reports(&mut downlink, bus, now());
                 let flush = async {
                     if let Some(frame) = downlink.take_frame(now()) {
-                        // The host is gone or not reading: the frame is dropped, never half-sent twice.
+                        // An unread port blocks here; the deadline below ends the wait.
                         if write_frame(&mut port, frame).await {
                             // `write_packet` returns as soon as the frame's closing ZLP is
                             // queued; this one waits until the host ACKs it, and a brief settle

@@ -2,7 +2,7 @@
 //! stick's identity so the bench and the GDS find them unchanged.
 
 use defmt::info;
-use embassy_usb::class::cdc_acm::{CdcAcmClass, State};
+use embassy_usb::class::cdc_acm::{CdcAcmClass, Sender, State};
 use embassy_usb::driver::Driver;
 use embassy_usb::{Builder, Config, Handler, UsbDevice};
 use static_cell::StaticCell;
@@ -13,6 +13,37 @@ const VID: u16 = 0x0028;
 const PID: u16 = 0x000F;
 /// CDC ACM packet size on a full-speed bus.
 const PACKET: u16 = 64;
+/// The same, as a length.
+const PACKET_LEN: usize = PACKET as usize;
+/// The most one USB transfer to the host carries. macOS 27's CDC driver is
+/// reported to drop transfers over 1019 bytes, so a 1024-byte TM frame goes
+/// out as two.
+const MAX_TRANSFER: usize = 8 * PACKET_LEN;
+const _: () = assert!(MAX_TRANSFER.is_multiple_of(PACKET_LEN));
+
+/// The packets that carry `bytes` to the host: transfers of at most
+/// [`MAX_TRANSFER`] bytes, each a run of full packets and a short last one.
+/// A transfer that ends on a full packet gets a zero-length packet, or the
+/// host never sees it end: macOS 27 then delivers nothing (Borrego,
+/// 2026-12-27), though Linux does not notice.
+fn packets(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes.chunks(MAX_TRANSFER).flat_map(|transfer| {
+        let end = transfer.len().is_multiple_of(PACKET_LEN).then_some(&[][..]);
+        transfer.chunks(PACKET_LEN).chain(end)
+    })
+}
+
+/// Writes `bytes` to the host as [`packets`]. False if a packet could not be
+/// queued, which leaves part of `bytes` sent. A host that is not reading
+/// blocks the write; it does not fail it.
+pub async fn write<D: Driver<'static>>(port: &mut Sender<'static, D>, bytes: &[u8]) -> bool {
+    for packet in packets(bytes) {
+        if port.write_packet(packet).await.is_err() {
+            return false;
+        }
+    }
+    true
+}
 
 struct Events;
 
@@ -73,4 +104,46 @@ pub fn build<D: Driver<'static>>(
     let ctrl = CdcAcmClass::new(&mut builder, CTRL_STATE.init(State::new()), PACKET);
     let data = CdcAcmClass::new(&mut builder, DATA_STATE.init(State::new()), PACKET);
     (builder.build(), ctrl, data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::packets;
+
+    /// `packets` of `len` bytes has exactly the `expected` lengths.
+    fn assert_lengths(len: usize, expected: &[usize]) {
+        let bytes = [0_u8; 1024];
+        let mut got = packets(&bytes[..len]).map(<[u8]>::len);
+        for &want in expected {
+            assert_eq!(got.next(), Some(want));
+        }
+        assert_eq!(got.next(), None);
+    }
+
+    #[test]
+    fn a_tm_frame_goes_out_as_two_transfers_each_ended_by_a_zero_length_packet() {
+        assert_lengths(
+            1024,
+            &[
+                64, 64, 64, 64, 64, 64, 64, 64, 0, 64, 64, 64, 64, 64, 64, 64, 64, 0,
+            ],
+        );
+    }
+
+    #[test]
+    fn a_packet_that_fills_its_last_usb_packet_is_ended_by_a_zero_length_packet() {
+        assert_lengths(64, &[64, 0]);
+        assert_lengths(128, &[64, 64, 0]);
+    }
+
+    #[test]
+    fn a_short_last_packet_ends_the_transfer_by_itself() {
+        assert_lengths(100, &[64, 36]);
+        assert_lengths(252, &[64, 64, 64, 60]);
+    }
+
+    #[test]
+    fn nothing_is_sent_for_nothing() {
+        assert_lengths(0, &[]);
+    }
 }
