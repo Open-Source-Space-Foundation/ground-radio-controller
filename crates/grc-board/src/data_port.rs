@@ -109,6 +109,11 @@ pub async fn transmit<D: Driver<'static>>(mut port: Sender<'static, D>, bus: &Bu
                 break;
             }
         }
+        // A packet that fills its last USB packet needs a zero-length packet
+        // to end the transfer (see `control_port::write_frame`).
+        if written && !bytes.is_empty() && bytes.len() % PACKET == 0 {
+            written = port.write_packet(&[]).await.is_ok();
+        }
         if written {
             bus.delivered.signal(());
         }

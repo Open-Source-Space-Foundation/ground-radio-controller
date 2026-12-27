@@ -16,6 +16,9 @@ use grc_stick::control::{Control, Effect, RadioOp, Report};
 use grc_stick::downlink::Downlink;
 
 const PACKET: usize = 64;
+/// The most a USB transfer carries. macOS 27's CDC driver is reported to drop
+/// transfers over 1019 bytes, so a 1024-byte TM frame goes out as two.
+const TRANSFER: usize = 8 * PACKET;
 
 /// The SCID in a TC frame's first two header bytes.
 fn scid_of(frame: &[u8]) -> Option<u16> {
@@ -156,8 +159,16 @@ async fn write_frame<D: Driver<'static>>(
     port: &mut Sender<'static, D>,
     frame: &[u8; TM_FRAME_LEN],
 ) -> bool {
-    for chunk in frame.chunks(PACKET) {
-        if port.write_packet(chunk).await.is_err() {
+    for transfer in frame.chunks(TRANSFER) {
+        for chunk in transfer.chunks(PACKET) {
+            if port.write_packet(chunk).await.is_err() {
+                return false;
+            }
+        }
+        // Each transfer is a whole number of packets, so a zero-length packet
+        // ends it. Without one the host sees a single endless transfer, and
+        // macOS 27's CDC driver delivers nothing (Borrego, 2026-12-27).
+        if port.write_packet(&[]).await.is_err() {
             return false;
         }
     }
@@ -265,10 +276,10 @@ pub async fn transmit<D: Driver<'static>>(
                     if let Some(frame) = downlink.take_frame(now()) {
                         // The host is gone or not reading: the frame is dropped, never half-sent twice.
                         if write_frame(&mut port, frame).await {
-                            // `write_packet` returns as soon as the last 64-byte chunk is queued;
-                            // a ZLP waits until the host ACKs that chunk, and a brief settle lets
-                            // the host driver deliver the frame before the chip resets USB.
-                            let _zlp = port.write_packet(&[]).await;
+                            // `write_packet` returns as soon as the frame's closing ZLP is
+                            // queued; this one waits until the host ACKs it, and a brief settle
+                            // lets the host driver deliver the frame before the chip resets USB.
+                            let _acked = port.write_packet(&[]).await;
                             Timer::after_millis(100).await;
                         }
                     }
