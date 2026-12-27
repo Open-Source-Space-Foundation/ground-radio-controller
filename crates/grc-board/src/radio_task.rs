@@ -18,7 +18,7 @@ use grc_stick::config::{
 use grc_stick::control::{RadioOp, Report};
 use grc_stick::link::{build_packet, strip_header};
 use grc_stick::pool::Handle;
-use grc_stick::radio::{Action, Input, Machine};
+use grc_stick::radio::{Action, Input, Machine, State};
 use grc_stick::throttle::Throttle;
 
 /// Longest a send may take: more than the air time of the largest frame at
@@ -114,7 +114,6 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
     bus.report(Report::Telemetry(Telemetry::TransmitState(
         TransmitState::Enabled,
     )));
-    bus.report(Report::Telemetry(Telemetry::TxPower(stats.confirmed_dbm)));
     let mut started = false;
     for attempt in 0..RADIO_INIT_ATTEMPTS {
         if worked("init", radio.init().await) && worked("start_rx", radio.start_rx().await) {
@@ -125,7 +124,9 @@ pub async fn run<R: Radio>(mut radio: R, bus: &Bus, boot_hz: u32) -> ! {
             Timer::after_millis(RADIO_INIT_RETRY_MS).await;
         }
     }
-    if !started {
+    if started {
+        bus.report(Report::Telemetry(Telemetry::TxPower(stats.confirmed_dbm)));
+    } else {
         machine.step(Input::InitFailed, now_ms());
     }
     bus.report(Report::Telemetry(Telemetry::ContinuousWaveActive(
@@ -338,8 +339,12 @@ async fn handle_command<R: Radio>(
             change_link(radio, machine, stats, bus, req, Input::SetTxPower(dbm)).await
         }
         RadioOp::GetTxPower => {
-            report_tx_power(bus, stats.confirmed_dbm);
-            bus.radio_reply.signal((req.seq, true));
+            // A radio that never started took no power: there is none to report.
+            let started = machine.state() != State::Failed;
+            if started {
+                report_tx_power(bus, stats.confirmed_dbm);
+            }
+            bus.radio_reply.signal((req.seq, started));
         }
         RadioOp::SetTransmit(enabled) => {
             set_transmit(radio, machine, stats, bus, req.seq, enabled).await

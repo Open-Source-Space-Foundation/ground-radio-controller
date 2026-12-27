@@ -346,22 +346,22 @@ def test_send_failure_reports_timeout_and_recovers(
 
 
 def _rssi_heard_from_two(fprime_test_api, data_port_one, data_port_two, label):
-    """The median LastRssi stick one reports for three frames from stick two."""
+    """The median LastRssi stick one reports for three frames from stick two.
+    LastRssi goes out on change only, so the latest value in the history is
+    the one the last frame left; with none yet, it never changed."""
     rssis = []
     for i in range(3):
         sent = tc_frame(f"{label}-{i}".encode())
         data_port_two.write(sent)
         assert data_port_one.read(len(sent)) == sent
-        # LastRssi goes out on change only, so the latest value in the history
-        # is the one this frame left.
         time.sleep(0.5)
-        rssis.append(
-            [
-                ch.get_val()
-                for ch in fprime_test_api.get_telemetry_test_history().retrieve()
-                if ch.template.get_full_name() == "ReferenceDeployment.uhf.LastRssi"
-            ][-1]
-        )
+        heard = [
+            ch.get_val()
+            for ch in fprime_test_api.get_telemetry_test_history().retrieve()
+            if ch.template.get_full_name() == "ReferenceDeployment.uhf.LastRssi"
+        ]
+        assert heard or rssis, "stick one reported no LastRssi"
+        rssis.append(heard[-1] if heard else rssis[-1])
     return statistics.median(rssis)
 
 

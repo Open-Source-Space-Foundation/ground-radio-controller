@@ -655,7 +655,7 @@
       "opcode" : 268529678,
       "formalParams" : [
       ],
-      "annotation" : "Report the transmit power in use as a TxPower event and channel"
+      "annotation" : "Report the transmit power in use as a TxPower event"
     },
     {
       "name" : "ReferenceDeployment.bootloaderTrigger.ARM_BOOTLOADER",

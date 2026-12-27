@@ -116,3 +116,16 @@ fn get_tx_power_reports_the_confirmed_power_not_a_refused_one() {
     assert_eq!(answer(RadioOp::SetTxPower(0)), (false, vec![]));
     assert_eq!(answer(RadioOp::GetTxPower), (true, power(10)));
 }
+
+#[test]
+fn a_radio_that_never_started_reports_no_power_and_fails_get_tx_power() {
+    let _clock = serial();
+    let bus = Bus::new();
+    let mut fake = FakeRadio::new();
+    fake.fail_init = u8::MAX;
+    let radio = RefCell::new(fake);
+    send_request(&bus, 3, RadioOp::GetTxPower, u64::MAX);
+    run_shared(&radio, &bus, 4, 200);
+    assert_eq!(bus.radio_reply.try_take(), Some((3, false)));
+    assert_eq!(tx_power_reports(&drain_reports(&bus)), []);
+}

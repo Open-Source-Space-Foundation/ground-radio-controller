@@ -170,7 +170,7 @@ passive component Radio {
   @ persisted. It is the chip's drive level: the E22's PA adds about 8 dB.
   sync command SET_TX_POWER(dbm: I8) opcode 0xD
 
-  @ Report the transmit power in use as a TxPower event and channel
+  @ Report the transmit power in use as a TxPower event
   sync command GET_TX_POWER opcode 0xE
 
   @ Event to indicate configuration failure
