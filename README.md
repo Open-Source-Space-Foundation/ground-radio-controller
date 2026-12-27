@@ -88,6 +88,8 @@ matching `dictionary.json`. The commands you use most:
   the E22 sticks (v2, v3, v5e), 2 to 17 on the v1. The stick boots at full
   power and does not remember the choice. This is the chip's drive level: the
   E22's own amplifier adds about 8 dB, so 22 is about 30 dBm at the antenna.
+  The v1 boots at 20 dBm, above its command range: 20 dBm on PA_BOOST is a
+  1 % duty mode the SX1276 cannot hold for CW, so only a restart returns to it.
   `GET_TX_POWER` reads it back as a `TxPower` event.
 - `CdhCore.fatalHandler.RESTART` warm-restarts the stick back to its boot
   defaults. It returns no command response because the stick resets.
