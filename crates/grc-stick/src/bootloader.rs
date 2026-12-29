@@ -114,6 +114,9 @@ mod proofs {
     }
 
     /// A stick with no key never enters the bootloader, whatever the commands.
+    ///
+    /// Source: project policy (no datasheet basis): arm-then-trigger entry,
+    /// docs/adr/0008-embassy-boot-dfu.md.
     #[kani::proof]
     #[kani::unwind(4)]
     fn a_stick_without_a_key_never_enters() {
@@ -126,6 +129,9 @@ mod proofs {
 
     /// Entering takes the right key on a trigger that follows an arm with the
     /// right key by no more than the window.
+    ///
+    /// Source: project policy (no datasheet basis): arm-then-trigger entry,
+    /// docs/adr/0008-embassy-boot-dfu.md.
     #[kani::proof]
     fn entering_needs_the_key_and_an_open_window() {
         let expected: u32 = kani::any();
@@ -144,6 +150,9 @@ mod proofs {
     }
 
     /// Confirming requires a non-zero key that matches the board's key.
+    ///
+    /// Source: project policy (no datasheet basis): arm-then-trigger entry,
+    /// docs/adr/0008-embassy-boot-dfu.md.
     #[kani::proof]
     fn confirming_requires_a_nonzero_matching_key() {
         let expected: u32 = kani::any();
@@ -157,6 +166,9 @@ mod proofs {
 
     /// Any command, right or wrong, leaves the stick unarmed after a trigger,
     /// so a second trigger never enters.
+    ///
+    /// Source: project policy (no datasheet basis): arm-then-trigger entry,
+    /// docs/adr/0008-embassy-boot-dfu.md.
     #[kani::proof]
     fn a_trigger_always_disarms() {
         let mut boot = Bootloader::new(kani::any());

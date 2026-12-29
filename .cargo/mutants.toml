@@ -1,4 +1,7 @@
 # Exclude Kani proof harnesses gated behind #[cfg(kani)]. They are never
 # compiled under normal test runs, so mutating them produces false "missed"
-# results.
+# results. `exclude_re` catches inline `mod proofs { ... }` blocks;
+# `exclude_globs` catches out-of-line `proofs.rs` modules (whose mutants do
+# not carry a `proofs::` prefix in `cargo mutants --list`).
+exclude_globs = ["**/proofs.rs", "**/proofs/**/*.rs"]
 exclude_re = ["\\bproofs::"]

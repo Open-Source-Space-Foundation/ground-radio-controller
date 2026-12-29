@@ -29,7 +29,7 @@ fmt: ## Lint and format files
 GRC_VERSION ?= $(shell git rev-parse HEAD)$(shell git diff --quiet HEAD -- . || echo -dirty)
 export GRC_VERSION
 
-.PHONY: rust-check rust-test rust-build rust-run rust-repro rust-no-panic rust-miri rust-fuzz rust-kani
+.PHONY: rust-check rust-test rust-build rust-run rust-repro rust-no-panic rust-miri rust-fuzz rust-kani rust-kani-slow
 rust-check: ## Format, lint and document the Rust workspace
 	cargo fmt --check
 	# A plain cargo command runs the portable crates (`default-members` in
@@ -61,8 +61,17 @@ rust-miri: ## Run the Rust tests under Miri (pinned nightly from the flake)
 rust-fuzz: ## Fuzz the TC detector and the command decoder
 	scripts/fuzz.sh "$${FUZZ_SECONDS:-60}"
 
-rust-kani: ## Run the Kani proofs (Kani from the flake)
+# The driver proofs over init and a packet read take 7 to 13 minutes each, so
+# they run nightly.
+KANI_SLOW := init_never_keys_rf a_packet_read_never_keys_rf
+KANI_RADIO = $(shell grep -A2 'kani::proof' crates/grc-radio/src/sx126x/proofs.rs | sed -n 's/^fn \([a-z0-9_]*\).*/\1/p')
+
+rust-kani: ## Run the Kani proofs but the slow ones (Kani from the flake)
 	cargo-kani -p grc-stick
+	cargo-kani -p grc-radio $(foreach h,$(filter-out $(KANI_SLOW),$(KANI_RADIO)),--harness $(h))
+
+rust-kani-slow: ## Run the slow Kani proofs (nightly)
+	cargo-kani -p grc-radio $(foreach h,$(KANI_SLOW),--harness $(h))
 
 rust-test: ## Run the Rust tests on the host
 	cargo nextest run

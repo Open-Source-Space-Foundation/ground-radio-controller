@@ -309,7 +309,7 @@ jobs:
           key: cargo-kani-${{ runner.os }}-${{ hashFiles('flake.lock', 'Cargo.lock') }}
           restore-keys: |
             cargo-kani-${{ runner.os }}-
-      - run: nix develop -c make rust-kani
+      - run: nix develop .#kani -c make rust-kani
 
   fuzz:
     name: fuzz
