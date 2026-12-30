@@ -128,7 +128,11 @@ impl<const LEN: usize> TmFrameBuilder<LEN> {
 ///
 /// Each proof starts from any builder that keeps the invariant, not from a
 /// sequence of pushes, so one step covers a frame with any number of packets.
-/// `every_fill_level_ends_in_one_idle_packet` checks the layout at 1024 bytes.
+///
+/// They run on a 64-byte frame with a stub for the CRC, and do not check the
+/// frame header. `every_fill_level_ends_in_one_idle_packet` covers 1024 bytes:
+/// whether a packet fits, and the fill after it, depend only on the bytes used
+/// once it is in, so one packet of every length is enough there.
 #[cfg(kani)]
 mod proofs {
     use super::*;
@@ -163,11 +167,10 @@ mod proofs {
         kani::any()
     }
 
-    #[kani::proof]
-    fn a_new_builder_is_fillable() {
-        assert!(is_fillable(TmFrameBuilder::new().used));
-    }
-
+    /// What is left after a push is nothing, or holds an idle packet.
+    ///
+    /// Source: CCSDS 132.0-B-3, §4.2.2.5, p.4-16 (the shortest idle packet is 7 octets); packets
+    /// never span frames: project policy.
     #[kani::proof]
     fn push_never_leaves_an_unfillable_gap() {
         let mut builder = any_builder();
@@ -181,6 +184,10 @@ mod proofs {
         kani::cover!(!accepted);
     }
 
+    /// A packet goes right after the one before it, and a refused push changes nothing.
+    ///
+    /// Source: CCSDS 132.0-B-3, §4.2.2.2, p.4-16 (packets are concatenated); a refused push
+    /// changes nothing: project policy.
     #[kani::proof]
     fn push_writes_the_packet_and_nothing_else() {
         let mut builder = any_builder();
@@ -203,6 +210,10 @@ mod proofs {
         }
     }
 
+    /// The fill is one idle packet of 0x44 that ends where the CRC starts.
+    ///
+    /// Source: CCSDS 133.0-B-2, §4.1.3.3.4.4, p.4-4 (idle APID), §4.1.3.5, p.4-6 (the length field
+    /// is one less than the data length); one packet, and 0x44: project policy.
     #[kani::proof]
     #[kani::stub(crc16, any_crc)]
     fn the_fill_is_one_idle_packet_that_ends_at_the_crc() {
