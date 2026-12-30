@@ -23,9 +23,12 @@ const FHP_IDLE: u16 = 0x07FE;
 ///
 /// Packets never span frames. `push` refuses a packet that does not fit, and
 /// the caller finishes the frame and pushes it again.
+///
+/// `LEN` is always `TM_FRAME_LEN` on the stick. The Kani proofs use a short
+/// frame, because they do not finish on 1024 bytes.
 #[derive(Debug)]
-pub struct TmFrameBuilder {
-    frame: [u8; TM_FRAME_LEN],
+pub struct TmFrameBuilder<const LEN: usize = TM_FRAME_LEN> {
+    frame: [u8; LEN],
     used: usize,
     frame_count: u8,
 }
@@ -46,7 +49,9 @@ impl TmFrameBuilder {
             frame_count: 0,
         }
     }
+}
 
+impl<const LEN: usize> TmFrameBuilder<LEN> {
     /// Bytes of packet data in the frame being built.
     #[must_use]
     pub const fn used(&self) -> usize {
@@ -60,7 +65,7 @@ impl TmFrameBuilder {
     }
 
     const fn capacity() -> usize {
-        TM_FRAME_LEN - HEADER_LEN - TRAILER_LEN
+        LEN.saturating_sub(HEADER_LEN).saturating_sub(TRAILER_LEN)
     }
 
     /// Appends a packet. Returns false, and changes nothing, when it does not
@@ -84,7 +89,7 @@ impl TmFrameBuilder {
 
     /// Completes the frame: header, fill, CRC. Returns it and starts the next
     /// one, with the frame count advanced.
-    pub fn finish(&mut self) -> &[u8; TM_FRAME_LEN] {
+    pub fn finish(&mut self) -> &[u8; LEN] {
         let [scid_hi, scid_lo] = ((SCID << 4) | (u16::from(VCID) << 1)).to_be_bytes();
         let fhp = if self.used == 0 { FHP_IDLE } else { 0 };
         // Segment length ID 0b11 (no segmentation), no secondary header.
@@ -95,7 +100,7 @@ impl TmFrameBuilder {
             dst.copy_from_slice(&header);
         }
         let fill_from = HEADER_LEN.saturating_add(self.used);
-        let crc_at = TM_FRAME_LEN.saturating_sub(TRAILER_LEN);
+        let crc_at = LEN.saturating_sub(TRAILER_LEN);
         if let Some(fill) = self.frame.get_mut(fill_from..crc_at) {
             // `push` keeps the gap at 0 or at least 7 bytes, so it always holds
             // an idle packet: header, then 0x44 for the rest.
@@ -116,6 +121,121 @@ impl TmFrameBuilder {
         self.used = 0;
         self.frame_count = self.frame_count.wrapping_add(1);
         &self.frame
+    }
+}
+
+/// Kani proofs of the frame layout: `cargo kani -p grc-ccsds -Z stubbing`.
+///
+/// Each proof starts from any builder that keeps the invariant, not from a
+/// sequence of pushes, so one step covers a frame with any number of packets.
+///
+/// They run on a 64-byte frame with a stub for the CRC, and do not check the
+/// frame header. `every_fill_level_ends_in_one_idle_packet` covers 1024 bytes:
+/// whether a packet fits, and the fill after it, depend only on the bytes used
+/// once it is in, so one packet of every length is enough there.
+#[cfg(kani)]
+mod proofs {
+    use super::*;
+
+    const LEN: usize = 64;
+    type Builder = TmFrameBuilder<LEN>;
+
+    /// The invariant: after `used` bytes there is room for an idle packet, or
+    /// no room at all.
+    fn is_fillable(used: usize) -> bool {
+        used == Builder::capacity() || used.saturating_add(MIN_PACKET) <= Builder::capacity()
+    }
+
+    fn any_builder() -> Builder {
+        let used = kani::any();
+        kani::assume(is_fillable(used));
+        Builder {
+            frame: kani::any(),
+            used,
+            frame_count: kani::any(),
+        }
+    }
+
+    fn any_index() -> usize {
+        let at = kani::any();
+        kani::assume(at < LEN);
+        at
+    }
+
+    /// Any CRC, so the layout is proved without the loop over the frame.
+    fn any_crc(_: &[u8]) -> u16 {
+        kani::any()
+    }
+
+    /// What is left after a push is nothing, or holds an idle packet.
+    ///
+    /// Source: CCSDS 132.0-B-3, §4.2.2.5, p.4-16 (the shortest idle packet is 7 octets); packets
+    /// never span frames: project policy.
+    #[kani::proof]
+    fn push_never_leaves_an_unfillable_gap() {
+        let mut builder = any_builder();
+        let used = builder.used;
+        let packet: [u8; LEN] = kani::any();
+        let packet = kani::slice::any_slice_of_array(&packet);
+        let accepted = builder.push(packet);
+        assert!(is_fillable(builder.used));
+        assert!(accepted == is_fillable(used + packet.len()));
+        kani::cover!(accepted);
+        kani::cover!(!accepted);
+    }
+
+    /// A packet goes right after the one before it, and a refused push changes nothing.
+    ///
+    /// Source: CCSDS 132.0-B-3, §4.2.2.2, p.4-16 (packets are concatenated); a refused push
+    /// changes nothing: project policy.
+    #[kani::proof]
+    fn push_writes_the_packet_and_nothing_else() {
+        let mut builder = any_builder();
+        let (used, frame_count) = (builder.used, builder.frame_count);
+        let at = any_index();
+        let before = builder.frame[at];
+        let packet: [u8; LEN] = kani::any();
+        let packet = kani::slice::any_slice_of_array(&packet);
+        let added = if builder.push(packet) {
+            packet.len()
+        } else {
+            0
+        };
+        assert!(builder.used == used + added && builder.frame_count == frame_count);
+        let start = HEADER_LEN + used;
+        if at >= start && at < start + added {
+            assert!(builder.frame[at] == packet[at - start]);
+        } else {
+            assert!(builder.frame[at] == before);
+        }
+    }
+
+    /// The fill is one idle packet of 0x44 that ends where the CRC starts.
+    ///
+    /// Source: CCSDS 133.0-B-2, §4.1.3.3.4.4, p.4-4 (idle APID), §4.1.3.5, p.4-6 (the length field
+    /// is one less than the data length); one packet, and 0x44: project policy.
+    #[kani::proof]
+    #[kani::stub(crc16, any_crc)]
+    fn the_fill_is_one_idle_packet_that_ends_at_the_crc() {
+        let mut builder = any_builder();
+        let start = HEADER_LEN + builder.used;
+        let crc_at = LEN - TRAILER_LEN;
+        let at = any_index();
+        let before = builder.frame[at];
+        let frame = builder.finish();
+        if start < crc_at {
+            assert!(frame[start..start + 4] == [0x07, 0xFF, 0xC0, 0x00]);
+            let token = u16::from_be_bytes([frame[start + 4], frame[start + 5]]);
+            assert!(start + HEADER_LEN_PACKET + usize::from(token) + 1 == crc_at);
+        }
+        if at >= HEADER_LEN && at < start {
+            assert!(frame[at] == before);
+        }
+        if at >= start + HEADER_LEN_PACKET && at < crc_at {
+            assert!(frame[at] == FILL);
+        }
+        kani::cover!(start == crc_at);
+        kani::cover!(start + MIN_PACKET == crc_at);
     }
 }
 
@@ -208,5 +328,28 @@ mod tests {
         assert!(builder.push(&[1]));
         let _frame = builder.finish();
         assert!(builder.is_empty());
+    }
+
+    #[test]
+    fn every_fill_level_ends_in_one_idle_packet() {
+        let capacity = TM_FRAME_LEN - HEADER_LEN - TRAILER_LEN;
+        let crc_at = TM_FRAME_LEN - TRAILER_LEN;
+        for len in 0..=TM_FRAME_LEN {
+            let mut builder = TmFrameBuilder::new();
+            let fits = len == capacity || len + MIN_PACKET <= capacity;
+            assert_eq!(builder.push(&vec![0xA5; len]), fits, "{len}");
+            if !fits {
+                continue;
+            }
+            let frame = builder.finish();
+            assert!(is_valid(frame), "{len}");
+            let (packet, idle) = frame[HEADER_LEN..crc_at].split_at(len);
+            assert!(packet.iter().all(|b| *b == 0xA5), "{len}");
+            if let Some((head, data)) = idle.split_at_checked(HEADER_LEN_PACKET) {
+                let token = u16::try_from(data.len() - 1).unwrap().to_be_bytes();
+                assert_eq!(head, [0x07, 0xFF, 0xC0, 0x00, token[0], token[1]]);
+                assert!(data.iter().all(|b| *b == FILL), "{len}");
+            }
+        }
     }
 }
