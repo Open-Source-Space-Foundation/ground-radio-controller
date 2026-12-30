@@ -63,6 +63,8 @@ rust-fuzz: ## Fuzz the TC detector and the command decoder
 
 rust-kani: ## Run the Kani proofs (Kani from the flake)
 	cargo-kani -p grc-stick
+	# Stubbing replaces the CRC, whose loop over the frame is slow to prove.
+	cargo-kani -p grc-ccsds -Z stubbing
 
 rust-test: ## Run the Rust tests on the host
 	cargo nextest run
